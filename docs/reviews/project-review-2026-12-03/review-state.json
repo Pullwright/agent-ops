@@ -1,0 +1,27 @@
+{
+  "skill": "project-review",
+  "status": "in-progress",
+  "project_root": "/home/agent/.cache/poetic-agents/workspaces/20261203T034101Z-poetic-1-3625328-Pullwright_agent-ops",
+  "revision": "eafaf23556aee4fee1e6b667dfe07d2a3f9cb88a",
+  "tech_debt_file": "TECH-DEBT.md",
+  "started": "2026-12-03T04:21:59Z",
+  "updated": "2026-12-03T04:21:59Z",
+  "sampling": "pending",
+  "steps": {
+    "orient": "complete",
+    "reconnaissance": "pending",
+    "dimensions": {
+      "ARCH": "pending", "CODE": "pending", "SEC": "pending",
+      "TEST": "pending", "DEPS": "pending", "TOOL": "pending",
+      "CI": "pending", "PERF": "pending", "UX": "pending",
+      "DOC": "pending", "GOV": "pending", "OPS": "pending", "DATA": "pending"
+    },
+    "consolidation": "pending",
+    "documents": {
+      "01-summary.md": "pending", "02-findings.md": "pending",
+      "03-recommendations.md": "pending", "04-improvement-prompts.md": "pending",
+      "README.md": "pending"
+    },
+    "tech_debt_update": "pending"
+  }
+}
