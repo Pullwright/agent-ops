@@ -514,7 +514,7 @@
       "x-docs": {
         "readme": "The Approver's model for adjudicating a pull request the Approver has refused twice in a row — the rarest and most expensive tier, re-entered every round while that two-refusal streak holds, until an approval resets it; the escalation issue a refusal raises stays deduplicated to one per pull request rather than one per round. Leave it empty to fall back to `approver_model_complex`.",
         "spec": "Adjudication engagements, triggered by a refuse streak of two rather than by complexity (requirement 8c). Empty falls back to `approver_model_complex`.",
-        "value": "`claude-fable-5`"
+        "value": "`claude-opus-5`"
       }
     },
     "approver_restale_escalate_after_hours": {
@@ -562,7 +562,7 @@
       "x-docs": {
         "readme": "The Enabler's model for its narrower bounded pass — the `adjudicate-first`/`decide-tactical` adjudication or decide pass over one item alone, see [Blocked items and the Enabler](../guides/operating/diagnose-by-symptom.md#an-item-is-blocked-or-void). Leave it empty to run that pass on `enabler_model` itself.",
         "spec": "The Enabler's critical tier (requirement 36d, D18 §6): both `run_enabler_adjudication` (`adjudicate-first`) and `run_enabler_decide` (`decide-tactical`) run at this model rather than `enabler_model` — the Enabler's own first appearance of a second tier, on the same empty-falls-back pattern `approver_model_critical` uses for the Approver's own adjudication. Empty falls back to `enabler_model`.",
-        "value": "`claude-fable-5`"
+        "value": "`claude-opus-5`"
       }
     },
     "enabler_assignee": {

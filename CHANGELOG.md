@@ -728,6 +728,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **This installation's two critical model tiers run on `claude-opus-5`**
+  (`approver_model_critical`, `enabler_model_critical`), not `claude-fable-5`.
+  The fleet's subscription no longer covers Fable without usage credits, and
+  every critical-tier engagement since 2026-11-19 was refused with
+  `credits_required` (#3034).
+
 - **The Co-Ordinator now runs once per configured repository instead of
   once fleet-wide, each cycle** (issue #587). Selection used to happen in a
   single completion that saw every configured repository's own candidates
