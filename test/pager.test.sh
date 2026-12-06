@@ -715,6 +715,74 @@ assert_eq "no node_stale_after_minutes: pager-eval-frozen makes no transition at
 assert_eq "  ... and exactly one pager-evaluation-skipped, same as before this guard existed" \
   "1" "$(count_events "$union_log2" pager-evaluation-skipped)"
 
+# --- a healthy peer must not close a different node's own frozen page ------
+# (agent-ops#2924 review) — `pager-eval-frozen`'s key carries no node
+# dimension of its own, even though the fact it tracks (this node's own
+# peers marker having frozen) is node-local, so the ordinary-path close has
+# to check which node produced the key's own last transition before closing
+# or clearing it. Without that check, any node whose own peers view is
+# fresh reads a *different*, still-frozen node's own `pager-fired` out of
+# the shared union and closes it as if its own recovery cleared the fact —
+# suppressing the owner-only alert for the rest of that other node's freeze
+# (agent-ops#2918).
+union_log4="$WORKDIR/frozen-cross-node.jsonl"; : > "$union_log4"
+: > "$GH_CALLS_FILE"; : > "$REMEDY_CALLS_FILE"
+STUB_GH_CREATE_FAIL=""; STUB_GH_LIST_OPEN="[]"; STUB_GH_LIST_ALL="[]"
+
+# n1 freezes: candidate, then fired.
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log4" "$union_log4" '[]' n1 c1 \
+  "" "10" "" "" "" "" "" "" "" "" "" "" "" "" \
+  "true" "2000-01-01T00:00:00Z"
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log4" "$union_log4" '[]' n1 c1 \
+  "" "10" "" "" "" "" "" "" "" "" "" "" "" "" \
+  "true" "2000-01-01T00:00:00Z"
+assert_eq "n1 freezes and fires pager-eval-frozen" \
+  "1" "$(count_events "$union_log4" pager-fired pager-eval-frozen)"
+
+STUB_GH_LIST_OPEN="$(jq -nc --arg u "$STUB_GH_CREATE_URL" \
+  '[{number: 601, url: $u, body: "ref: pager:pager-eval-frozen", stateReason: null}]')"
+
+# n2's own peers view is fresh — it takes the ordinary path and reads n1's
+# fired event out of the shared union.
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log4" "$union_log4" '[]' n2 c1
+assert_eq "a healthy peer (n2) reaching the ordinary path does not close n1's own page" \
+  "0" "$(count_events "$union_log4" pager-cleared pager-eval-frozen)"
+assert_eq "  ... nor does it call gh issue close" \
+  "0" "$(grep -c '^issue close' "$GH_CALLS_FILE")"
+assert_eq "  ... the key is still fired" \
+  "fired" "$(pager_state_for pager-eval-frozen < "$union_log4")"
+
+# n1 itself recovers: its own ordinary path now closes its own page.
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log4" "$union_log4" '[]' n1 c1
+assert_eq "n1's own recovery closes its own page" \
+  "1" "$(count_events "$union_log4" pager-cleared pager-eval-frozen)"
+assert_eq "  ... and does call gh issue close" \
+  "1" "$(grep -c '^issue close' "$GH_CALLS_FILE")"
+
+# Same cross-node check at the candidate stage: a healthy peer must not
+# cancel another node's own accumulating candidate either.
+union_log5="$WORKDIR/frozen-cross-node-candidate.jsonl"; : > "$union_log5"
+: > "$GH_CALLS_FILE"; : > "$REMEDY_CALLS_FILE"
+STUB_GH_CREATE_FAIL=""; STUB_GH_LIST_OPEN="[]"; STUB_GH_LIST_ALL="[]"
+
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 999999 "$union_log5" "$union_log5" '[]' n1 c1 \
+  "" "10" "" "" "" "" "" "" "" "" "" "" "" "" \
+  "true" "2000-01-01T00:00:00Z"
+assert_eq "n1 begins a candidate, held below its own (very high) firing threshold" \
+  "1" "$(count_events "$union_log5" pager-candidate pager-eval-frozen)"
+
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log5" "$union_log5" '[]' n2 c1
+assert_eq "a healthy peer (n2) must not clear n1's own accumulating candidate" \
+  "0" "$(count_events "$union_log5" pager-candidate-cleared pager-eval-frozen)"
+assert_eq "  ... the key is still a candidate" \
+  "candidate" "$(pager_state_for pager-eval-frozen < "$union_log5")"
+
 # --- the notify guard leaves the exit status alone ----------------------------
 # This file sources lib/pager.sh without lib/notify.sh, so `notify_post` is
 # undefined for every assertion above — which is the whole point of the

@@ -1185,10 +1185,21 @@
      peers marker's own `last_ok_ts` has not advanced for 2×
      `node_stale_after_minutes` (the same doubling `node-stale` itself
      uses), it fires through the ordinary candidate→fired hysteresis and
-     closes again once `pager_evaluate` next runs its ordinary,
-     non-skipped path with the key still `fired`. Before this, a frozen
-     peers-view refresh was caught only by `node-stale`, up to twice that
-     same threshold later still — the gap agent-ops#2918 names, where the
+     closes again only once *the same node* next runs `pager_evaluate`'s
+     ordinary, non-skipped path with the key still `fired`. The key itself
+     carries no node dimension — its fleet-wide state is one shared
+     clear/candidate/fired value — but the fact it tracks is node-local, so
+     this close (and the equivalent candidate-cleared reset for a candidate
+     that recovers before firing) checks the key's own last transition
+     against the evaluating node's own identity first: a different,
+     healthy node reaching this same ordinary path and reading a frozen
+     peer's own `pager-fired` out of the union leaves it alone rather than
+     closing it as if its own recovery cleared the fact (agent-ops#2924,
+     caught in review on PR #2924 against the same #2918 incident, where
+     `ockham-2`/`ockham-container` were the frozen nodes in a fleet that
+     also had healthy nodes publishing). Before this, a frozen peers-view
+     refresh was caught only by `node-stale`, up to twice that same
+     threshold later still — the gap agent-ops#2918 names, where the
      frozen marker preceded the same node going fully stale for
      publication by some fifteen hours with nothing alerting on the gap
      itself. An absent or non-numeric `node_stale_after_minutes`, or an

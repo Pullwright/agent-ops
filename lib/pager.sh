@@ -996,15 +996,32 @@ pager_evaluate() {
   # `clear` rather than lingering as the latest event for the key: left
   # alone, its `first_seen` would otherwise be handed to an unrelated, later
   # freeze incident as that incident's own start time.
-  local frozen_state
-  frozen_state="$(pager_state_for "pager-eval-frozen" < "${pager_events_file:-$union_log_file}")"
-  if [[ "$frozen_state" == "fired" ]]; then
-    pager_close "pager-eval-frozen" "the peers view is fresh again" "$pager_repo" "$label" \
-      "$log_file" "$node" "$cycle" "$webhook_url" "$notify_events_json" "$notify_min_interval" \
-      "$union_log_file"
-  elif [[ "$frozen_state" == "candidate" ]]; then
-    pager_log_event "$log_file" "$node" "$cycle" "pager-candidate-cleared" \
-      "$(jq -nc --arg k "pager-eval-frozen" '{key: $k}')"
+  #
+  # The key itself carries no node dimension (agent-ops#2924 review): the
+  # fact it tracks — THIS node's own peers marker having frozen — is
+  # node-local even though the key's state lives in the fleet-wide union, so
+  # the last event recorded for it has to be checked against this node's own
+  # identity before either transition runs here. Without this, a different,
+  # healthy node reaching this same ordinary path reads the frozen node's own
+  # `pager-fired` out of the union and closes it with "the peers view is
+  # fresh again" — true of the healthy node evaluating, not of the node the
+  # page is actually about — suppressing the owner-only alert for the rest
+  # of the freeze (agent-ops#2918). Only the node that itself produced the
+  # last transition ever closes or clears it; a frozen peer's own page is
+  # left alone here and can only be closed by that peer's own recovery.
+  local frozen_state frozen_last frozen_last_node
+  frozen_last="$(pager_last_event "pager-eval-frozen" < "${pager_events_file:-$union_log_file}")"
+  frozen_last_node="$(jq -r '.node // ""' <<<"$frozen_last" 2>/dev/null)"
+  if [[ "$frozen_last_node" == "$node" ]]; then
+    frozen_state="$(pager_state_for "pager-eval-frozen" < "${pager_events_file:-$union_log_file}")"
+    if [[ "$frozen_state" == "fired" ]]; then
+      pager_close "pager-eval-frozen" "the peers view is fresh again" "$pager_repo" "$label" \
+        "$log_file" "$node" "$cycle" "$webhook_url" "$notify_events_json" "$notify_min_interval" \
+        "$union_log_file"
+    elif [[ "$frozen_state" == "candidate" ]]; then
+      pager_log_event "$log_file" "$node" "$cycle" "pager-candidate-cleared" \
+        "$(jq -nc --arg k "pager-eval-frozen" '{key: $k}')"
+    fi
   fi
   PAGER_EVAL_PAGER_EVENTS_FILE=""
   [[ -z "$pager_events_file" ]] || rm -f "$pager_events_file"

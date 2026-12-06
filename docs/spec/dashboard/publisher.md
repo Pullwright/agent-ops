@@ -972,10 +972,16 @@ unregistered key, `pager-eval-frozen`, is driven directly from inside that
 same branch instead (agent-ops#2918): it fires once the peers marker's own
 `last_ok_ts` has not advanced for 2× `node_stale_after_minutes` — the raw
 `node_stale_after_minutes` this same block already reads for `node-stale`,
-below — and closes again once the flag next reads `false`. This is the
-requirement 2.5 "union readers" paragraph's pager row; see there for the
-incident (agent-ops#2507) that named the skip, and for the incident
-(agent-ops#2918) that named the one exception to it.
+below — and closes again only once the same node's own flag next reads
+`false`: the key's fleet-wide state is shared, but the fact behind it is
+node-local, so the close checks the key's own last transition against this
+node's own identity first, and a different, healthy node reading a frozen
+peer's own `pager-fired` out of the union leaves it alone rather than
+closing it on the strength of its own, unrelated recovery (agent-ops#2924).
+This is the requirement 2.5 "union readers" paragraph's pager row; see there
+for the incident (agent-ops#2507) that named the skip, and for the incidents
+(agent-ops#2918, agent-ops#2924) that named the one exception to it and its
+own node-attribution fix.
 
 One invariant needs a third artefact: `review-pipeline-failing`
 (agent-ops#1282) reads the review pipeline's own log, not the implementation
