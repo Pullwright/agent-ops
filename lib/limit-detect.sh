@@ -288,14 +288,25 @@ limit_decide_structured() {
 # recorded, which is exactly what let the approver's rate-limit kill loop
 # (#3019) retry straight through a stand-down meant to hold it back.
 limit_sanitize_resume_at() {
-  local resume_at="$1" ts="$2" cooldown_default_hours="$3" r_epoch t_epoch
+  local resume_at="$1" ts="$2" cooldown_default_hours="$3" r_epoch t_epoch hours
   r_epoch="$(date -u -d "$resume_at" +%s 2>/dev/null)" || r_epoch=0
   t_epoch="$(date -u -d "$ts" +%s 2>/dev/null)" || t_epoch="$(date +%s)"
   if (( r_epoch > t_epoch )); then
     printf '%s\n' "$resume_at"
     return 0
   fi
-  date -u -d "@$(( t_epoch + cooldown_default_hours * 3600 ))" +%Y-%m-%dT%H:%M:%SZ
+  # Truncated to whole hours, with a one-hour floor, because
+  # `limit_cooldown_default` is schema-typed `number` (`exclusiveMinimum: 0`):
+  # a fractional value like 0.5 is valid configuration and is not something
+  # bash arithmetic can evaluate. Left unguarded that aborts this function
+  # mid-rejection and prints nothing, so the caller assigns an *empty*
+  # resume_at and the event is logged with one — which fails every downstream
+  # `resume_at > now` comparison exactly as the stale value this function
+  # exists to reject does. The floor matters for the same reason: a
+  # sub-one-hour cooldown truncates to 0, and TS + 0 is not strictly after TS.
+  hours="${cooldown_default_hours%%.*}"
+  if [[ ! "$hours" =~ ^[0-9]+$ ]] || (( hours < 1 )); then hours=1; fi
+  date -u -d "@$(( t_epoch + hours * 3600 ))" +%Y-%m-%dT%H:%M:%SZ
   return 1
 }
 

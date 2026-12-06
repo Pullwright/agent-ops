@@ -291,6 +291,26 @@ assert_eq "an unparseable resume_at is rejected (exit 1), not a crash" "1" "$unp
 assert_match "an unparseable resume_at still produces a replacement timestamp" \
   '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$unparseable_out"
 
+# `limit_cooldown_default` is schema-typed `number` (`exclusiveMinimum: 0`), so
+# a fractional cooldown is valid configuration and bash arithmetic cannot
+# evaluate it. The replacement must still be a real timestamp strictly after
+# ts: printing nothing here would have the caller assign an *empty* resume_at
+# and log the event with one, failing every downstream `resume_at > now`
+# comparison exactly as the stale value this function rejects does.
+for fractional_hours in 0.5 1.5 0 ""; do
+  fractional_out="$(limit_sanitize_resume_at "$insane_resume" "$insane_ts" "$fractional_hours")"
+  fractional_rc=$?
+  assert_eq "a cooldown of ${fractional_hours:-<empty>} still rejects the stale resume_at" \
+    "1" "$fractional_rc"
+  assert_match "a cooldown of ${fractional_hours:-<empty>} still yields a well-formed replacement" \
+    '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$fractional_out"
+  fractional_out_epoch="$(date -u -d "$fractional_out" +%s 2>/dev/null || echo 0)"
+  assert_true "a cooldown of ${fractional_hours:-<empty>} yields a replacement strictly after ts" \
+    bash -c "(( $fractional_out_epoch > $(date -u -d "$insane_ts" +%s) ))"
+done
+
+rm -rf "$noisy_dir"
+
 # --- limit_union_record: the reduction the stand-down and dashboard share --
 # Time-ordered, most-recent-wins, over both limit events.
 union_hits="$(printf '%s\n' \
@@ -670,6 +690,7 @@ strict_probe="$(bash -euo pipefail -c '
   limit_probe_verdict "" "" >/dev/null
   limit_narrow_to_phrase /nonexistent /also-nonexistent >/dev/null
   limit_sanitize_resume_at "not a date" "also not a date" 3 >/dev/null || true
+  limit_sanitize_resume_at "not a date" "also not a date" 0.5 >/dev/null || true
   echo STRICT_MODE_SURVIVED
 ' 2>&1)"
 assert_eq "every limit-detect helper survives set -e -o pipefail with a non-matching input" \

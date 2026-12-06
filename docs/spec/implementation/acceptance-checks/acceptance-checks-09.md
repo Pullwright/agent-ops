@@ -221,7 +221,11 @@
       after the given `ts` through unchanged, with exit 0; replaces one that
       is before or equal to `ts` — including the exact ~9h40m-stale shape
       this issue was filed over, and an unparseable `resume_at` — with
-      `ts` plus the fallback cooldown, with exit 1.
+      `ts` plus the fallback cooldown, with exit 1. The replacement is a
+      well-formed timestamp strictly after `ts` for every schema-valid
+      `limit_cooldown_default`, the fractional values its `number` type
+      permits included (`0.5`, `1.5`), rather than the empty `resume_at` an
+      un-evaluable cooldown would otherwise leave the caller to log.
 
     `test/candidate-select-limit-hit.test.sh` passes, against the real
     `detect_and_log_limit_hit` sourced from `lib/candidate-select.sh` exactly

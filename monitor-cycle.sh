@@ -313,14 +313,14 @@ detect_and_log_limit_hit() {
     log_shared_limit_hit "$resume_at" "$class" "$reset_known"
     return 0
   fi
-  # Scoped per provider (issue #2135) — see agent-cycle.sh's copy of this
-  # comment for why. `limit_phrase_provider` is a local, visible to
+  # Scoped per provider (issue #2135) — see lib/candidate-select.sh's copy
+  # of this comment for why. `limit_phrase_provider` is a local, visible to
   # `limit_phrase_in` below via bash's dynamic scope.
   local limit_phrase_provider="${stage_provider:-anthropic}"
   limit_phrase_in "$out_file" "$out_file.stderr" || return 1
   # Confined to the matched phrase's own line(s), never the whole
-  # stdout+stderr blob (agent-ops#3023) — see agent-cycle.sh's copy of this
-  # comment for why.
+  # stdout+stderr blob (agent-ops#3023) — see lib/candidate-select.sh's copy
+  # of this comment for why.
   text="$(limit_narrow_to_phrase "$out_file" "$out_file.stderr")"
   IFS=$'\t' read -r resume_at class reset_known < <(limit_decide "$text" "$limit_cooldown_default_hours")
   log_shared_limit_hit "$resume_at" "$class" "$reset_known"
