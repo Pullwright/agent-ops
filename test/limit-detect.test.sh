@@ -237,6 +237,7 @@ assert_match "limit_narrow_to_phrase keeps the line carrying the limit phrase" \
 # never produce the stale, already-past resume_at a whole-blob scan would.
 IFS=$'\t' read -r narrow_resume narrow_class narrow_reset_known < <(limit_decide "$narrowed" 3)
 assert_eq "narrowed limit_decide class is still 'other' for this phrasing" "other" "$narrow_class"
+assert_eq "narrowed limit_decide reset_known is false (no reset clause in this phrasing)" "false" "$narrow_reset_known"
 if [[ -n "$narrow_resume" ]]; then
   narrow_resume_epoch="$(date -d "$narrow_resume" +%s 2>/dev/null || echo 0)"
   now_epoch="$(date +%s)"
@@ -281,6 +282,8 @@ fi
 equal_out="$(limit_sanitize_resume_at "$insane_ts" "$insane_ts" 3)"
 equal_rc=$?
 assert_eq "a resume_at equal to (not strictly after) ts is also rejected" "1" "$equal_rc"
+assert_match "the equal case's replacement is still a well-formed timestamp" \
+  '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$equal_out"
 
 unparseable_out="$(limit_sanitize_resume_at "not a date" "$insane_ts" 3)"
 unparseable_rc=$?

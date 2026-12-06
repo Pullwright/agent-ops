@@ -106,6 +106,8 @@ assert_eq "a limit-hit event was actually logged — detect_and_log_limit_hit is
   "limit-hit" "$(jq -r '.event' <<<"$event")"
 assert_eq "the logged event names the default anthropic provider" \
   "anthropic" "$(jq -r '.provider' <<<"$event")"
+assert_eq "limit_hit_this_cycle is set as the fleet-wide guard this cycle" \
+  "1" "$limit_hit_this_cycle"
 event_resume_epoch="$(date -u -d "$(jq -r '.resume_at' <<<"$event")" +%s 2>/dev/null || echo 0)"
 now_epoch="$(date +%s)"
 assert_true "the logged resume_at is in the future" \
