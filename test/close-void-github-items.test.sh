@@ -110,17 +110,21 @@ assert_eq "an empty reason still closes the issue" \
 assert_contains "and the evidence still reaches the comment" \
   "the fix merged in PR #206" "$calls"
 
-# --- Case 1c: an object-shaped evidence field does not crash the @tsv conversion ---
+# --- Case 1c: an object-shaped evidence field does not crash the decode loop ------
 # and drop the candidates sorted at or after it (issue #1882). The structured
 # `{ref, path, expect, pattern}` evidence shape `lib/void-guard.sh` requires is a
-# JSON object, not a string — @tsv refuses to serialise an object, and because
-# the jq pipeline streams with `.[] |`, everything already printed survives but
-# the object-evidence candidate and everything after it in the array are lost
-# with no warning. This pins all three candidates — before, at, and after the
-# object-shaped one — as read and closed.
+# JSON object, not a string — `@tsv` used to refuse to serialise an object, and
+# because the old jq pipeline streamed every candidate through one `.[] | @tsv`
+# expression, the object-evidence candidate and everything sorted after it in the
+# array were lost with no warning. This pins all three candidates — before, at,
+# and after the object-shaped one — as read and closed. The `pattern` carries a
+# backslash-bearing regex deliberately: `@tsv` plus `tostring` used to quadruple
+# each backslash on the way into the close comment, so this also pins the
+# pattern reaching the comment with exactly the single layer of JSON escaping
+# `tojson` itself applies, not doubled again.
 c="$tmp_dir/case1c"; mkdir -p "$c"
 out="$(run "$c" '[{"item":"220","detail":"a","evidence":"plain string evidence","stage":"coordinator"},
-                  {"item":"221","detail":"b","evidence":{"ref":"x","path":"y","expect":"present","pattern":"z"},"stage":"coordinator"},
+                  {"item":"221","detail":"b","evidence":{"ref":"x","path":"y","expect":"present","pattern":"\\bfoo\\b"},"stage":"coordinator"},
                   {"item":"222","detail":"c","evidence":"another plain string","stage":"coordinator"}]')"
 assert_eq "the candidate before the object-evidence one is closed" \
   '{"action":"closed","item":"220","kind":"issue","closed_by":"sweep"}' \
@@ -131,8 +135,35 @@ assert_eq "the object-evidence candidate itself is closed, not dropped" \
 assert_eq "the candidate sorted after the object-evidence one is still closed" \
   '{"action":"closed","item":"222","kind":"issue","closed_by":"sweep"}' \
   "$(jq -c 'select(.item == "222")' <<<"$out")"
-assert_contains "the object evidence reaches the close comment as JSON text" \
-  '"ref":"x"' "$(cat "$c/calls.log" 2>/dev/null || true)"
+log="$(cat "$c/calls.log" 2>/dev/null || true)"
+assert_contains "the object evidence reaches the close comment fenced as JSON text" \
+  '```json' "$log"
+# Decode the fenced block back out of the comment and compare the recovered
+# `pattern` against the original regex, rather than counting backslash
+# characters by eye: `@tsv` plus `tostring` used to leave the comment holding
+# the pattern doubled or quadrupled, which this round trip would catch as a
+# mismatch regardless of exactly how many extra backslashes were added.
+# shellcheck disable=SC2016  # the backticks are a literal sed range pattern, not command substitution
+recovered_pattern="$(printf '%s\n' "$log" | sed -n '/```json/,/```/p' | sed '1d;$d' | jq -r '.pattern' 2>/dev/null)"
+assert_eq "...and the pattern round-trips through the comment exactly, not doubled or quadrupled" \
+  '\bfoo\b' "$recovered_pattern"
+
+# --- Case 1d: an array-shaped evidence field does not crash the decode loop either -
+# `@tsv` rejects an array exactly as it rejects an object, so the fix above must
+# cover any non-string `evidence`, not only the object shape #1882 itself hit.
+c="$tmp_dir/case1d"; mkdir -p "$c"
+out="$(run "$c" '[{"item":"220","detail":"a","evidence":"plain string evidence","stage":"coordinator"},
+                  {"item":"221","detail":"b","evidence":["x","y"],"stage":"coordinator"},
+                  {"item":"222","detail":"c","evidence":"another plain string","stage":"coordinator"}]')"
+assert_eq "the candidate before the array-evidence one is closed" \
+  '{"action":"closed","item":"220","kind":"issue","closed_by":"sweep"}' \
+  "$(jq -c 'select(.item == "220")' <<<"$out")"
+assert_eq "the array-evidence candidate itself is closed, not dropped" \
+  '{"action":"closed","item":"221","kind":"issue","closed_by":"sweep"}' \
+  "$(jq -c 'select(.item == "221")' <<<"$out")"
+assert_eq "the candidate sorted after the array-evidence one is still closed" \
+  '{"action":"closed","item":"222","kind":"issue","closed_by":"sweep"}' \
+  "$(jq -c 'select(.item == "222")' <<<"$out")"
 
 # --- Case 2: the object is already closed (a human, or another route) -------------
 c="$tmp_dir/case2"; mkdir -p "$c"
