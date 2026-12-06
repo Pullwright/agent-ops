@@ -85,6 +85,22 @@ limit_phrase_in() {
   grep -qihE "$(limit_phrase_regex_for "${limit_phrase_provider:-anthropic}")" "$@" 2>/dev/null
 }
 
+# limit_narrow_to_phrase FILE...
+# Prints only the line(s) of FILE... (missing files silently ignored) that
+# carry $limit_phrase_provider's own limit/quota phrase — what `limit_decide`
+# must be fed instead of the whole concatenated blob (agent-ops#3023): that
+# blob is a stage's entire stdout+stderr, which can carry an ISO-8601-shaped
+# timestamp with nothing to do with any reset clause — a node-health digest
+# quoted into the stage's own prompt, a "last failed" note — and
+# `limit_decide`'s own timestamp scan takes the *first* one it finds,
+# unanchored to where the limit phrase actually sits. Confining it to the
+# matched line(s) first means a resume_at can only ever come from text that
+# is, in fact, part of the limit message. Same `limit_phrase_provider`
+# variable-not-argument reasoning as `limit_phrase_in` just above.
+limit_narrow_to_phrase() {
+  grep -ihE "$(limit_phrase_regex_for "${limit_phrase_provider:-anthropic}")" "$@" 2>/dev/null || true
+}
+
 # limit_class_of TEXT
 # Echoes "weekly", "monthly", or "other" depending on which class of limit the
 # text describes. The class decides both which reset-time parse applies and
@@ -169,7 +185,8 @@ LIMIT_LONG_COOLDOWN_HOURS=24
 # limit_decide TEXT COOLDOWN_DEFAULT_HOURS
 # Pure decision function (given a text blob, no file I/O): prints
 # "<resume_at>\t<class>\t<reset_known>" — the exact fields
-# detect_and_log_limit_hit() (agent-cycle.sh) logs on a limit-hit event.
+# detect_and_log_limit_hit() (lib/candidate-select.sh, sourced by
+# agent-cycle.sh — #771) logs on a limit-hit event.
 #   - resume_at:   parsed from an ISO-8601 timestamp if present, else from a
 #                  human-readable weekly reset clause, else a fallback
 #                  COOLDOWN_DEFAULT_HOURS (or LIMIT_LONG_COOLDOWN_HOURS for
@@ -255,6 +272,42 @@ limit_decide_structured() {
   fi
 
   printf '%s\t%s\t%s\n' "$resume_at" "$class" "$reset_known"
+}
+
+# limit_sanitize_resume_at RESUME_AT TS COOLDOWN_DEFAULT_HOURS
+# The sanity assertion agent-ops#3023 requires at the point a `limit-hit`
+# event is written: prints RESUME_AT unchanged and returns 0 when it is
+# strictly after TS (both ISO-8601 UTC) — the ordinary case, from either
+# `limit_decide` or `limit_decide_structured`. Otherwise prints
+# TS + COOLDOWN_DEFAULT_HOURS and returns 1, so the caller knows to log a
+# warning naming the rejected value: a stand-down gates every retry on
+# `resume_at > now`, so a `resume_at` that is not strictly after its own
+# event's `ts` — sourced from something other than the message's own reset
+# time, e.g. an unrelated earlier timestamp the extraction mistook for one —
+# must never reach the log reading as already elapsed the moment it is
+# recorded, which is exactly what let the approver's rate-limit kill loop
+# (#3019) retry straight through a stand-down meant to hold it back.
+limit_sanitize_resume_at() {
+  local resume_at="$1" ts="$2" cooldown_default_hours="$3" r_epoch t_epoch hours
+  r_epoch="$(date -u -d "$resume_at" +%s 2>/dev/null)" || r_epoch=0
+  t_epoch="$(date -u -d "$ts" +%s 2>/dev/null)" || t_epoch="$(date +%s)"
+  if (( r_epoch > t_epoch )); then
+    printf '%s\n' "$resume_at"
+    return 0
+  fi
+  # Truncated to whole hours, with a one-hour floor, because
+  # `limit_cooldown_default` is schema-typed `number` (`exclusiveMinimum: 0`):
+  # a fractional value like 0.5 is valid configuration and is not something
+  # bash arithmetic can evaluate. Left unguarded that aborts this function
+  # mid-rejection and prints nothing, so the caller assigns an *empty*
+  # resume_at and the event is logged with one — which fails every downstream
+  # `resume_at > now` comparison exactly as the stale value this function
+  # exists to reject does. The floor matters for the same reason: a
+  # sub-one-hour cooldown truncates to 0, and TS + 0 is not strictly after TS.
+  hours="${cooldown_default_hours%%.*}"
+  if [[ ! "$hours" =~ ^[0-9]+$ ]] || (( hours < 1 )); then hours=1; fi
+  date -u -d "@$(( t_epoch + hours * 3600 ))" +%Y-%m-%dT%H:%M:%SZ
+  return 1
 }
 
 # limit_probe_verdict OUT_TEXT [ERR_TEXT] [PROVIDER]

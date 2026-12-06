@@ -327,6 +327,29 @@
     but nothing inside a cycle can shorten it, because 2.1 stands the cycle
     down before any stage runs. Lifting it early is `--clear-limit`'s job and
     only `--clear-limit`'s.
+10a. <a id="impl-10a"></a>**The prose scan is confined to the matched phrase's own text, and
+    `resume_at` is sanity-checked against the event's own `ts` before it is
+    written.** The prose path above (`limit_decide`, requirement 10) reads
+    only the line(s) of the stage's stdout/stderr that actually carry the
+    matched limit phrase (`limit_narrow_to_phrase`, `lib/limit-detect.sh`) —
+    never the whole concatenated blob — before scanning for an ISO-8601
+    timestamp or a human-readable reset clause, so a timestamp that has
+    nothing to do with any reset clause but happens to sit elsewhere in that
+    blob (a node-health digest quoted into the stage's own prompt, a
+    "last failed" note) is never mistaken for the message's own stated
+    reset.
+
+    Whichever source produced it — `limit_decide_structured`'s own
+    `resetsAt` or the narrowed prose scan — the computed `resume_at` is then
+    checked against the event's own `ts` (`limit_sanitize_resume_at`,
+    `lib/limit-detect.sh`): strictly after it, the value is used unchanged;
+    otherwise it is replaced with `ts` plus the ordinary fallback cooldown
+    (`limit_cooldown_default`) and a `warning` event records the rejected
+    value alongside it. A `limit-hit` event is never written with a
+    `resume_at` that is not strictly after its own `ts` — every reader
+    downstream gates a retry on `resume_at > now`, so one that already reads
+    as elapsed the moment it is recorded would never actually hold a stage
+    back (agent-ops#3023).
 11. <a id="impl-11"></a>**Cleanup.** Always: delete the cycle's workspace, engage the Enabler if
     this cycle should (requirement 35), log the schedule slots this cycle's
     own run overlapped, if any (requirement 11a), write a `cycle-end` event,
