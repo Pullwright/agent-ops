@@ -2084,7 +2084,7 @@ pager_remedy_pr_unreviewed() {
 # `detail` containing "approaching the 131072-byte MAX_ARG_STRLEN cap")
 # appears anywhere in the trailing 24h — the same signature agent-ops#1641
 # found only because a human happened to read sampled log lines, twice,
-# after the retirement path requirements 34k/34l/34n describe had already
+# after the retirement path requirements 34k/34n describe had already
 # run. A single occurrence is enough to file: that warning already embeds
 # its own safety margin (it fires once the extract passes 100,000 of the
 # 131,072-byte MAX_ARG_STRLEN cap), so waiting for a second one before
@@ -2099,7 +2099,7 @@ pager_remedy_pr_unreviewed() {
 #
 # Reports the matched warning's own `detail` as evidence verbatim — it
 # already names the byte/entry counts and points at void_retire_after_days
-# and requirements 34k/34l, so no further parsing is needed — and the
+# and requirements 34k/34n, so no further parsing is needed — and the
 # logging node, if any, as `nodes` for the dashboard's own node-card badge.
 # Registered `owner-only` (agent-ops#1647's own direction): confirming
 # whether `retire_void_items`'s callers are actually actioning retirable
@@ -2268,6 +2268,6 @@ pager_register_builtin_invariants() {
   pager_declare_events pr-unreviewed approver-verdict approver-unreviewed-engaged warning
   pager_register void-extract-nearing-arg-max-cap pager_eval_void_extract_nearing_arg_max_cap \
     owner-only \
-    "The void extract is approaching the 131072-byte MAX_ARG_STRLEN cap even after this cycle's own retirement ran (requirement 34n) — the shape of fault that took the whole fleet offline on 2026-08-12. agent-ops#1641's own audit confirmed the retirement wiring itself is sound (test/void-retire-wiring.test.sh, test/cycle-state.test.sh both green): this is an accrual-vs-retirement-rate problem, not a wiring one, so the remaining choice is between two options with different operator-visible effects: (a) lowering void_retire_after_days, which shortens how long a retired-but-still-referenced id stays covered by dedup against being re-voided; or (b) raising this warning's own byte safety margin, which only changes when the warning fires, not retention. Decide between them; do not pick one by default. Re-check requirements 34k/34l and retire_void_items (lib/cycle-state.sh) directly if the audit's conclusion no longer holds by the time this pages."
+    "The void extract is approaching the 131072-byte MAX_ARG_STRLEN cap even after this cycle's own retirement ran (requirement 34n) — the shape of fault that took the whole fleet offline on 2026-08-12. agent-ops#1641's own audit confirmed the retirement wiring itself is sound (test/void-retire-wiring.test.sh, test/cycle-state.test.sh both green): this is an accrual-vs-retirement-rate problem, not a wiring one, so the remaining choice is between two options with different operator-visible effects: (a) lowering void_retire_after_days, which shortens how long a retired-but-still-referenced id stays covered by dedup against being re-voided; or (b) raising this warning's own byte safety margin, which only changes when the warning fires, not retention. Decide between them; do not pick one by default. Re-check requirements 34k/34n and retire_void_items (lib/cycle-state.sh) directly if the audit's conclusion no longer holds by the time this pages."
   pager_declare_events void-extract-nearing-arg-max-cap warning
 }
