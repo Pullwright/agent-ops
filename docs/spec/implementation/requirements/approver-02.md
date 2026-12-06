@@ -883,6 +883,28 @@
     configuration: the invariant reads `fleet_nodes_json` alone, declared
     with no event types, on `verdict-unanimous`'s own terms.
 
+    Issue #1641's own audit of `retire_void_items`'s wiring (requirement 34n)
+    found no gap, only an accrual-vs-retirement-rate problem that
+    `lib/candidate-gather.sh`'s own `warning` already surfaces once the void
+    extract passes 100,000 of the 131,072-byte `MAX_ARG_STRLEN` cap — the
+    same shape of fault behind the 2026-08-12 fleet-wide livelock, but until
+    now readable only by a human sampling log lines. Issue #1647 adds the
+    dedicated invariant: **`void-extract-nearing-arg-max-cap`**
+    (owner-only). Fires when that `warning`'s own `detail` (containing
+    "approaching the 131072-byte MAX_ARG_STRLEN cap") appears anywhere in
+    the trailing 24h, evidence the matched `detail` verbatim — it already
+    names the byte/entry counts. A single occurrence is enough to fire,
+    rather than waiting for a second one, on the same reasoning
+    `pr-unreviewed` and `gather-claimed-degraded` apply to their own
+    deterministic signatures; the trailing window, not "ever", is what lets
+    it clear on its own once retirement catches the extract back up, since
+    the warning logs only while the condition holds and there is no later
+    event to read as "cleared". Owner-only because the remaining choice —
+    lowering `void_retire_after_days` versus raising the warning's own byte
+    safety margin — is a judgement call between two options with different
+    operator-visible effects, not one this pipeline can make for itself. No
+    new configuration: the invariant reads the union log alone.
+
     `docs/spec/dashboard/publisher.md`'s "The Publisher" section documents the
     evaluation site and the `WITH_GITHUB`-not-merely-`FULL` gate; its own
     page-rendering section documents the `pager-firing` banner and node-card

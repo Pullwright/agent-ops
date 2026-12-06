@@ -239,6 +239,17 @@
     comparison (`assert_reduced_verdict_eq`) covers this key too, alongside
     `verdict-unanimous`'s own.
 
+    The same file also drives agent-ops#1641/#1647's
+    `void-extract-nearing-arg-max-cap` invariant: it fires on a `warning`
+    event whose `detail` contains the void extract's own "approaching the
+    131072-byte MAX_ARG_STRLEN cap" text, dated within the trailing 24h,
+    with evidence naming the matched `detail` verbatim and `nodes` naming
+    the node that logged it; it self-clears once the only matching warning
+    is dated past the trailing 24h window, it does not fire on an unrelated
+    `warning` event, and it does not fire on a union log carrying no
+    warnings at all. The whole-fixture-vs-declared-reduction comparison
+    (`assert_reduced_verdict_eq`) covers this key too.
+
     `scripts/render-config-table.sh --check` passes with
     `pager_stale_file_after_minutes`/`pager_dashboard_fetch_seconds`/
     `pager_idle_cycles`/`pager_repair_rate_percent`/`pager_escalation_burst`/
