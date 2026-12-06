@@ -2896,6 +2896,45 @@ assert_eq "pager_evaluate's PEERS_STALE/PEERS_LAST_OK_TS land at positions 27/28
   "true 2026-07-26T09:30:00Z" \
   "$(sed -n '27p;28p' "$pw_argv" | paste -sd' ' -)"
 
+# `pager-eval-frozen` is driven directly rather than through `PAGER_KEYS`
+# (lib/pager.sh's own `PAGER_DIRECT_KEYS`), so it is never one of the
+# "twenty registered keys" the assertion above counts. Without walking
+# `pager_direct_keys` too, a fired `pager-eval-frozen` never reaches this
+# payload's `pager` array at all, for the whole duration of the freeze
+# incident it exists to surface (agent-ops#2918, caught in review on #2924).
+#
+# A separate, fresh home is what this needs: `pager_evaluate`'s own
+# peer-view-stale early return (the branch the frozen key is actually fired
+# from) is also the branch that never closes a `fired` key again — that is
+# its ordinary, non-skipped path's own job (`_pager_evaluate_frozen_guard`'s
+# header) — so a home whose peers marker is stale is what keeps both keys
+# seeded below `fired` through the tick. `$x` above has no peers marker at
+# all, so it takes that ordinary path instead, which is precisely what
+# closes `pager-eval-frozen` there before this payload is ever built.
+fz="$(new_home nodeFZ)"
+fz_peers="$fz/.cache/poetic-agents/workspaces/.agent-ops-peers"
+mkdir -p "$fz_peers"
+printf '{"ok":false,"ts":"2026-07-26T11:00:00Z","last_ok_ts":"2026-07-26T09:30:00Z"}\n' \
+  > "$fz_peers/.last-fetch.json"
+fzlog="$fz/.local/state/poetic-agents/log.jsonl"
+: > "$fzlog"
+printf '{"ts":"2026-07-26T12:00:00Z","cycle":"publisher-nodeFZ-self-0","node":"nodeFZ-self","event":"pager-fired","key":"dashboard-unreadable","first_seen":"2026-07-26T00:00:00Z","evidence":"data.js unreadable","issue_number":null,"issue_url":null,"remedy_class":"owner-only","nodes":["nodeFZ-self"]}\n' \
+  >> "$fzlog"
+printf '{"ts":"2026-07-26T12:05:00Z","cycle":"publisher-nodeFZ-self-0","node":"nodeFZ-self","event":"pager-fired","key":"pager-eval-frozen","first_seen":"2026-07-26T00:00:00Z","evidence":"the peers view has not advanced in 90m","issue_number":null,"issue_url":null,"remedy_class":"owner-only","nodes":[]}\n' \
+  >> "$fzlog"
+fz_calls="$tmp_dir/pager-frozen-gh-calls"
+: > "$fz_calls"
+env HOME="$fz" NODE_NAME=nodeFZ-self GH_CALL_LOG="$fz_calls" DASHBOARD_GH_CMD="$gh_stub" \
+  "$PUBLISH" >/dev/null 2>&1
+fzdata="$(data_of "$fz")"
+assert_eq "a fired pager-eval-frozen reaches the payload's pager array too, though it is never a registered key" \
+  "true" "$(jq '[.pager[].key] | index("pager-eval-frozen") != null' <<<"$fzdata")"
+assert_eq "  ... alongside the registered key already firing" "2" \
+  "$(jq '.pager | length' <<<"$fzdata")"
+assert_eq "  ... carrying its own evidence and first_seen, not just its key" \
+  "the peers view has not advanced in 90m 2026-07-26T00:00:00Z" \
+  "$(jq -r '.pager[] | select(.key == "pager-eval-frozen") | "\(.evidence) \(.first_seen)"' <<<"$fzdata")"
+
 # A --no-github tick carries the index forward like every other GitHub-sourced
 # panel; blanking it would empty every hover card on the page between fetches.
 run_publish "$x" NODE_NAME=nodeX-self
