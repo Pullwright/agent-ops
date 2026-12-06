@@ -350,6 +350,15 @@
     downstream gates a retry on `resume_at > now`, so one that already reads
     as elapsed the moment it is recorded would never actually hold a stage
     back (agent-ops#3023).
+
+    A replaced `resume_at` is recorded as an estimate: the same event's
+    `reset_known` is `false` whatever the rejected value claimed. Only a
+    *stated* reset can ever fail the check — both fallback paths compute
+    their cooldown forward from now and so always pass — so the flag would
+    otherwise say the message named a time while the event carries one this
+    system invented, and requirement 2.1b never probes a stated reset: the
+    fleet would sleep the whole fallback with nothing able to retire it
+    early.
 11. <a id="impl-11"></a>**Cleanup.** Always: delete the cycle's workspace, engage the Enabler if
     this cycle should (requirement 35), log the schedule slots this cycle's
     own run overlapped, if any (requirement 11a), write a `cycle-end` event,

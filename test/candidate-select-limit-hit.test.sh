@@ -151,6 +151,26 @@ assert_true "a structured resetsAt already in the past is sanitized to a future 
 warning="$(last_warning_event)"
 assert_true "the sanitization is itself logged as a warning" \
   bash -c "[[ -n '$warning' ]]"
+# The replacement is this system's own guess, so the event must grade it as
+# one: left `true`, requirement 2.1b would never probe the stand-down (a
+# stated reset is deliberately never probed) and the fleet would sleep the
+# whole fallback on an invented time.
+assert_eq "a sanitized resume_at is recorded as an estimate, not a stated reset" \
+  "false" "$(jq -r '.reset_known' <<<"$event")"
+
+# --- …and a structured resetsAt that is genuinely in the future keeps ------
+#     its stated-reset grading --------------------------------------------
+rm -f "$log_file"; log_file="$(mktemp)"
+future_reset_epoch=$(( $(date +%s) + 3600 ))
+stage_rate_limit_json="$(jq -nc --argjson r "$future_reset_epoch" '{rateLimitType: "five_hour", resetsAt: $r}')"
+
+detect_and_log_limit_hit "$work_dir/out"
+event="$(last_limit_hit_event)"
+assert_eq "a future structured resetsAt is still recorded as a stated reset" \
+  "true" "$(jq -r '.reset_known' <<<"$event")"
+assert_eq "a future structured resetsAt is passed through unchanged" \
+  "$(date -u -d "@$future_reset_epoch" +%Y-%m-%dT%H:%M:%SZ)" "$(jq -r '.resume_at' <<<"$event")"
+assert_eq "no warning accompanies an acceptable resume_at" "" "$(last_warning_event)"
 
 rm -rf "$work_dir"
 rm -f "$log_file"

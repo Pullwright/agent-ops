@@ -2007,6 +2007,18 @@ detect_and_log_limit_hit() {
   if ! sanitized="$(limit_sanitize_resume_at "$resume_at" "$ts" "$limit_cooldown_default_hours")"; then
     log_event "warning" "$(jq -nc --arg r "$resume_at" --arg t "$ts" \
       '{detail: ("limit-hit resume_at " + $r + " was not strictly after its own ts " + $t + " — replaced with a safe cooldown instead (agent-ops#3023)")}')"
+    # And the replacement is an estimate, so the event must say so. Every
+    # rejection here necessarily arrives with `reset_known` true — the two
+    # fallback paths (`limit_decide`, `limit_decide_structured`) compute
+    # their own cooldown forward from now and so can never fail the check,
+    # which leaves a *stated* reset as the only value that ever reaches
+    # this branch. Left true, the stand-down would claim a reset time the
+    # message named while carrying one this system invented: requirement
+    # 2.1b never probes a stated reset ("asking earlier is the one spend
+    # that buys nothing", lib/standdown.sh), so the fleet would sleep the
+    # whole fallback on a guess with no probe to retire it early — the
+    # exact case `reset_known` exists to keep apart (requirement 10).
+    reset_known=false
   fi
   resume_at="$sanitized"
   log_event "limit-hit" "$(jq -nc --arg r "$resume_at" --arg c "$class" --argjson k "$reset_known" \

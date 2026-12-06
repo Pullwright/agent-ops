@@ -238,4 +238,7 @@
     produces the unrelated timestamp as `resume_at` end to end; and a
     structured `rate_limit_info` whose own `resetsAt` is already in the past
     is sanitized to a future `resume_at` with an accompanying `warning`
-    event, rather than written as given.
+    event, rather than written as given — and that same event's
+    `reset_known` is `false`, recording the replacement as the estimate it
+    is rather than as the reset the rejected value claimed, so requirement
+    2.1b's own probe still runs against it.

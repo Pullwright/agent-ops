@@ -460,6 +460,11 @@ log_shared_limit_hit() {
   if ! sanitized="$(limit_sanitize_resume_at "$resume_at" "$ts" "$limit_cooldown_default_hours")"; then
     log_event "warning" "$(jq -nc --arg r "$resume_at" --arg t "$ts" \
       '{detail: ("limit-hit resume_at " + $r + " was not strictly after its own ts " + $t + " — replaced with a safe cooldown instead (agent-ops#3023)")}')"
+    # The replacement is this system's own guess, never the message's
+    # stated reset — see lib/candidate-select.sh's copy of this comment for
+    # why leaving `reset_known` true would suppress requirement 2.1b's own
+    # probe and sleep the whole fallback on it.
+    reset_known=false
   fi
   resume_at="$sanitized"
   jq -nc --arg ts "$ts" --arg cycle "$review_id" --arg node "$node_name" --arg r "$resume_at" --arg c "$class" --argjson k "$reset_known" --arg p "$provider" \
