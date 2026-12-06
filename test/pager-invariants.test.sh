@@ -1938,6 +1938,42 @@ assert_eq "a fractional engage cutoff (1.5h) still fires for the same stale cand
 assert_eq "  ... naming #10" "1" "$(grep -c 'o/r#10' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS=2
 
+# --- void-extract-nearing-arg-max-cap (agent-ops#1641, agent-ops#1647) -----
+
+voidcap_log="$WORKDIR/void-extract-nearing-arg-max-cap.jsonl"
+write_log "$voidcap_log" \
+  "$(jq -nc --arg ts "$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning",
+     detail: "void extract is 102907 bytes across 135 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items"}')"
+verdict="$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_log")"
+assert_eq "a void-extract warning within the trailing 24h: fires" "true" "$(jq -r '.firing' <<<"$verdict")"
+assert_eq "  ... evidence is the warning's own detail verbatim" \
+  "void extract is 102907 bytes across 135 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items" \
+  "$(jq -r '.evidence' <<<"$verdict")"
+assert_eq "  ... nodes names the node that logged it, for the dashboard's node-card badge" \
+  '["n1"]' "$(jq -c '.nodes' <<<"$verdict")"
+assert_reduced_verdict_eq void-extract-nearing-arg-max-cap "[]" "$voidcap_log"
+
+voidcap_old_log="$WORKDIR/void-extract-nearing-arg-max-cap-old.jsonl"
+write_log "$voidcap_old_log" \
+  "$(jq -nc --arg ts "$(date -u -d '30 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c0", event: "warning",
+     detail: "void extract is 103000 bytes across 136 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items"}')"
+assert_eq "a void-extract warning past the trailing 24h window: does not fire (self-clears)" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_old_log")")"
+
+voidcap_other_log="$WORKDIR/void-extract-nearing-arg-max-cap-other.jsonl"
+write_log "$voidcap_other_log" \
+  "$(jq -nc --arg ts "$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning", detail: "an unrelated warning"}')"
+assert_eq "an unrelated warning never fires this invariant" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_other_log")")"
+
+voidcap_empty_log="$WORKDIR/void-extract-nearing-arg-max-cap-empty.jsonl"
+: > "$voidcap_empty_log"
+assert_eq "no warnings at all: never fires" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_empty_log")")"
+
 printf '\n'
 if (( failures )); then
   printf '%d assertion(s) failed\n' "$failures"

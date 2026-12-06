@@ -2087,6 +2087,54 @@ pager_remedy_pr_unreviewed() {
   printf 'enqueued %d ready pull request(s) into requirement 46'\''s own retry/escalate memory (approver-unreviewed-engaged, result: unavailable)' "$engaged"
 }
 
+# --- agent-ops#1641/#1647: void-extract retirement --------------------------
+
+# pager_eval_void_extract_nearing_arg_max_cap FLEET_NODES_JSON UNION_LOG_FILE
+# Fires when lib/candidate-gather.sh's own void-extract-size `warning` (its
+# `detail` containing "approaching the 131072-byte MAX_ARG_STRLEN cap")
+# appears anywhere in the trailing 24h — the same signature agent-ops#1641
+# found only because a human happened to read sampled log lines, twice,
+# after the retirement path requirements 34k/34n describe had already
+# run. A single occurrence is enough to file: that warning already embeds
+# its own safety margin (it fires once the extract passes 100,000 of the
+# 131,072-byte MAX_ARG_STRLEN cap), so waiting for a second one before
+# paging is exactly the "wait for confirmation" delay that let the
+# 2026-08-12 fleet-wide livelock reach every node before anyone noticed. The
+# 24h trailing window, not "ever", is what lets this clear on its own once
+# retirement genuinely catches the extract back up: the warning only logs
+# while the condition holds, so there is no later event to read as
+# "cleared", and ageing the last sighting out of the window is the same
+# technique escalation-burst and landing-never-armed already use for exactly
+# that reason.
+#
+# Reports the matched warning's own `detail` as evidence verbatim — it
+# already names the byte/entry counts and points at void_retire_after_days
+# and requirements 34k/34n, so no further parsing is needed — and the
+# logging node, if any, as `nodes` for the dashboard's own node-card badge.
+# Registered `owner-only` (agent-ops#1647's own direction): confirming
+# whether `retire_void_items`'s callers are actually actioning retirable
+# entries, or choosing between lowering `void_retire_after_days` and
+# raising this warning's own byte margin, is a human/Enabler judgement call
+# this pipeline cannot make for itself (agent-ops#1641's own audit).
+pager_eval_void_extract_nearing_arg_max_cap() {
+  local _fleet_nodes_json="$1" union_log_file="$2"
+  [[ -f "$union_log_file" ]] || { printf '{"firing":false}'; return 0; }
+  jq -c -R -n --argjson now "$(date -u +%s)" '
+    86400 as $w
+    | [ inputs | select(length > 0) | (fromjson? // empty)
+        | select(.event == "warning"
+                 and ((.detail // "") | contains("approaching the 131072-byte MAX_ARG_STRLEN cap")))
+        | select((try (.ts | fromdateiso8601) catch null) != null)
+        | select(($now - (.ts | fromdateiso8601)) <= $w) ] as $hits
+    | if ($hits | length) == 0 then {firing: false}
+      else
+        ($hits | sort_by(.ts) | last) as $latest
+        | {firing: true, evidence: $latest.detail,
+           nodes: (if ($latest.node // "") == "" then [] else [$latest.node] end)}
+      end
+  ' < "$union_log_file" 2>/dev/null || printf '{"firing":false}'
+}
+
 # pager_register_builtin_invariants [STALE_FILE_AFTER_MINUTES] \
 #                                    [CYCLE_INTERVAL_MINUTES]
 # Register every built-in invariant above with lib/pager.sh's own registry.
@@ -2228,4 +2276,8 @@ pager_register_builtin_invariants() {
   pager_register pr-unreviewed pager_eval_pr_unreviewed \
     pipeline-act pager_remedy_pr_unreviewed
   pager_declare_events pr-unreviewed approver-verdict approver-unreviewed-engaged warning
+  pager_register void-extract-nearing-arg-max-cap pager_eval_void_extract_nearing_arg_max_cap \
+    owner-only \
+    "The void extract is approaching the 131072-byte MAX_ARG_STRLEN cap even after this cycle's own retirement ran (requirement 34n) — the shape of fault that took the whole fleet offline on 2026-08-12. agent-ops#1641's own audit confirmed the retirement wiring itself is sound (test/void-retire-wiring.test.sh, test/cycle-state.test.sh both green): this is an accrual-vs-retirement-rate problem, not a wiring one, so the remaining choice is between two options with different operator-visible effects: (a) lowering void_retire_after_days, which shortens how long a retired-but-still-referenced id stays covered by dedup against being re-voided; or (b) raising this warning's own byte safety margin, which only changes when the warning fires, not retention. Decide between them; do not pick one by default. Re-check requirements 34k/34n and retire_void_items (lib/cycle-state.sh) directly if the audit's conclusion no longer holds by the time this pages."
+  pager_declare_events void-extract-nearing-arg-max-cap warning
 }

@@ -376,6 +376,13 @@ A pull request older than `approver_unreviewed_engage_after_hours` carries no st
 - **Is a fault?** Yes. A pull request fell outside the sweep meant to catch exactly this.
 - **What to do:** Handled automatically by `pager_remedy_pr_unreviewed`.
 
+### `void-extract-nearing-arg-max-cap`
+
+The void extract's own `warning` ("approaching the 131072-byte MAX_ARG_STRLEN cap") appeared in the trailing 24h, even after that cycle's own retirement ran (requirement 34n) — the same shape of fault behind the 2026-08-12 fleet-wide livelock.
+
+- **Is a fault?** Maybe. First confirm `retire_void_items`'s callers (`lib/candidate-gather.sh`) are still supplying a complete `ACTIONED_JSON` — `test/void-retire-wiring.test.sh` guards the known ways this has regressed before.
+- **What to do:** If the wiring is sound, decide between lowering `void_retire_after_days` (shortens how long a retired-but-still-referenced id stays covered by dedup against being re-voided) and raising this warning's own byte safety margin (only changes when the warning fires, not retention) — the page's own evidence carries the matched warning's byte/entry counts.
+
 ## Landing refusal classes
 
 `_LANDING_REFUSAL_CLASSES` (`lib/landing.sh`) is the closed set of values
