@@ -284,8 +284,18 @@ log_event() { log_event_append "$monitor_log_file" monitor "$monitor_id" "$node_
 # exact shape both siblings' stand-downs and the dashboard already read, so a
 # limit hit in any pipeline stands all three down.
 log_shared_limit_hit() {
-  local resume_at="$1" class="$2" reset_known="$3" ts
+  local resume_at="$1" class="$2" reset_known="$3" ts sanitized
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # Sanity assertion (requirement 10a, agent-ops#3023): a resume_at that is
+  # not strictly after this event's own ts never reaches the log as a
+  # cooldown — every reader downstream gates a retry on `resume_at > now`,
+  # so one that reads as already elapsed the moment it is recorded would
+  # never actually hold the stage back.
+  if ! sanitized="$(limit_sanitize_resume_at "$resume_at" "$ts" "$limit_cooldown_default_hours")"; then
+    log_event "warning" "$(jq -nc --arg r "$resume_at" --arg t "$ts" \
+      '{detail: ("limit-hit resume_at " + $r + " was not strictly after its own ts " + $t + " — replaced with a safe cooldown instead (agent-ops#3023)")}')"
+  fi
+  resume_at="$sanitized"
   jq -nc --arg ts "$ts" --arg cycle "$monitor_id" --arg node "$node_name" \
     --arg r "$resume_at" --arg c "$class" --argjson k "$reset_known" --arg p "${stage_provider:-anthropic}" \
     '{ts: $ts, cycle: $cycle, node: $node, event: "limit-hit", resume_at: $r, class: $c, reset_known: $k, provider: $p}' \
@@ -308,7 +318,10 @@ detect_and_log_limit_hit() {
   # `limit_phrase_in` below via bash's dynamic scope.
   local limit_phrase_provider="${stage_provider:-anthropic}"
   limit_phrase_in "$out_file" "$out_file.stderr" || return 1
-  text="$(cat "$out_file" "$out_file.stderr" 2>/dev/null || true)"
+  # Confined to the matched phrase's own line(s), never the whole
+  # stdout+stderr blob (agent-ops#3023) — see agent-cycle.sh's copy of this
+  # comment for why.
+  text="$(limit_narrow_to_phrase "$out_file" "$out_file.stderr")"
   IFS=$'\t' read -r resume_at class reset_known < <(limit_decide "$text" "$limit_cooldown_default_hours")
   log_shared_limit_hit "$resume_at" "$class" "$reset_known"
   return 0

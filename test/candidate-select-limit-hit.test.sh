@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+#
+# test/candidate-select-limit-hit.test.sh — regression test for agent-ops#3023:
+# a `limit-hit` event's `resume_at` was found computed in the past (reading as
+# already elapsed the moment it was recorded), which drove the Approver's
+# rate-limit kill loop (#3019) — a stand-down that gates every retry on
+# `resume_at > now` never actually holds back a retry whose cooldown already
+# read as elapsed.
+#
+# The Refiner's own triage of this issue additionally found that
+# `detect_and_log_limit_hit`/`log_shared_limit_hit` looked, from a plain
+# `grep -c … agent-cycle.sh`, like a dead call site in the implementation
+# pipeline: the function is not defined in agent-cycle.sh itself. It is
+# defined in lib/candidate-select.sh instead — moved there whole by #771's
+# split of the claim loop out of agent-cycle.sh — and agent-cycle.sh sources
+# that file (line ~142, after lib/stage-attempt.sh's own call sites at
+# line ~138), so it is live and reachable by the time any stage can call it.
+# This test exercises the real function exactly as agent-ops#3023 found it —
+# sourced from lib/candidate-select.sh, the way agent-cycle.sh does — rather
+# than a stub, so a future regression that actually breaks reachability
+# would fail here.
+#
+# No test framework is used (none exists elsewhere in this repo). Run
+# directly:
+#
+#   ./test/candidate-select-limit-hit.test.sh
+#
+# Exit status is 0 iff every assertion passed.
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+failures=0
+
+assert_eq() {
+  local desc="$1" expected="$2" actual="$3"
+  if [[ "$expected" == "$actual" ]]; then
+    printf 'ok   - %s\n' "$desc"
+  else
+    printf 'FAIL - %s (expected %q, got %q)\n' "$desc" "$expected" "$actual"
+    failures=$(( failures + 1 ))
+  fi
+}
+
+assert_true() {
+  local desc="$1"; shift
+  if "$@"; then
+    printf 'ok   - %s\n' "$desc"
+  else
+    printf 'FAIL - %s\n' "$desc"
+    failures=$(( failures + 1 ))
+  fi
+}
+
+# shellcheck source=lib/union-stream.sh
+. "$SCRIPT_DIR/lib/union-stream.sh"
+# shellcheck source=lib/limit-detect.sh
+. "$SCRIPT_DIR/lib/limit-detect.sh"
+# shellcheck source=lib/log-event.sh
+. "$SCRIPT_DIR/lib/log-event.sh"
+# shellcheck source=lib/candidate-select.sh
+. "$SCRIPT_DIR/lib/candidate-select.sh"
+
+# detect_and_log_limit_hit's two ambient-global dependencies that write
+# somewhere other than the cycle's own log — stubbed, the same technique
+# every other test that sources lib/candidate-select.sh whole uses for the
+# functions it is not exercising.
+fleet_limit_publish_calls=0
+fleet_limit_publish() { fleet_limit_publish_calls=$(( fleet_limit_publish_calls + 1 )); return 0; }
+log_node_state_transition_calls=0
+log_node_state_transition() { log_node_state_transition_calls=$(( log_node_state_transition_calls + 1 )); }
+
+# agent-cycle.sh's own log_event wrapper (agent-cycle.sh:1316), reproduced
+# verbatim rather than paraphrased: detect_and_log_limit_hit calls log_event,
+# never log_event_append directly.
+log_file="$(mktemp)"
+cycle_id="test-cycle"
+node_name="poetic-test"
+log_event() { log_event_append "$log_file" cycle "$cycle_id" "$node_name" "$@"; }
+
+limit_cooldown_default_hours=3
+limit_hit_this_cycle=0
+state_repo="owner/repo"
+state_dir="/tmp"
+
+last_limit_hit_event() {
+  jq -c 'select(.event == "limit-hit")' "$log_file" | tail -n1
+}
+last_warning_event() {
+  jq -c 'select(.event == "warning")' "$log_file" | tail -n1
+}
+
+# --- An ordinary phrase match logs a sane limit-hit event -----------------
+work_dir="$(mktemp -d)"
+printf 'rate limit hit, please retry\n' > "$work_dir/out"
+: > "$work_dir/out.stderr"
+
+unset stage_rate_limit_json stage_provider
+detect_and_log_limit_hit "$work_dir/out"
+rc=$?
+assert_eq "an ordinary phrase match reports success" "0" "$rc"
+
+event="$(last_limit_hit_event)"
+assert_eq "a limit-hit event was actually logged — detect_and_log_limit_hit is reachable from lib/candidate-select.sh" \
+  "limit-hit" "$(jq -r '.event' <<<"$event")"
+assert_eq "the logged event names the default anthropic provider" \
+  "anthropic" "$(jq -r '.provider' <<<"$event")"
+event_resume_epoch="$(date -u -d "$(jq -r '.resume_at' <<<"$event")" +%s 2>/dev/null || echo 0)"
+now_epoch="$(date +%s)"
+assert_true "the logged resume_at is in the future" \
+  bash -c "(( $event_resume_epoch > $now_epoch ))"
+
+# --- The actual #3023 incident shape: an unrelated earlier timestamp sits --
+#     ahead of the limit phrase in the same transcript ---------------------
+rm -f "$log_file"; log_file="$(mktemp)"
+printf 'node-health: last failed 2026-11-27T22:57:58Z\nrate limit hit, please retry\n' \
+  > "$work_dir/out"
+: > "$work_dir/out.stderr"
+
+detect_and_log_limit_hit "$work_dir/out"
+rc=$?
+assert_eq "the noisy transcript still reports success" "0" "$rc"
+
+event="$(last_limit_hit_event)"
+noisy_resume="$(jq -r '.resume_at' <<<"$event")"
+assert_true "resume_at from a noisy transcript is never the unrelated 2026-11-27 timestamp" \
+  bash -c "[[ '$noisy_resume' != '2026-11-27T22:57:58Z' ]]"
+noisy_resume_epoch="$(date -u -d "$noisy_resume" +%s 2>/dev/null || echo 0)"
+assert_true "resume_at from a noisy transcript is strictly in the future" \
+  bash -c "(( $noisy_resume_epoch > $now_epoch ))"
+
+# --- The structured path's own resume_at is sanitized the same way --------
+rm -f "$log_file"; log_file="$(mktemp)"
+printf 'irrelevant\n' > "$work_dir/out"
+: > "$work_dir/out.stderr"
+past_reset_epoch=$(( $(date +%s) - 3600 ))
+stage_rate_limit_json="$(jq -nc --argjson r "$past_reset_epoch" '{rateLimitType: "five_hour", resetsAt: $r}')"
+stage_provider="anthropic"
+
+detect_and_log_limit_hit "$work_dir/out"
+rc=$?
+assert_eq "a structured rate_limit_info with a past resetsAt still reports success" "0" "$rc"
+
+event="$(last_limit_hit_event)"
+structured_resume_epoch="$(date -u -d "$(jq -r '.resume_at' <<<"$event")" +%s 2>/dev/null || echo 0)"
+assert_true "a structured resetsAt already in the past is sanitized to a future resume_at" \
+  bash -c "(( $structured_resume_epoch > $now_epoch ))"
+warning="$(last_warning_event)"
+assert_true "the sanitization is itself logged as a warning" \
+  bash -c "[[ -n '$warning' ]]"
+
+rm -rf "$work_dir"
+rm -f "$log_file"
+
+echo
+if (( failures == 0 )); then
+  echo "All candidate-select limit-hit assertions passed."
+  exit 0
+else
+  echo "$failures candidate-select limit-hit assertion(s) FAILED."
+  exit 1
+fi

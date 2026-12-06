@@ -1145,8 +1145,9 @@ run_model_stage() {
   # run that detects the transition and false for every run before or after.
   # shellcheck disable=SC2034
   stage_lane_managed_key_detected=""
-  # Read by detect_and_log_limit_hit's three copies (agent-cycle.sh,
-  # review-cycle.sh, monitor-cycle.sh), which shellcheck cannot see from here.
+  # Read by detect_and_log_limit_hit's three copies (lib/candidate-select.sh,
+  # sourced by agent-cycle.sh; review-cycle.sh; monitor-cycle.sh), which
+  # shellcheck cannot see from here.
   # Falls back to `anthropic` for a MODEL the map holds nothing for; an empty
   # MODEL is handled separately, since bash makes an empty subscript on an
   # associative array a hard "bad array subscript" error rather than an empty

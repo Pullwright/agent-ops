@@ -205,3 +205,33 @@
     kind; and a human comment landing on the thread after that same prior
     reconcile breaks the streak, so the next `escalation-failed` outcome
     posts a fresh correcting comment rather than staying silent.
+10a. <a id="impl-ac-10a"></a>**A `limit-hit` event's `resume_at` is confined to the matched
+    phrase's own text, and never reaches the log already elapsed
+    (requirement 10a, agent-ops#3023).** `test/limit-detect.test.sh` passes,
+    against the real `lib/limit-detect.sh`:
+    - **`limit_narrow_to_phrase`** drops a line carrying an unrelated
+      ISO-8601-shaped timestamp while keeping the line that actually carries
+      the limit phrase; feeding its output to `limit_decide` yields a
+      resume_at that is never that unrelated timestamp and is strictly in
+      the future — reproducing, as a demonstration, that feeding
+      `limit_decide` the *whole* unnarrowed blob instead (the pre-fix
+      behaviour) does produce exactly that unrelated timestamp as
+      `resume_at`.
+    - **`limit_sanitize_resume_at`** passes a resume_at already strictly
+      after the given `ts` through unchanged, with exit 0; replaces one that
+      is before or equal to `ts` — including the exact ~9h40m-stale shape
+      this issue was filed over, and an unparseable `resume_at` — with
+      `ts` plus the fallback cooldown, with exit 1.
+
+    `test/candidate-select-limit-hit.test.sh` passes, against the real
+    `detect_and_log_limit_hit` sourced from `lib/candidate-select.sh` exactly
+    as `agent-cycle.sh` reaches it — proving the function is reachable at
+    all, which a plain `grep -c detect_and_log_limit_hit agent-cycle.sh`
+    cannot show, since #771 moved its definition out to that lib file
+    without moving its two call sites in `lib/stage-attempt.sh`: an ordinary
+    phrase match logs a `limit-hit` event with a future `resume_at`; the same
+    noisy-blob shape `limit_narrow_to_phrase` is tested against above never
+    produces the unrelated timestamp as `resume_at` end to end; and a
+    structured `rate_limit_info` whose own `resetsAt` is already in the past
+    is sanitized to a future `resume_at` with an accompanying `warning`
+    event, rather than written as given.
