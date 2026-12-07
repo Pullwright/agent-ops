@@ -1862,12 +1862,15 @@ PAGER_REMEDY_NODE="n1"
 PAGER_REMEDY_CYCLE="c9"
 outcome="$(pager_remedy_pr_unreviewed pr-unreviewed "irrelevant, re-derived live")"
 assert_eq "the remedy enqueues exactly the one candidate" \
-  "enqueued 1 ready pull request(s) into requirement 46's own retry/escalate memory (approver-unreviewed-engaged, result: unavailable)" \
+  "enqueued 1 ready pull request(s) into requirement 46's own retry/escalate memory (approver-unreviewed-engaged, result: unavailable-no-engage)" \
   "$outcome"
 assert_eq "  ... logging a fresh approver-unreviewed-engaged event for #10" "1" \
   "$(grep -c '\"pr_url\":\"https://github.com/o/r/pull/10\"' "$pager_remedy_pr")"
-assert_eq "  ... result unavailable, never claiming a real review was posted" "1" \
-  "$(grep -c '\"result\":\"unavailable\"' "$pager_remedy_pr")"
+# agent-ops#3019: this framework can never attempt a real engagement (no
+# clone, no model credential), so it is always unavailable-no-engage, never
+# the unavailable-killed a model process that actually started could be.
+assert_eq "  ... result unavailable-no-engage, never claiming a real review was posted" "1" \
+  "$(grep -c '\"result\":\"unavailable-no-engage\"' "$pager_remedy_pr")"
 
 # issue #1366: an empty cutoff here disables the *entire* pr-unreviewed
 # invariant just as silently. _pager_pr_unreviewed_candidates's own upstream

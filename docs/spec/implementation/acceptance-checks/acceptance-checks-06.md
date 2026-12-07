@@ -204,8 +204,8 @@
     one younger than the cutoff, on one whose `reviewDecision` already names
     a standing decision, or on one already carrying any of the three
     disqualifying union-log events; its remedy logs a fresh
-    `approver-unreviewed-engaged` event (`result: "unavailable"`) for every
-    candidate found, re-deriving the candidate set live rather than parsing
+    `approver-unreviewed-engaged` event (`result: "unavailable-no-engage"`)
+    for every candidate found, re-deriving the candidate set live rather than parsing
     the evidence string, and reports how many it enqueued.
 
     The same file also drives agent-ops#2277's `gather-claimed-degraded`

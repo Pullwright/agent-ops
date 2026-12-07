@@ -271,9 +271,10 @@
 #                           duplicated. pipeline-act: the remedy logs the
 #                           identical approver-unreviewed-engaged event
 #                           requirement 46's own sweep would (`result:
-#                           "unavailable"`, truthful — this framework has no
-#                           clone or model credential to post a real review
-#                           with) for every candidate found — which starts
+#                           "unavailable-no-engage"`, truthful — this
+#                           framework has no clone or model credential to
+#                           even attempt a real engagement) for every
+#                           candidate found — which starts
 #                           the escalate clock `_approver_restale_sweep_repo`
 #                           reads (`approver_unreviewed_prior_engagement`)
 #                           for a pull request that clock had never started
@@ -2056,9 +2057,13 @@ pager_eval_pr_unreviewed() {
 # Pipeline act: re-derives the same candidate set (never parses EVIDENCE's
 # own prose, `pager_remedy_page_outlived_item`'s own terms) and, for each,
 # logs the identical `approver-unreviewed-engaged` event requirement 46's own
-# sweep would (`result: "unavailable"` — truthful, since this framework has
-# no clone or model credential with which to post a real review itself, the
-# same host-independence this issue's own compatibility note requires).
+# sweep would (`result: "unavailable-no-engage"` — truthful, since this
+# framework has no clone or model credential with which to even attempt a
+# real engagement, let alone post a review, the same host-independence this
+# issue's own compatibility note requires; agent-ops#3019 split the sweep's
+# own single `unavailable` into three, of which this is the one that always
+# applies here — this framework's own engagement never starts, so it is
+# never the `unavailable-killed` a model process actually running could be).
 # Logging it is the "enqueue" the issue's own remedy text asks for: it starts
 # the escalate clock `_approver_restale_sweep_repo` reads
 # (`approver_unreviewed_prior_engagement`) for a pull request that clock had
@@ -2081,10 +2086,10 @@ pager_remedy_pr_unreviewed() {
     [[ -n "$url" ]] || continue
     pager_log_event "$log_file" "$node" "$cycle" "approver-unreviewed-engaged" \
       "$(jq -nc --arg u "$url" --arg r "$repo" --arg h "$head" \
-        '{pr_url: $u, repo: $r, head: $h, result: "unavailable"}')"
+        '{pr_url: $u, repo: $r, head: $h, result: "unavailable-no-engage"}')"
     engaged=$(( engaged + 1 ))
   done <<<"$hits"
-  printf 'enqueued %d ready pull request(s) into requirement 46'\''s own retry/escalate memory (approver-unreviewed-engaged, result: unavailable)' "$engaged"
+  printf 'enqueued %d ready pull request(s) into requirement 46'\''s own retry/escalate memory (approver-unreviewed-engaged, result: unavailable-no-engage)' "$engaged"
 }
 
 # --- agent-ops#1641/#1647: void-extract retirement --------------------------
