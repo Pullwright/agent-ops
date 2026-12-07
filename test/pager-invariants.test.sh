@@ -2035,6 +2035,25 @@ PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS=""
 assert_eq "an unconfigured stall threshold: never fires, even on the stalled fixture above" \
   "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_log")")"
 
+# `0` and a non-numeric value are the other two spellings of "not configured"
+# the invariant's own header and `config.schema.json` both promise, and they
+# take different code paths from the empty one above: `0` passes the numeric
+# shape test and is rejected by the `> 0` comparison after it, while a
+# non-numeric value is rejected by the shape test itself. Pinned separately
+# because an installation that has deliberately switched this invariant off
+# with `pager_void_retirement_stall_hours: 0` must not be paged by it, and
+# because `0` is the one value the arithmetic below it could otherwise read
+# as "a threshold of no hours at all", which every stalled fixture would
+# exceed.
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS=0
+assert_eq "a stall threshold of 0: never fires — that is how an operator switches this invariant off" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_log")")"
+
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS="forty-eight"
+assert_eq "a non-numeric stall threshold: never fires" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_log")")"
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS=""
+
 printf '\n'
 if (( failures )); then
   printf '%d assertion(s) failed\n' "$failures"
