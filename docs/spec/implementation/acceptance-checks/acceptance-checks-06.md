@@ -250,11 +250,34 @@
     warnings at all. The whole-fixture-vs-declared-reduction comparison
     (`assert_reduced_verdict_eq`) covers this key too.
 
+    The same file also drives agent-ops#3047's `void-retirement-stalled`
+    invariant: it fires when `void-extract-nearing-arg-max-cap`'s own
+    matched `warning` is present within the identical trailing 24h window
+    and no `void-retired` event has been logged fleet-wide for
+    `pager_void_retirement_stall_hours`, whether the last such event is
+    merely older than that threshold or none has ever been logged at all,
+    with evidence naming the threshold, the matched warning's own detail
+    and the last `void-retired` event's age (or that none exists); it does
+    not fire when a `void-retired` event falls inside the threshold window,
+    when no size warning is present at all (even alongside a stale
+    `void-retired` event), or when `pager_void_retirement_stall_hours` is
+    unset, empty, non-numeric or `0`. The whole-fixture-vs-declared-
+    reduction comparison (`assert_reduced_verdict_eq`) covers this key too.
+    `test/void-close-sweep.test.sh` passes with a case where the sweep is
+    handed one or more candidates for a repo and produces no
+    `void-object-closed`/`warning` action for any of them — whether the
+    sweep script exits 0 with no output or crashes with a non-zero exit,
+    since the caller's own `|| true` discards the exit code either way: a
+    `warning` event is logged naming that repo and the candidate count,
+    distinct from the existing byte-size `warning` this same block already
+    logs.
+
     `scripts/render-config-table.sh --check` passes with
     `pager_stale_file_after_minutes`/`pager_dashboard_fetch_seconds`/
     `pager_idle_cycles`/`pager_repair_rate_percent`/`pager_escalation_burst`/
-    `pager_landing_armed_within_days` added. `scripts/lint-shell.sh` is
-    clean on every file this requirement touches.
+    `pager_landing_armed_within_days`/`pager_void_retirement_stall_hours`
+    added. `scripts/lint-shell.sh` is clean on every file this requirement
+    touches.
 
 73. <a id="impl-ac-73"></a>**An open question the Reviewer could not settle holds unattended landing,
    resolves through the configured ladder, and never through a new commit

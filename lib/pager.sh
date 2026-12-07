@@ -8,7 +8,8 @@
 # BURST/PAGER_REMEDY_LOG_FILE/PAGER_REMEDY_UNION_LOG_FILE/PAGER_REMEDY_NODE/
 # PAGER_REMEDY_CYCLE, and agent-ops#1280's PAGER_EVAL_REPOS_JSON/PAGER_EVAL_
 # PR_LABEL/PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS/PAGER_EVAL_
-# LANDING_ARMED_WITHIN_DAYS, are set here for a dynamically-invoked EVAL_FN/
+# LANDING_ARMED_WITHIN_DAYS, and agent-ops#3047's PAGER_EVAL_VOID_RETIREMENT_
+# STALL_HOURS, are set here for a dynamically-invoked EVAL_FN/
 # remedy function to read (see this file's own header) — real, load-bearing
 # reads this tool cannot see across an indirect call by name.
 # SC2016: every backtick inside a single-quoted printf format string below is
@@ -683,7 +684,9 @@ Retired automatically by lib/pager.sh (issue #1278)."
 #                     [REPAIR_RATE_PERCENT] [ESCALATION_BURST] [REPOS_JSON] \
 #                     [PR_LABEL] [APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS] \
 #                     [LANDING_ARMED_WITHIN_DAYS] [NOTIFY_EVENTS_JSON] \
-#                     [NOTIFY_MIN_INTERVAL]
+#                     [NOTIFY_MIN_INTERVAL] [[PEERS_STALE/PEERS_LAST_OK_TS,
+#                     consumed by pager_evaluate itself before this call]] \
+#                     [VOID_RETIREMENT_STALL_HOURS]
 # The five trailing parameters through REVIEW_UNION_LOG_FILE exist for
 # agent-ops#1282's peer-vantage invariants; the three after them
 # (IDLE_CYCLES/REPAIR_RATE_PERCENT/ESCALATION_BURST) are agent-ops#1281's own
@@ -694,11 +697,15 @@ Retired automatically by lib/pager.sh (issue #1278)."
 # to `pager_file`/`pager_close` below — see PAGER_EVAL_CYCLE_INTERVAL_MINUTES
 # and its siblings, set just below, and this file's own header for why they
 # travel as plain variables rather than through EVAL_FN's two-argument
-# contract. Every call site before #1282, and every existing test, omits
-# them; an omitted trailing bash positional parameter reads as empty, which
-# every EVAL_FN that reads one treats as "nothing configured — never fire",
-# and which `notify_post` treats as "no notify channel configured" the same
-# way.
+# contract. VOID_RETIREMENT_STALL_HOURS, appended last (agent-ops#3047,
+# following the same append-only convention every cohort since #1282 has
+# used rather than inserting in the middle, which would shift every
+# positional argument after it at every call site), is void-retirement-
+# stalled's own threshold. Every call site before #1282, and every existing
+# test, omits these trailing parameters; an omitted trailing bash positional
+# parameter reads as empty, which every EVAL_FN that reads one treats as
+# "nothing configured — never fire", and which `notify_post` treats as "no
+# notify channel configured" the same way.
 _pager_evaluate_one() {
   local key="$1" claim_script="$2" pager_repo="$3" label="$4" \
         escalation_label="$5" assignee="$6" webhook_url="$7" min_firing_minutes="$8" \
@@ -709,7 +716,8 @@ _pager_evaluate_one() {
         repair_rate_percent="${20:-}" escalation_burst="${21:-}" \
         repos_json="${22:-}" pr_label="${23:-}" \
         approver_unreviewed_engage_after_hours="${24:-}" landing_armed_within_days="${25:-}" \
-        notify_events_json="${26:-null}" notify_min_interval="${27:-600}"
+        notify_events_json="${26:-null}" notify_min_interval="${27:-600}" \
+        void_retirement_stall_hours="${30:-}"
   local eval_fn remedy_class remedy_arg window claim_key claim_rc
   eval_fn="${PAGER_EVAL_FN[$key]}"
   remedy_class="${PAGER_REMEDY_CLASS[$key]}"
@@ -767,6 +775,9 @@ _pager_evaluate_one() {
   PAGER_EVAL_PR_LABEL="$pr_label"
   PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS="$approver_unreviewed_engage_after_hours"
   PAGER_EVAL_LANDING_ARMED_WITHIN_DAYS="$landing_armed_within_days"
+  # agent-ops#3047's own: void-retirement-stalled's trailing-window
+  # threshold, the identical documented-exception pattern above.
+  PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS="$void_retirement_stall_hours"
   # A pipeline-act remedy that needs to log its own union-log event (rather
   # than merely call `gh` directly, the way verdict-unanimous/page-outlived-
   # item's remedies do) has no other way to reach LOG_FILE/NODE/CYCLE: REMEDY_ARG's
@@ -942,11 +953,19 @@ _pager_evaluate_frozen_guard() {
 #                [REPOS_JSON] [PR_LABEL] \
 #                [APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS] \
 #                [LANDING_ARMED_WITHIN_DAYS] [NOTIFY_EVENTS_JSON] \
-#                [NOTIFY_MIN_INTERVAL] [PEERS_STALE] [PEERS_LAST_OK_TS]
+#                [NOTIFY_MIN_INTERVAL] [PEERS_STALE] [PEERS_LAST_OK_TS] \
+#                [VOID_RETIREMENT_STALL_HOURS]
 # The fourteen trailing, optional parameters through NOTIFY_MIN_INTERVAL are
 # agent-ops#1282's, agent-ops#1281's, agent-ops#1280's and agent-ops#1279's
 # own — see _pager_evaluate_one's own header for why they exist and why
 # omitting them (every call site before #1282) is safe.
+# VOID_RETIREMENT_STALL_HOURS, appended last rather than inserted among the
+# above (agent-ops#3047), is void-retirement-stalled's own threshold: this
+# function never names it itself, only forwards it to `_pager_evaluate_one`
+# via `"$@"` below, exactly as it already does for every parameter it does
+# not otherwise need — see that function's own header for why it is set as
+# PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS rather than passed through EVAL_FN's
+# two-argument contract.
 #
 # PEERS_STALE/PEERS_LAST_OK_TS are agent-ops#2266's own: this node's own
 # `fleet_peers_stale` verdict and its peers marker's own `last_ok_ts`
