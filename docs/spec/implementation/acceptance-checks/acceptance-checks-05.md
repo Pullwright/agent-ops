@@ -485,8 +485,16 @@
     and never falls back to dismissal or escalation once it reports
     `posted`; the same candidate falls back to `_approver_restale_dismiss`,
     naming the review id resolved from the reviews list, only when
-    `_approver_restale_review` reports `unavailable`, and never escalates on
-    that pass; the identical candidate, when `_approver_restale_review`
+    `_approver_restale_review` reports an `unavailable-*` value, and never
+    escalates on
+    that pass; the same candidate, when the union log already carries an
+    `approver-restale-unavailable` event for its own number whose
+    `unavailable-killed` rate-limit `resume_at` is still in the future
+    (agent-ops#3019), reaches none of `_approver_restale_review`,
+    `_approver_restale_dismiss` or `_approver_restale_escalate` and logs the
+    skip naming that `resume_at`, while the identical fixture with a
+    `resume_at` already passed engages normally; the identical candidate,
+    when `_approver_restale_review`
     reports `unposted` instead (agent-ops#988: a verdict was reached — most
     often an adjudication `escalate` — but nothing was written to GitHub),
     falls back to neither dismissal nor a fresh engagement on the very next
@@ -551,8 +559,12 @@
     standing-review read is unreadable, and a `CHANGES_REQUESTED` one are
     all left alone (the claim-held and unreadable cases logging nothing); a
     head whose prior engagement reported `posted` is never re-engaged, nor
-    is one that reported `unposted` (agent-ops#988), while an `unavailable`
-    one is retried; a first engagement at the current head
+    is one that reported `unposted` (agent-ops#988), while an `unavailable-*`
+    one is retried — unless the same shared standdown memory the stale
+    trigger honours names a still-future `resume_at` for that pull request's
+    own number, in which case this trigger skips its engagement too, logs the
+    skip, and escalates on the strength of neither (agent-ops#3019);
+    a first engagement at the current head
     older than `approver_restale_escalate_after_hours` with still no
     standing review reaches `_approver_unreviewed_escalate` — naming the
     head-scoped item ref and that first engagement's own timestamp, never a
@@ -576,12 +588,28 @@
     verdict with `approver_stage_posted` true — even when the stage writes
     its whole transcript to stdout (`--once`) — reports `unposted`
     (agent-ops#988) when the stubbed stage reaches a verdict but
-    `approver_stage_posted` is false, reports `unavailable` for a stage that
-    reached no verdict at all and for a clone that failed (engaging nothing
+    `approver_stage_posted` is false, reports `unavailable-no-engage` for a
+    stage that reached no verdict at all without being killed and
+    `unavailable-clone` for a clone that failed (engaging nothing
     in that case), restores every borrowed global, and tears its recovery
     clone down; called again in `unreviewed` mode it engages the stage under
     a synthetic work order naming `pr-<n>-approver-unreviewed` instead,
     reporting its outcome through the same global.
+
+    A third harness in the same file pins the one case neither of the two
+    above can produce (agent-ops#3019): a model process that really starts
+    and is then killed mid-run. Its `run_approver_stage` is the thinnest
+    wrapper that still drives the real `run_model_stage`
+    (`lib/stage-run.sh`, unmodified) against a stub runner refusing with the
+    same rejected `rate_limit_event` shape `test/stage-watchdog.test.sh`'s
+    own "rejected" mode uses, leaving `approver_stage_verdict` empty exactly
+    as the real function does on that path. Three identical calls — the
+    issue's own observed shape, three consecutive kills against the one pull
+    request — each report `unavailable-killed` and each log their own
+    `approver-restale-unavailable` event (three, never collapsed into one),
+    naming the `kill_reason`, the `provider` the kill happened against, and
+    the `resume_at` computed from that kill's own refusal, with the whole
+    run surviving under `set -euo pipefail` and writing nothing to stderr.
 
 46a. <a id="impl-ac-46a"></a>**A newer authored commit whose diff is unchanged is not genuine
     progress (requirement 46a, agent-ops#1806).** `test/rebase-only.test.sh`
