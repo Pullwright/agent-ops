@@ -2170,6 +2170,13 @@ pager_eval_void_extract_nearing_arg_max_cap() {
 # simply has nothing actionable this cycle is a human/Enabler judgement call,
 # not one this invariant tries to make — it only says "the mechanism has gone
 # quiet while the symptom it should be fixing is still visible".
+#
+# Both event types are selected inside the stream comprehension rather than
+# collected first and filtered after, the same shape every sibling invariant
+# here uses: the union this reads is measured in hundreds of megabytes
+# (`pager_evaluate`'s own header), and jq holds a decoded object far larger
+# than the line it came from, so an unfiltered `[ inputs ]` would materialise
+# the whole fleet's history once per GitHub tick.
 pager_eval_void_retirement_stalled() {
   local _fleet_nodes_json="$1" union_log_file="$2"
   local stall_hours="${PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS:-}"
@@ -2183,9 +2190,11 @@ pager_eval_void_retirement_stalled() {
     --argjson stall_hours "$stall_hours" '
     86400 as $size_w
     | [ inputs | select(length > 0) | (fromjson? // empty)
+        | select(.event == "void-retired"
+                 or (.event == "warning"
+                     and ((.detail // "") | contains("approaching the 131072-byte MAX_ARG_STRLEN cap"))))
         | select((try (.ts | fromdateiso8601) catch null) != null) ] as $all
-    | ($all | map(select(.event == "warning"
-                 and ((.detail // "") | contains("approaching the 131072-byte MAX_ARG_STRLEN cap"))))
+    | ($all | map(select(.event == "warning"))
        | map(select(($now - (.ts | fromdateiso8601)) <= $size_w))) as $size_hits
     | ($all | map(select(.event == "void-retired"))) as $retired
     | if ($size_hits | length) == 0 then {firing: false}
