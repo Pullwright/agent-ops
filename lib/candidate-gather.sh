@@ -1493,8 +1493,8 @@ if ! (( DRY_RUN )); then
     repo_candidates_json="$(jq -c --arg r "$vslug" '[ .[] | select(.repo == $r)
       | {item, detail, evidence, stage} ]' <<<"$void_close_candidates_json" 2>&1)" \
       || { guard_warn "void:repo_candidates_json" "$repo_candidates_json"; repo_candidates_json='[]'; }
-    repo_candidates_n="$(v="$(jq 'length' <<<"$repo_candidates_json" 2>&1)" \
-      || { guard_warn "void:repo_candidates_n" "$v"; v=0; }; printf '%s' "$v")"
+    repo_candidates_n="$(jq 'length' <<<"$repo_candidates_json" 2>&1)" \
+      || { guard_warn "void:repo_candidates_n" "$repo_candidates_n"; repo_candidates_n=0; }
     sweep_action_n=0
     while IFS= read -r sweep_action; do
       [[ -n "$sweep_action" ]] || continue
