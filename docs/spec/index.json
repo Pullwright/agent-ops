@@ -1100,6 +1100,13 @@
       "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-09.md",
       "title": "An escalation the Script did not file is never claimed on the work"
     },
+    "IMPL AC 10a": {
+      "kind": "impl-ac",
+      "label": "10a",
+      "anchor": "impl-ac-10a",
+      "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-09.md",
+      "title": "A `limit-hit` event's `resume_at` is confined to the matched"
+    },
     "IMPL AC 2j-i": {
       "kind": "impl-ac",
       "label": "2j-i",
@@ -3465,6 +3472,13 @@
       "anchor": "impl-10",
       "file": "docs/spec/implementation/requirements/the-script-10.md",
       "title": "Usage-limit detection."
+    },
+    "IMPL 10a": {
+      "kind": "impl",
+      "label": "10a",
+      "anchor": "impl-10a",
+      "file": "docs/spec/implementation/requirements/the-script-10.md",
+      "title": "The prose scan is confined to the matched phrase's own text, and"
     },
     "IMPL 11": {
       "kind": "impl",

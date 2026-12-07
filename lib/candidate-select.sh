@@ -1955,7 +1955,7 @@ log_voided_items() {
 }
 
 detect_and_log_limit_hit() {
-  local out_file="$1" text resume_at class reset_known evidence=""
+  local out_file="$1" text resume_at class reset_known evidence="" ts sanitized
   # Two sources, and the structured one comes first because it is better
   # evidence, not merely earlier: the stream's own `rate_limit_info` carries
   # an epoch reset time, so the stand-down is a fact rather than the estimate
@@ -1984,14 +1984,43 @@ detect_and_log_limit_hit() {
     # expensive model moments after any stage hit a limit would simply re-hit it
     # (requirement 35's guards).
     limit_hit_this_cycle=1
-    text="$(cat "$out_file" "$out_file.stderr" 2>/dev/null || true)"
+    # Confined to the matched phrase's own line(s), never the whole
+    # stdout+stderr blob (agent-ops#3023): `limit_decide`'s own ISO-8601 scan
+    # takes the first match it finds, unanchored — fed the whole blob, that
+    # can be a timestamp with nothing to do with any reset clause (a
+    # node-health digest quoted into the stage's own prompt, a "last failed"
+    # note), read as the message's own stated reset.
+    text="$(limit_narrow_to_phrase "$out_file" "$out_file.stderr")"
     IFS=$'\t' read -r resume_at class reset_known < <(limit_decide "$text" "$limit_cooldown_default_hours")
-    evidence="$(grep -ihE "$(limit_phrase_regex_for "$limit_phrase_provider")" "$out_file" "$out_file.stderr" 2>/dev/null | head -n1 || true)"
+    evidence="$(head -n1 <<<"$text")"
   fi
   # The API's own words, bounded: what the detector actually saw is what
   # distinguishes an automatic stand-down from an assertion, and is what a
   # later extension must bring fresh (requirement 2; #244).
   evidence="${evidence:0:400}"
+  # Sanity assertion (requirement 10a, agent-ops#3023): a resume_at that is
+  # not strictly after this event's own ts never reaches the log as a
+  # cooldown — every reader downstream gates a retry on `resume_at > now`,
+  # so one that reads as already elapsed the moment it is recorded would
+  # never actually hold the stage back.
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if ! sanitized="$(limit_sanitize_resume_at "$resume_at" "$ts" "$limit_cooldown_default_hours")"; then
+    log_event "warning" "$(jq -nc --arg r "$resume_at" --arg t "$ts" \
+      '{detail: ("limit-hit resume_at " + $r + " was not strictly after its own ts " + $t + " — replaced with a safe cooldown instead (agent-ops#3023)")}')"
+    # And the replacement is an estimate, so the event must say so. Every
+    # rejection here necessarily arrives with `reset_known` true — the two
+    # fallback paths (`limit_decide`, `limit_decide_structured`) compute
+    # their own cooldown forward from now and so can never fail the check,
+    # which leaves a *stated* reset as the only value that ever reaches
+    # this branch. Left true, the stand-down would claim a reset time the
+    # message named while carrying one this system invented: requirement
+    # 2.1b never probes a stated reset ("asking earlier is the one spend
+    # that buys nothing", lib/standdown.sh), so the fleet would sleep the
+    # whole fallback on a guess with no probe to retire it early — the
+    # exact case `reset_known` exists to keep apart (requirement 10).
+    reset_known=false
+  fi
+  resume_at="$sanitized"
   log_event "limit-hit" "$(jq -nc --arg r "$resume_at" --arg c "$class" --argjson k "$reset_known" \
     --arg n "$node_name" --arg e "$evidence" --arg p "${stage_provider:-anthropic}" \
     '{resume_at: $r, class: $c, reset_known: $k, kind: "auto", actor: $n, provider: $p,
