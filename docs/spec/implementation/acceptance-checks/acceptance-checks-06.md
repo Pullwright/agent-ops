@@ -264,13 +264,24 @@
     unset, empty, non-numeric or `0`. The whole-fixture-vs-declared-
     reduction comparison (`assert_reduced_verdict_eq`) covers this key too.
     `test/void-close-sweep.test.sh` passes with a case where the sweep is
-    handed one or more candidates for a repo and produces no
-    `void-object-closed`/`warning` action for any of them — whether the
+    handed one or more candidates for a repo and produces no output at all
+    for any of them — whether the
     sweep script exits 0 with no output or crashes with a non-zero exit,
     since the caller's own `|| true` discards the exit code either way: a
     `warning` event is logged naming that repo and the candidate count,
     distinct from the existing byte-size `warning` this same block already
-    logs.
+    logs. It passes equally with a case where every candidate comes back as
+    an `ineligible` action — a candidate the sweep will never action on any
+    cycle (requirement 34k) — where *no* warning is logged and nothing is
+    logged for the action either: that is a healthy sweep with nothing to do,
+    the ordinary steady state for as long as requirement 34n has not retired
+    the residue, and the one case this warning must not confuse with a
+    stall. `test/close-void-github-items.test.sh` passes with each of the
+    sweep's own never-actionable candidates — a `-conflict-`, `-dequeued-` or
+    `-landing-refusal-` shape, a stageless or unrecognised-`stage` entry, and
+    an id naming no GitHub object — reported as exactly one `ineligible`
+    action carrying its own reason, with no `gh` call made for it and no
+    `deferred` count against it.
 
     `scripts/render-config-table.sh --check` passes with
     `pager_stale_file_after_minutes`/`pager_dashboard_fetch_seconds`/

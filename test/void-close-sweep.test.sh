@@ -90,6 +90,13 @@ case "${STUB_MODE:-echo}" in
   echo)
     cat | jq -c '.[] | {action: "closed", item, number: null}'
     ;;
+  ineligible)
+    # Every candidate is one the real sweep will never action on any cycle —
+    # an unrecognised `stage`, or a `-conflict-`/`-dequeued-`/
+    # `-landing-refusal-` shape. The real script reports each as `ineligible`
+    # (agent-ops#3047) precisely so this case does not read as a stall.
+    cat | jq -c '.[] | {action: "ineligible", item, reason: "not-a-closable-shape"}'
+    ;;
 esac
 STUB
 chmod +x "$stub_bin/close-void-github-items.sh"
@@ -151,6 +158,21 @@ assert_eq "two candidates, zero actions: the warning names the count 2" \
 out="$(run_sweep_block "$one_candidate" crash)"
 assert_eq "a sweep that crashes outright (non-zero exit, no output): logs the same warning" \
   "1" "$(jq -s '[.[] | select(.event == "warning" and (.detail // "" | contains("produced zero actions")))] | length' <<<"$out")"
+
+# --- The false positive this must not produce: candidates the sweep will ---
+# never action on any cycle. A `-conflict-`/`-dequeued-`/`-landing-refusal-`
+# shape, or a void written by a stage the sweep does not recognise, stays in
+# the candidate set for as long as it stays unretired — requirement 34n only
+# retires the first two on a liveness signal plus `void_retire_after_days`,
+# and the third never — so a repo whose residue is entirely such shapes is a
+# *healthy* sweep with nothing to do, on every cycle for weeks. Warning about
+# it would make the #3047 signal fire in the ordinary steady state, which is
+# exactly what it exists to distinguish from.
+
+out="$(run_sweep_block "$two_candidates" ineligible)"
+assert_eq "candidates the sweep reports as ineligible: no zero-actions warning" \
+  "0" "$(jq -s '[.[] | select(.event == "warning" and (.detail // "" | contains("produced zero actions")))] | length' <<<"$out")"
+assert_eq "  ... and nothing is logged for an ineligible action either" "" "$out"
 
 # --- No candidates at all: the repo never appears in the outer loop, so ----
 # there is nothing to warn about — this is "nothing to do", not a stall.

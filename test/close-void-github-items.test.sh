@@ -175,7 +175,9 @@ assert_eq "a delegate-mandate void closes the pull request like any other" \
 
 c="$tmp_dir/case3b-decision-conflict"; mkdir -p "$c"
 out="$(run "$c" '[{"item":"pr-264-conflict-abc123def456","detail":"whatever it claims","stage":"decision"}]')"
-assert_eq "...but the -conflict- exclusion still binds it, stage notwithstanding" "" "$out"
+assert_eq "...but the -conflict- exclusion still binds it, stage notwithstanding" \
+  '{"action":"ineligible","item":"pr-264-conflict-abc123def456","reason":"not-a-closable-shape"}' \
+  "$(jq -c . <<<"$out")"
 assert_eq "...with no gh call made for it either" "" "$(cat "$c/calls.log" 2>/dev/null || true)"
 
 # --- Case 3b-ii: a stageless void — no writer this script recognises — acts on nothing
@@ -183,7 +185,8 @@ assert_eq "...with no gh call made for it either" "" "$(cat "$c/calls.log" 2>/de
 # pins the fail-closed default for a malformed or future-unknown entry.
 c="$tmp_dir/case3b-stageless"; mkdir -p "$c"
 out="$(run "$c" '[{"item":"198","detail":"no stage recorded at all"}]')"
-assert_eq "a stageless void is never actioned" "" "$out"
+assert_eq "a stageless void is never actioned, and is reported as ineligible" \
+  '{"action":"ineligible","item":"198","reason":"unrecognised-stage"}' "$(jq -c . <<<"$out")"
 assert_eq "and gh is never even called for one" "" "$(cat "$c/calls.log" 2>/dev/null || true)"
 
 # --- Case 3c: the corroboration gate must not eat the evidence column --------------
@@ -199,7 +202,9 @@ assert_eq "an empty evidence with a coordinator stage still closes" \
 # --- Case 4: a shape that names no GitHub object is left alone --------------------
 c="$tmp_dir/case4"; mkdir -p "$c"
 out="$(run "$c" '[{"item":"TD-PPagop-26072401","detail":"voided, register not flipped","stage":"coordinator"}]')"
-assert_eq "a register id is never actioned here" "" "$out"
+assert_eq "a register id is never actioned here" \
+  '{"action":"ineligible","item":"TD-PPagop-26072401","reason":"unrecognised-shape"}' \
+  "$(jq -c . <<<"$out")"
 assert_eq "and gh is never even called" "" "$(cat "$c/calls.log" 2>/dev/null || true)"
 
 # --- Case 4b: a merge-conflicts void names a pull request but is left alone -------
@@ -209,7 +214,9 @@ assert_eq "and gh is never even called" "" "$(cat "$c/calls.log" 2>/dev/null || 
 # like a void shape naming no GitHub object at all.
 c="$tmp_dir/case4b"; mkdir -p "$c"
 out="$(run "$c" '[{"item":"pr-264-conflict-abc123def456","detail":"the conflict resolved","stage":"coordinator"}]')"
-assert_eq "a conflict-shaped void is never actioned here" "" "$out"
+assert_eq "a conflict-shaped void is never actioned here" \
+  '{"action":"ineligible","item":"pr-264-conflict-abc123def456","reason":"not-a-closable-shape"}' \
+  "$(jq -c . <<<"$out")"
 assert_eq "and gh is never even called for it" "" "$(cat "$c/calls.log" 2>/dev/null || true)"
 
 # --- Case 4b-ii: a dequeued void likewise names a pull request and is left alone --
@@ -219,7 +226,9 @@ assert_eq "and gh is never even called for it" "" "$(cat "$c/calls.log" 2>/dev/n
 # the identical exclusion.
 c="$tmp_dir/case4b2"; mkdir -p "$c"
 out="$(run "$c" '[{"item":"pr-266-dequeued-abc123def456","detail":"the merge-group failure was fixed","stage":"coordinator"}]')"
-assert_eq "a dequeued-shaped void is never actioned here" "" "$out"
+assert_eq "a dequeued-shaped void is never actioned here" \
+  '{"action":"ineligible","item":"pr-266-dequeued-abc123def456","reason":"not-a-closable-shape"}' \
+  "$(jq -c . <<<"$out")"
 assert_eq "and gh is never even called for it either" "" "$(cat "$c/calls.log" 2>/dev/null || true)"
 
 # --- Case 4b-iii: a landing-refusal void likewise names a pull request and is left alone ---
@@ -229,7 +238,9 @@ assert_eq "and gh is never even called for it either" "" "$(cat "$c/calls.log" 2
 # carries the identical exclusion.
 c="$tmp_dir/case4b3"; mkdir -p "$c"
 out="$(run "$c" '[{"item":"pr-267-landing-refusal-123-456","detail":"every unreconciled comment answered","stage":"coordinator"}]')"
-assert_eq "a landing-refusal-shaped void is never actioned here" "" "$out"
+assert_eq "a landing-refusal-shaped void is never actioned here" \
+  '{"action":"ineligible","item":"pr-267-landing-refusal-123-456","reason":"not-a-closable-shape"}' \
+  "$(jq -c . <<<"$out")"
 assert_eq "and gh is never even called for it either" "" "$(cat "$c/calls.log" 2>/dev/null || true)"
 
 # --- Case 4c: a Dependabot supersession void closes through the ordinary branch ---

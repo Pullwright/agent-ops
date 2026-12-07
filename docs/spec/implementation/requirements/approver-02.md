@@ -937,12 +937,19 @@
     ever been logged); `nodes` names the node that logged the matched size
     warning. The same issue adds a `warning` logged by the act-on-void
     sweep's own call site (`lib/candidate-gather.sh`) when it is handed one
-    or more candidates for a repo but logs zero `void-object-closed`/
-    `warning` actions for it — the exact shape a crash or an exit-code
+    or more candidates for a repo but the sweep produces no output at all for
+    it — the exact shape a crash or an exit-code
     swallow leaves behind, named with the candidate count so a reader can
     judge severity without re-deriving it; an audit of this file's other
     per-repo sweep call sites found none sharing the same
-    candidates-in/actions-out shape to extend the convention to.
+    candidates-in/actions-out shape to extend the convention to. The test is
+    the sweep's own output, not the events the call site logs, and it rests on
+    requirement 34k reporting every candidate it will never action as an
+    `ineligible` action rather than skipping it in silence: a repo whose
+    unretired residue is entirely such shapes is a healthy sweep with nothing
+    to do — the ordinary steady state, for as long as requirement 34n has not
+    retired them — and a warning that fired there too would fire in exactly
+    the case this one exists to distinguish a stall from.
 
     `docs/spec/dashboard/publisher.md`'s "The Publisher" section documents the
     evaluation site and the `WITH_GITHUB`-not-merely-`FULL` gate; its own

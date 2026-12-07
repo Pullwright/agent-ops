@@ -84,12 +84,17 @@
 #   {"action":"closed","item":"198","kind":"issue","closed_by":"sweep"}
 #   {"action":"closed","item":"pr-205-abandoned-…","kind":"pull-request","number":205,"closed_by":"already"}
 #   {"action":"warning","item":"198","detail":…}
+#   {"action":"ineligible","item":"pr-264-conflict-…","reason":"not-a-closable-shape"}
 #   {"action":"deferred","remaining":N}
 # `closed_by: "already"` means the object was found already closed (by a
 # human, or some other route) — still reported, so the caller logs
-# `void-object-closed` and this item is never checked again. The caller logs
-# every action; this script logs nothing itself. Exit 0 unless the arguments
-# are unusable.
+# `void-object-closed` and this item is never checked again. `ineligible`
+# names a candidate this script will never action on any cycle (an
+# unrecognised `stage`, or one of the shapes the pull-request case excludes);
+# the caller logs nothing for it, and it exists so that every candidate
+# produces exactly one line of output or is counted in `deferred` — see
+# `skip`'s own definition below. The caller logs every action it recognises;
+# this script logs nothing itself. Exit 0 unless the arguments are unusable.
 #
 # Environment: SWEEP_GH overrides `gh` (tests stub it).
 
@@ -127,6 +132,19 @@ deferred=0
 
 warn() { jq -nc --arg i "$1" --arg d "$2" '{action: "warning", item: $i, detail: $d}'; }
 
+# skip ITEM REASON — report a candidate this script will never action, on any
+# cycle. Not a `warning` (nothing is wrong) and not `deferred` (there is no
+# later pass that would do it — see the `-conflict-` exclusion's own comment
+# below for why counting one as deferred would report `remaining: N` for items
+# nothing will ever do, every cycle forever). The caller logs nothing for it,
+# exactly as before this action existed; what it buys is that every candidate
+# handed to this script now produces exactly one line of output or is counted
+# as `deferred`, so the caller can tell "the sweep considered these and will
+# never act on them" from "nothing came back at all" — the distinction
+# agent-ops#3047's own zero-actions `warning` is built on, and which an
+# invisible skip would have made it misreport as a stall on every cycle.
+skip() { jq -nc --arg i "$1" --arg r "$2" '{action: "ineligible", item: $i, reason: $r}'; }
+
 close_comment() {  # close_comment REASON EVIDENCE OBSOLETE_LABELLED
   local reason="$1" evidence="$2" obsolete_labelled="${3:-false}"
   printf '%s\n\n' "$(pipeline_comment_header script "$node_name")"
@@ -162,9 +180,12 @@ while IFS=$'\t' read -r item detail evidence stage; do
   # writer). Anything else — a stageless entry, or a stage this script does
   # not recognise — is skipped before the action cap: an ineligible item must
   # not eat a slot, nor count as deferred work that a later pass could do.
+  # It is still *reported*, as `ineligible` (agent-ops#3047) — see `skip`'s own
+  # definition above for why a skip this script will repeat on every cycle has
+  # to be visible to its caller even though nothing is logged for it.
   case "$stage" in
     coordinator|enabler|implementer|decision) ;;
-    *) continue ;;
+    *) skip "$item" "unrecognised-stage"; continue ;;
   esac
 
   # A `pr-<n>-conflict-…`, `pr-<n>-dequeued-…` or `pr-<n>-landing-refusal-…`
@@ -186,8 +207,10 @@ while IFS=$'\t' read -r item detail evidence stage; do
   # `-dequeued-` and `-landing-refusal-` alone — their sibling shape
   # `pr-<n>-superseded-…` makes the opposite claim (the pull request itself is
   # moot) and falls through to the ordinary `pr-<n>-…` close branch below
-  # (TD-PPagop-26081304).
+  # (TD-PPagop-26081304). Reported as `ineligible` rather than passed over in
+  # silence, for the reason `skip`'s own definition above gives.
   if grep -qE '^pr-[0-9]+-(conflict|dequeued|landing-refusal)-' <<<"$item"; then
+    skip "$item" "not-a-closable-shape"
     continue
   fi
 
@@ -252,13 +275,18 @@ while IFS=$'\t' read -r item detail evidence stage; do
     else
       warn "$item" "could not close pull request #$n"
     fi
+
+  else
+    # Every other shape — a register id, a review ref, a plan task id — names
+    # something that is not a pull request or issue to close here: out of scope
+    # for this script, never processed and never marked closed, so a later,
+    # purpose-built reader can still act on it. The caller filters to the two
+    # closable shapes before this script ever sees a candidate, so reaching
+    # here means its own `jq test` and this file's `grep` disagreed about one;
+    # reported as `ineligible` rather than passed over in silence, so that
+    # disagreement surfaces instead of reading as a stalled sweep.
+    skip "$item" "unrecognised-shape"
   fi
-  # Every other shape — a register id, a review ref, a plan task id, or the
-  # `-conflict-` shape handled above — names something that is not a pull
-  # request or issue to close here (or, for `-conflict-`, names one but is
-  # not about closing it) — silently out of scope for this script, never
-  # processed and never marked closed, so a later, purpose-built reader can
-  # still act on it.
 done < <(jq -r '.[] | [.item,
                        ((.detail // "") | if . == "" then "-" else . end),
                        ((.evidence // "") | if . == "" then "-" else . end),

@@ -345,7 +345,18 @@
     overflow the cap reports — a deferred count naming work nothing will ever
     do would have the Script log that warning every cycle in perpetuity,
     since a shape this never closes never earns the `void-object-closed`
-    that would retire it under requirement 34n.
+    that would retire it under requirement 34n. It is nonetheless
+    *reported* — an `ineligible` action naming the item and why
+    (`not-a-closable-shape`, or `unrecognised-stage` for the gate below) —
+    which the Script logs nothing for, exactly as it logged nothing for a
+    silent skip. What the report buys is that every candidate handed to the
+    sweep produces either one line of output or one count in the deferred
+    overflow, which is the property requirement 51's own zero-actions
+    `warning` rests on: without it, a repo whose unretired residue is
+    entirely these never-actionable shapes — the ordinary steady state, for
+    as long as 34n has not retired them — is indistinguishable from a sweep
+    that has stopped producing anything at all, and would raise that warning
+    on every cycle for weeks (agent-ops#3047, PR #3053 review).
 
     **`pr-<n>-superseded-<head-sha>` is not excluded.** A Dependabot bump a
     newer open bump has made moot (requirement 3s) mints this sibling shape

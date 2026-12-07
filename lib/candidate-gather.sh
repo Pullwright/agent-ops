@@ -1505,6 +1505,12 @@ if ! (( DRY_RUN )); then
         deferred|warning) log_event "warning" "$(jq -c --arg r "$vslug" \
           '{detail: ("act-on-void sweep (" + $r + "): " + (del(.repo) | tostring))}' \
           <<<"$sweep_action")" ;;
+        # A candidate the sweep will never action on any cycle (an
+        # unrecognised `stage`, or a `-conflict-`/`-dequeued-`/
+        # `-landing-refusal-` shape). Nothing to log — it is neither a close
+        # nor a fault — but it still counts towards `sweep_action_n` below,
+        # which is the whole reason the sweep reports it at all (agent-ops#3047).
+        ineligible) ;;
       esac
     done < <(printf '%s' "$repo_candidates_json" \
                | timeout 120 "$SCRIPT_DIR/scripts/close-void-github-items.sh" "$vslug" "$node_name" "$cycle_id" \
@@ -1518,6 +1524,14 @@ if ! (( DRY_RUN )); then
     # human happened to notice the retirement counters. Logged once per repo,
     # per cycle, naming the candidate count so a reader can judge severity
     # without re-deriving it.
+    #
+    # Zero *output lines*, not zero logged events, is deliberately the test:
+    # the sweep reports every candidate it considers, including the ones it
+    # will never action (`ineligible`, handled above, which logs nothing).
+    # A repo whose unretired residue is entirely such shapes — common, since
+    # requirement 34n only retires `-conflict-`/`-dequeued-` on liveness plus
+    # `void_retire_after_days` — is a healthy sweep with nothing to do, and
+    # must not read as a stall on every cycle for weeks.
     if (( repo_candidates_n > 0 && sweep_action_n == 0 )); then
       log_event "warning" "$(jq -nc --arg r "$vslug" --argjson n "$repo_candidates_n" \
         '{detail: ("act-on-void sweep (" + $r + "): received " + ($n | tostring)

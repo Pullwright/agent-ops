@@ -54,7 +54,9 @@
     `void_object_closed_items` has not already processed, closes each still-
     open object with a comment carrying the void's `detail`/`evidence`,
     printing one JSON action per outcome (`closed` — `closed_by: "sweep"` or
-    `"already"` — `deferred`, `warning`) for the Script to log as
+    `"already"` — `deferred`, `warning`, and `ineligible` for a candidate it
+    will never action on any cycle, which the Script logs nothing for) for
+    the Script to log as
     `void-object-closed`. The `pr-<n>-conflict-<head-sha>` and
     `pr-<n>-dequeued-<head-sha>` shapes are
     excluded from the pull-request case — each names a live PR the void says
