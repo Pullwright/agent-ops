@@ -1254,11 +1254,13 @@ $node_name
 #                           all (the stage disabled at this level, the kill
 #                           switch, the credential or login absent, the
 #                           streak unreadable, no model resolved for the
-#                           tier) or launched one that returned normally
-#                           with nothing usable (no open lane, a project-
-#                           settings refusal, an unparseable result, a token
-#                           re-mint failure) — see `run_approver_stage`'s own
-#                           `warning` log for which.
+#                           tier) or launched one that ended without being
+#                           killed and left nothing usable (no open lane, a
+#                           project-settings refusal, a runner that exited
+#                           non-zero on its own, an unparseable result, a
+#                           token re-mint failure) — see
+#                           `run_approver_stage`'s own `warning` log for
+#                           which.
 #   `unavailable-killed`    `run_model_stage` actually started the model
 #                           process for this recovery engagement and it was
 #                           killed mid-run — the rate limit this issue exists
@@ -1368,11 +1370,13 @@ _approver_restale_review() {
       fi
     elif [[ "$stage_kill_reason" != "$restale_unengaged_sentinel" \
             && -n "$stage_kill_reason" && "$stage_kill_reason" != "no-open-lane" ]]; then
-      # `run_model_stage` was invoked, actually started the model process (a
-      # settings refusal or a missing lane returns before that point and
-      # never changes `stage_kill_reason` away from "", which is why those
-      # two are grouped with "never engaged" below instead of here), and that
-      # process was killed before it finished.
+      # `run_model_stage` was invoked, actually started the model process,
+      # and that process was killed before it finished. Both of its own
+      # pre-launch refusals are excluded above rather than counted here: a
+      # project- or user-settings refusal (requirement 4k) deliberately
+      # leaves `stage_kill_reason` empty, and a missing lane (requirement 4d,
+      # D30) sets it to the one value `no-open-lane` that names a stage never
+      # launched — so both are grouped with "never engaged" below.
       _approver_restale_review_result="unavailable-killed"
       restale_detail="recovery engagement for $pr_url was killed mid-run (kill_reason=$stage_kill_reason, provider=${stage_provider:-unknown})"
       if [[ "$stage_kill_reason" == "rate-limit" ]] \

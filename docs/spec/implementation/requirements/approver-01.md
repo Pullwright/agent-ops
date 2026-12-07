@@ -235,8 +235,9 @@ with the Reviewer's own.
       called but never launched a model at all (the stage disabled at this
       level, the kill switch, the credential or login absent, the refuse
       streak unreadable, no model resolved for the tier, no open lane, a
-      project-settings refusal) or launched one that returned normally with
-      nothing usable (an unparseable result, a token re-mint failure); and
+      project-settings refusal) or launched one that ended without being
+      killed and left nothing usable (a runner that exited non-zero on its
+      own, an unparseable result, a token re-mint failure); and
       `unavailable-killed` when `run_model_stage` actually started the model
       process for this recovery engagement and it was killed mid-run — a
       rate limit, the backstop, the watchdog, or a lane mismatch. Told apart
