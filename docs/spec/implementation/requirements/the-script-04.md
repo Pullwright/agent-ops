@@ -10,9 +10,9 @@
 
    **What replicates.** Everything under `state_dir` except the live locks
    (`lock.json`, `review-lock.json`, `dashboard.lck`, `monitor-lock.json` —
-   `monitor-cycle.sh`, agent-ops#1284), the per-log lock a NUL repair and
-   every appender into one of `state_dir`'s JSONL logs take against each
-   other (`.<basename>.jsonl.lock` — `fleet_repair_log` in `lib/fleet.sh`,
+   `monitor-cycle.sh`, agent-ops#1284), the per-log lock a NUL repair and a
+   locked pipeline append into one of `state_dir`'s JSONL logs take against
+   each other (`.<basename>.jsonl.lock` — `fleet_repair_log` in `lib/fleet.sh`,
    `log_event_append` in `lib/log-event.sh`, agent-ops#1196; globbed, since
    the name is derived from each log's own basename), the roll-pending
    marker (`roll-pending.json`, requirement 68 (Finish-then-continue), agent-ops#1096), the

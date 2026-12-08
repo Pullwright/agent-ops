@@ -427,7 +427,7 @@ EXCLUDES=(
   --exclude=monitor-lock.json
   # .<basename>.jsonl.lock (lib/fleet.sh's fleet_repair_log,
   # lib/log-event.sh's log_event_append, agent-ops#1196): the lock a repair
-  # and every appender into one of `state_dir`'s JSONL logs take against each
+  # and a locked append into one of `state_dir`'s JSONL logs take against each
   # other, one per log, created by the redirection that opens it — so it
   # exists on every node whether or not a repair ever had anything to do. A
   # lock file, meaningful only in the namespace that minted it, on exactly the

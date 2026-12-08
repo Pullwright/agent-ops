@@ -191,7 +191,7 @@ printf 'review\n' > "$state/reviews/20260720T020000Z-1/review.out"
 # The things that must stay behind, one per reason in the exclude list.
 printf '{"pid":999}\n' > "$state/lock.json"
 printf '{"pid":998}\n' > "$state/review-lock.json"
-# The per-log lock a NUL repair and every appender into one of state_dir's
+# The per-log lock a NUL repair and a locked append into one of state_dir's
 # JSONL logs take against each other (lib/fleet.sh's fleet_repair_log,
 # lib/log-event.sh's log_event_append, agent-ops#1196): a lock file on the
 # same reasoning as the two above, and one that exists on every node whether
