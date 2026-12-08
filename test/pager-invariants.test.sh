@@ -1974,6 +1974,86 @@ voidcap_empty_log="$WORKDIR/void-extract-nearing-arg-max-cap-empty.jsonl"
 assert_eq "no warnings at all: never fires" "false" \
   "$(jq -r '.firing' <<<"$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_empty_log")")"
 
+# --- void-retirement-stalled (agent-ops#3047) -------------------------------
+#
+# The size invariant above watches the symptom alone; this one watches the
+# mechanism (void-retired events) *while* the symptom is visible, so every
+# fixture here carries a recent size warning too — exactly the shape #3047's
+# own incident had (the warning kept firing unchanged while void-retired fell
+# silent for roughly eight weeks). Spanning timestamps days apart, rather
+# than a single tick's state, is deliberate: the fact this invariant reads is
+# a trailing-window silence, which a single-moment fixture cannot exercise
+# (the Refiner's own pitfall, agent-ops#3047's refinement comment).
+
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS=48
+
+voidstall_log="$WORKDIR/void-retirement-stalled.jsonl"
+write_log "$voidstall_log" \
+  "$(jq -nc --arg ts "$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning",
+     detail: "void extract is 120000 bytes across 140 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days"}')" \
+  "$(jq -nc --arg ts "$(date -u -d '100 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, repo: "o/r", item: "42", event: "void-retired"}')"
+verdict="$(pager_eval_void_retirement_stalled "[]" "$voidstall_log")"
+assert_eq "a recent size warning with the last void-retired 100h old (> 48h stall): fires" \
+  "true" "$(jq -r '.firing' <<<"$verdict")"
+assert_eq "  ... evidence names the stall threshold and the size warning's own detail" \
+  "1" "$(grep -c 'pager_void_retirement_stall_hours' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+assert_eq "  ... nodes names the node that logged the size warning" \
+  '["n1"]' "$(jq -c '.nodes' <<<"$verdict")"
+assert_reduced_verdict_eq void-retirement-stalled "[]" "$voidstall_log"
+
+voidstall_never_log="$WORKDIR/void-retirement-stalled-never.jsonl"
+write_log "$voidstall_never_log" \
+  "$(jq -nc --arg ts "$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning",
+     detail: "void extract is 120000 bytes across 140 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days"}')"
+verdict="$(pager_eval_void_retirement_stalled "[]" "$voidstall_never_log")"
+assert_eq "a recent size warning with no void-retired event ever logged: fires" \
+  "true" "$(jq -r '.firing' <<<"$verdict")"
+assert_eq "  ... evidence says so explicitly" \
+  "1" "$(grep -c 'ever been logged' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+
+voidstall_healthy_log="$WORKDIR/void-retirement-stalled-healthy.jsonl"
+write_log "$voidstall_healthy_log" \
+  "$(jq -nc --arg ts "$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning",
+     detail: "void extract is 120000 bytes across 140 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days"}')" \
+  "$(jq -nc --arg ts "$(date -u -d '10 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, repo: "o/r", item: "42", event: "void-retired"}')"
+assert_eq "a recent size warning with a recent void-retired (< 48h): does not fire — retirement is keeping up" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_healthy_log")")"
+
+voidstall_nowarning_log="$WORKDIR/void-retirement-stalled-nowarning.jsonl"
+write_log "$voidstall_nowarning_log" \
+  "$(jq -nc --arg ts "$(date -u -d '100 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, repo: "o/r", item: "42", event: "void-retired"}')"
+assert_eq "no size warning at all, even with a stale void-retired: never fires — nothing to watch" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_nowarning_log")")"
+
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS=""
+assert_eq "an unconfigured stall threshold: never fires, even on the stalled fixture above" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_log")")"
+
+# `0` and a non-numeric value are the other two spellings of "not configured"
+# the invariant's own header and `config.schema.json` both promise, and they
+# take different code paths from the empty one above: `0` passes the numeric
+# shape test and is rejected by the `> 0` comparison after it, while a
+# non-numeric value is rejected by the shape test itself. Pinned separately
+# because an installation that has deliberately switched this invariant off
+# with `pager_void_retirement_stall_hours: 0` must not be paged by it, and
+# because `0` is the one value the arithmetic below it could otherwise read
+# as "a threshold of no hours at all", which every stalled fixture would
+# exceed.
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS=0
+assert_eq "a stall threshold of 0: never fires — that is how an operator switches this invariant off" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_log")")"
+
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS="forty-eight"
+assert_eq "a non-numeric stall threshold: never fires" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_log")")"
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS=""
+
 printf '\n'
 if (( failures )); then
   printf '%d assertion(s) failed\n' "$failures"

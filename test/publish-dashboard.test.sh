@@ -2895,6 +2895,17 @@ env HOME="$pw" NODE_NAME=nodePW-self GH_CALL_LOG="$pw_calls" DASHBOARD_GH_CMD="$
 assert_eq "pager_evaluate's PEERS_STALE/PEERS_LAST_OK_TS land at positions 27/28" \
   "true 2026-07-26T09:30:00Z" \
   "$(sed -n '27p;28p' "$pw_argv" | paste -sd' ' -)"
+# VOID_RETIREMENT_STALL_HOURS (agent-ops#3047) is appended after those two,
+# and `_pager_evaluate_one` reads it as its own `${30:-}` — one past these,
+# since `pager_evaluate` prepends the key to `"$@"`. Pinned here for the same
+# reason the two above are, and with the same quiet failure mode: an
+# off-by-one leaves the threshold empty, which every PAGER_EVAL_* reader
+# treats as "nothing configured — never fire", so `void-retirement-stalled`
+# would simply never fire again and nothing would say so.
+assert_eq "…and VOID_RETIREMENT_STALL_HOURS lands at position 29, the config's own default" \
+  "48" "$(sed -n '29p' "$pw_argv")"
+assert_eq "…with nothing after it, so _pager_evaluate_one's own \${30} is that same value" \
+  "29" "$(wc -l < "$pw_argv" | tr -d ' ')"
 
 # `pager-eval-frozen` is driven directly rather than through `PAGER_KEYS`
 # (lib/pager.sh's own `PAGER_DIRECT_KEYS`), so it is never one of the

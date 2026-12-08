@@ -2135,6 +2135,88 @@ pager_eval_void_extract_nearing_arg_max_cap() {
   ' < "$union_log_file" 2>/dev/null || printf '{"firing":false}'
 }
 
+# pager_eval_void_retirement_stalled FLEET_NODES_JSON UNION_LOG_FILE
+# Fires when the void extract's own size warning (the same signature
+# `pager_eval_void_extract_nearing_arg_max_cap` above reads, within the
+# identical 24h recency window — "is the symptom currently visible") is
+# present, *and* no `void-retired` event has been logged fleet-wide for
+# PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS (agent-ops#3047). The size invariant
+# above watches the symptom alone, and cannot tell "retirement is losing the
+# accrual race" from "retirement has stopped dead" — both read identically as
+# a large, warning extract. This watches the mechanism instead: while the
+# extract is large enough to warn about, a working retirement sweep should
+# still be producing `void-retired` events periodically (it runs every cycle,
+# per repo, over whatever unretired residue the extract carries), so a long
+# silence from it is itself diagnostic, not merely slow progress. This is
+# exactly the gap that let the act-on-void sweep's 2026-10-12 stall go
+# unnoticed for roughly eight weeks: every component reported success
+# throughout (the sweep script exited 0, the caller's `|| true` discarded
+# it — lib/candidate-gather.sh's own act-on-void block, right beside this
+# invariant's sibling `warning` added for the same issue), and `void-retired`
+# fell silent while the extract's own warning kept firing unchanged.
+#
+# No void-retired event *ever* recorded (the fleet's whole history carries
+# none) counts as stalled the same as one merely too old to be within the
+# window — both leave this invariant with nothing to call "recent" — so a
+# fresh fleet whose extract is already large from its very first cycle is not
+# exempted by having no history to compare against.
+#
+# PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS unset, empty, non-numeric or zero
+# means "not configured" and never fires, the same convention every other
+# PAGER_EVAL_* threshold here uses. Registered `owner-only` (the same
+# reasoning as `void-extract-nearing-arg-max-cap`, which this invariant is a
+# companion to, not a replacement for — both are registered side by side):
+# whether `close-void-github-items.sh` itself is broken, timing out, or
+# simply has nothing actionable this cycle is a human/Enabler judgement call,
+# not one this invariant tries to make — it only says "the mechanism has gone
+# quiet while the symptom it should be fixing is still visible".
+#
+# Both event types are selected inside the stream comprehension rather than
+# collected first and filtered after, the same shape every sibling invariant
+# here uses: the union this reads is measured in hundreds of megabytes
+# (`pager_evaluate`'s own header), and jq holds a decoded object far larger
+# than the line it came from, so an unfiltered `[ inputs ]` would materialise
+# the whole fleet's history once per GitHub tick.
+pager_eval_void_retirement_stalled() {
+  local _fleet_nodes_json="$1" union_log_file="$2"
+  local stall_hours="${PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS:-}"
+  [[ "$stall_hours" =~ ^[0-9]+([.][0-9]+)?$ ]] || { printf '{"firing":false}'; return 0; }
+  awk -v h="$stall_hours" 'BEGIN { exit !(h > 0) }' 2>/dev/null \
+    || { printf '{"firing":false}'; return 0; }
+  [[ -f "$union_log_file" ]] || { printf '{"firing":false}'; return 0; }
+  local stall_seconds
+  stall_seconds="$(awk -v h="$stall_hours" 'BEGIN { printf "%d", h * 3600 }')"
+  jq -c -R -n --argjson now "$(date -u +%s)" --argjson stall "$stall_seconds" \
+    --argjson stall_hours "$stall_hours" '
+    86400 as $size_w
+    | [ inputs | select(length > 0) | (fromjson? // empty)
+        | select(.event == "void-retired"
+                 or (.event == "warning"
+                     and ((.detail // "") | contains("approaching the 131072-byte MAX_ARG_STRLEN cap"))))
+        | select((try (.ts | fromdateiso8601) catch null) != null) ] as $all
+    | ($all | map(select(.event == "warning"))
+       | map(select(($now - (.ts | fromdateiso8601)) <= $size_w))) as $size_hits
+    | ($all | map(select(.event == "void-retired"))) as $retired
+    | if ($size_hits | length) == 0 then {firing: false}
+      else
+        ($size_hits | sort_by(.ts) | last) as $latest_size
+        | (if ($retired | length) == 0 then null
+           else ($retired | sort_by(.ts) | last | .ts | fromdateiso8601) end) as $latest_retired_ts
+        | (if $latest_retired_ts == null then null else ($now - $latest_retired_ts) end) as $age
+        | if ($age == null) or ($age > $stall) then
+            {firing: true,
+             evidence: ("no void-retired event fleet-wide for over " + ($stall_hours | tostring)
+                        + "h (pager_void_retirement_stall_hours) while the void extract'\''s own size warning is active: "
+                        + $latest_size.detail
+                        + (if $age == null then "; no void-retired event has ever been logged"
+                           else "; the last one was " + (($age / 3600) | floor | tostring) + "h ago" end)),
+             nodes: (if ($latest_size.node // "") == "" then [] else [$latest_size.node] end)}
+          else {firing: false}
+          end
+      end
+  ' < "$union_log_file" 2>/dev/null || printf '{"firing":false}'
+}
+
 # pager_register_builtin_invariants [STALE_FILE_AFTER_MINUTES] \
 #                                    [CYCLE_INTERVAL_MINUTES]
 # Register every built-in invariant above with lib/pager.sh's own registry.
@@ -2280,4 +2362,12 @@ pager_register_builtin_invariants() {
     owner-only \
     "The void extract is approaching the 131072-byte MAX_ARG_STRLEN cap even after this cycle's own retirement ran (requirement 34n) — the shape of fault that took the whole fleet offline on 2026-08-12. agent-ops#1641's own audit confirmed the retirement wiring itself is sound (test/void-retire-wiring.test.sh, test/cycle-state.test.sh both green): this is an accrual-vs-retirement-rate problem, not a wiring one, so the remaining choice is between two options with different operator-visible effects: (a) lowering void_retire_after_days, which shortens how long a retired-but-still-referenced id stays covered by dedup against being re-voided; or (b) raising this warning's own byte safety margin, which only changes when the warning fires, not retention. Decide between them; do not pick one by default. Re-check requirements 34k/34n and retire_void_items (lib/cycle-state.sh) directly if the audit's conclusion no longer holds by the time this pages."
   pager_declare_events void-extract-nearing-arg-max-cap warning
+  # Reads PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS alone (agent-ops#1281's own
+  # documented-exception pattern, reused for #3047) — not one of this
+  # function's own two threshold parameters above, since the fact it
+  # evaluates is a trailing-window count, not a filing-hysteresis override.
+  pager_register void-retirement-stalled pager_eval_void_retirement_stalled \
+    owner-only \
+    "The act-on-void sweep (requirement 34k, scripts/close-void-github-items.sh, lib/candidate-gather.sh's own call site) appears to have gone quiet: no void-retired event has been logged fleet-wide for pager_void_retirement_stall_hours despite the void extract's own size warning (void-extract-nearing-arg-max-cap, registered just above) being active in the same trailing 24h — agent-ops#3047's own signature, where the sweep's last void-object-closed/void-retired event was roughly eight weeks old and every component still reported success (the sweep script exited 0, and the caller's own \`|| true\` discarded its status). This invariant watches the mechanism the size warning cannot distinguish from: a retirement sweep that is merely losing the accrual race still produces void-retired events periodically, so a sustained silence from it — while the symptom it exists to relieve stays visible — is itself the fault to chase. Check this cycle's own void-close-sweep.err log and the per-repo zero-actions warning lib/candidate-gather.sh logs when the sweep is handed candidates but takes no action, then close-void-github-items.sh directly."
+  pager_declare_events void-retirement-stalled warning void-retired
 }

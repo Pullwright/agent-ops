@@ -1493,18 +1493,50 @@ if ! (( DRY_RUN )); then
     repo_candidates_json="$(jq -c --arg r "$vslug" '[ .[] | select(.repo == $r)
       | {item, detail, evidence, stage} ]' <<<"$void_close_candidates_json" 2>&1)" \
       || { guard_warn "void:repo_candidates_json" "$repo_candidates_json"; repo_candidates_json='[]'; }
+    repo_candidates_n="$(jq 'length' <<<"$repo_candidates_json" 2>&1)" \
+      || { guard_warn "void:repo_candidates_n" "$repo_candidates_n"; repo_candidates_n=0; }
+    sweep_action_n=0
     while IFS= read -r sweep_action; do
       [[ -n "$sweep_action" ]] || continue
+      sweep_action_n=$(( sweep_action_n + 1 ))
       case "$(jq -r '.action // ""' <<<"$sweep_action" 2>/dev/null || true)" in
         closed) log_event "void-object-closed" \
           "$(jq -c --arg r "$vslug" '{repo: $r} + del(.action)' <<<"$sweep_action")" ;;
         deferred|warning) log_event "warning" "$(jq -c --arg r "$vslug" \
           '{detail: ("act-on-void sweep (" + $r + "): " + (del(.repo) | tostring))}' \
           <<<"$sweep_action")" ;;
+        # A candidate the sweep will never action on any cycle (an
+        # unrecognised `stage`, or a `-conflict-`/`-dequeued-`/
+        # `-landing-refusal-` shape). Nothing to log — it is neither a close
+        # nor a fault — but it still counts towards `sweep_action_n` below,
+        # which is the whole reason the sweep reports it at all (agent-ops#3047).
+        ineligible) ;;
       esac
     done < <(printf '%s' "$repo_candidates_json" \
                | timeout 120 "$SCRIPT_DIR/scripts/close-void-github-items.sh" "$vslug" "$node_name" "$cycle_id" \
                  2>>"$cycle_dir/void-close-sweep.err" || true)
+    # agent-ops#3047: a sweep handed candidates and a crash or a silent
+    # exit-code swallow (the `|| true` above, kept for requirement 4g's own
+    # reason — see this block's own header) both read identically from here
+    # on: zero output lines. Without this, that is indistinguishable from a
+    # sweep that genuinely had nothing to do, and an eight-week fleet-wide
+    # stall of this exact sweep (#3047) produced no signal at all until a
+    # human happened to notice the retirement counters. Logged once per repo,
+    # per cycle, naming the candidate count so a reader can judge severity
+    # without re-deriving it.
+    #
+    # Zero *output lines*, not zero logged events, is deliberately the test:
+    # the sweep reports every candidate it considers, including the ones it
+    # will never action (`ineligible`, handled above, which logs nothing).
+    # A repo whose unretired residue is entirely such shapes — common, since
+    # requirement 34n only retires `-conflict-`/`-dequeued-` on liveness plus
+    # `void_retire_after_days` — is a healthy sweep with nothing to do, and
+    # must not read as a stall on every cycle for weeks.
+    if (( repo_candidates_n > 0 && sweep_action_n == 0 )); then
+      log_event "warning" "$(jq -nc --arg r "$vslug" --argjson n "$repo_candidates_n" \
+        '{detail: ("act-on-void sweep (" + $r + "): received " + ($n | tostring)
+                   + " candidate(s) but produced zero actions — check void-close-sweep.err")}')"
+    fi
   done < <(jq -r '[.[].repo] | unique[]' <<<"$void_close_candidates_json" 2>/dev/null || true)
 fi
 

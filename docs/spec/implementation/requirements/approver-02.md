@@ -911,6 +911,46 @@
     operator-visible effects, not one this pipeline can make for itself. No
     new configuration: the invariant reads the union log alone.
 
+    Issue #3047 found the gap `void-extract-nearing-arg-max-cap` itself
+    cannot close: the act-on-void sweep's last `void-object-closed`/
+    `void-retired` event went roughly eight weeks stale while every
+    component kept reporting success (the sweep script's own exit code,
+    discarded by the caller's `|| true` — `lib/candidate-gather.sh`'s own
+    act-on-void block), and the size warning alone cannot distinguish a
+    sweep that is merely losing the accrual race from one that has stopped
+    producing events at all. Issue #3047 adds the companion invariant:
+    **`void-retirement-stalled`** (owner-only). Fires when
+    `void-extract-nearing-arg-max-cap`'s own matched `warning` is present
+    within its identical trailing 24h window, *and* no `void-retired` event
+    has been logged fleet-wide for `pager_void_retirement_stall_hours`
+    (default 48; `0`, or unset, disables it) — a configured threshold rather
+    than a positional parameter of `pager_register_builtin_invariants`,
+    following the same PAGER_EVAL_* documented-exception convention
+    requirement 51's own idle-with-demand/work-order-repaired-rate/
+    escalation-burst thresholds already use, since the fact it evaluates is
+    a trailing-window threshold `pager_evaluate`'s own two EVAL_FN arguments
+    cannot derive. No void-retired event ever logged counts as stalled the
+    same as one merely too old, so a fleet whose extract is already large
+    from its very first cycle is not exempted for lack of history to compare
+    against. Evidence names the threshold and the matched size warning's own
+    detail, plus the age of the last `void-retired` event (or that none has
+    ever been logged); `nodes` names the node that logged the matched size
+    warning. The same issue adds a `warning` logged by the act-on-void
+    sweep's own call site (`lib/candidate-gather.sh`) when it is handed one
+    or more candidates for a repo but the sweep produces no output at all for
+    it — the exact shape a crash or an exit-code
+    swallow leaves behind, named with the candidate count so a reader can
+    judge severity without re-deriving it; an audit of this file's other
+    per-repo sweep call sites found none sharing the same
+    candidates-in/actions-out shape to extend the convention to. The test is
+    the sweep's own output, not the events the call site logs, and it rests on
+    requirement 34k reporting every candidate it will never action as an
+    `ineligible` action rather than skipping it in silence: a repo whose
+    unretired residue is entirely such shapes is a healthy sweep with nothing
+    to do — the ordinary steady state, for as long as requirement 34n has not
+    retired them — and a warning that fired there too would fire in exactly
+    the case this one exists to distinguish a stall from.
+
     `docs/spec/dashboard/publisher.md`'s "The Publisher" section documents the
     evaluation site and the `WITH_GITHUB`-not-merely-`FULL` gate; its own
     page-rendering section documents the `pager-firing` banner and node-card

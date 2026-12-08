@@ -1330,6 +1330,19 @@
         }
       }
     },
+    "pager_void_retirement_stall_hours": {
+      "description": "Hours lib/pager-invariants.sh's `void-retirement-stalled` invariant (agent-ops#3047) tolerates no `void-retired` event being logged fleet-wide while the void extract's own size warning (`void-extract-nearing-arg-max-cap`) is active in the same trailing 24h, before firing — distinct from that size invariant, which watches the symptom alone and cannot tell a retirement sweep merely losing the accrual race from one that has stopped dead. 0 (or an unset/non-numeric value) disables this invariant.",
+      "type": "number",
+      "minimum": 0,
+      "default": 48,
+      "x-docs": {
+        "readme": "Hours. How long the void extract's own size warning may stay active fleet-wide with no `void-retired` event logged at all before the dashboard's `void-retirement-stalled` pager invariant fires — distinct from the size-only `void-extract-nearing-arg-max-cap` invariant, which this cannot tell apart from a sweep merely losing the accrual race. `0` disables this invariant.",
+        "spec": "`void-retirement-stalled`'s own threshold (agent-ops#3047): the hours, within the void extract's own size warning's trailing 24h window, that may pass fleet-wide with no `void-retired` event logged before this invariant fires. `0` disables it.",
+        "value": {
+          "spec": "48 h"
+        }
+      }
+    },
     "monitor_model": {
       "$ref": "#/$defs/modelIdOrEmptyOrSet",
       "description": "The Pipeline Monitor's model — one headless invocation per monitor run, reading a digest the Script prepared and returning a report plus its findings. Empty disables the pipeline, which is how every release before this key behaved.",

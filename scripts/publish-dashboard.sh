@@ -296,6 +296,9 @@ pager_escalation_burst="$(cfg_int '.pager_escalation_burst')"
 # header in lib/pager-invariants.sh).
 pager_landing_armed_within_days="$(cfg '.pager_landing_armed_within_days')"
 [[ "$pager_landing_armed_within_days" =~ ^[0-9]+([.][0-9]+)?$ ]] || pager_landing_armed_within_days=7
+# agent-ops#3047's own: void-retirement-stalled's trailing-window threshold.
+pager_void_retirement_stall_hours="$(cfg '.pager_void_retirement_stall_hours')"
+[[ "$pager_void_retirement_stall_hours" =~ ^[0-9]+([.][0-9]+)?$ ]] || pager_void_retirement_stall_hours=48
 approver_unreviewed_engage_after_hours="$(cfg '.approver_unreviewed_engage_after_hours')"
 [[ "$approver_unreviewed_engage_after_hours" =~ ^[0-9]+([.][0-9]+)?$ ]] || approver_unreviewed_engage_after_hours=2
 # landing-never-armed's own repository/merge_autonomy list (also
@@ -3333,7 +3336,8 @@ if (( WITH_GITHUB )); then
       "$pager_escalation_burst" "$pager_repos_merge_autonomy_json" "$pr_label" \
       "$approver_unreviewed_engage_after_hours" "$pager_landing_armed_within_days" \
       "$notify_events_json" "$notify_min_interval_seconds" \
-      "$fleet_peers_stale_flag" "$fleet_peers_last_ok_ts" || true
+      "$fleet_peers_stale_flag" "$fleet_peers_last_ok_ts" \
+      "$pager_void_retirement_stall_hours" || true
     # The payload's `pager` array needs this tick's own answer, not the
     # previous one (the dashboard banner, docs/spec/dashboard/site.md), and
     # `pager_evaluate` may just have appended to this node's own log.jsonl,
