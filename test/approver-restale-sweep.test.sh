@@ -301,9 +301,9 @@ assert_eq "  ... and never escalates on the same pass" "0" "$(count "$tmp_dir/es
 #     blocks a fresh engagement, rather than retrying into it on the sweep's
 #     ordinary cadence ------------------------------------------------------
 
-killed_standdown_future="$(jq -nc --arg ts "$recent_at" --argjson n 7 \
+killed_standdown_future="$(jq -nc --arg ts "$recent_at" --arg r "acme/widgets" --argjson n 7 \
   --arg resume "$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)" \
-  '{ts: $ts, event: "approver-restale-unavailable", number: $n,
+  '{ts: $ts, event: "approver-restale-unavailable", repo: $r, number: $n,
     result: "unavailable-killed", kill_reason: "rate-limit", resume_at: $resume}')"
 rc="$(run_case PR_LIST_JSON="$stale_progressed_list" \
   STANDING_STATE_7="CHANGES_REQUESTED" STANDING_AT_7="$recent_at" STANDING_COMMIT_7="oldsha7" \
@@ -317,15 +317,30 @@ assert_eq "  ... nor escalation" "0" "$(count "$tmp_dir/escalate-calls")"
 assert_contains "  ... and the skip itself is logged, naming the resume_at it is honouring" \
   "standing down until" "$(events)"
 
-killed_standdown_past="$(jq -nc --arg ts "$recent_at" --argjson n 7 \
+killed_standdown_past="$(jq -nc --arg ts "$recent_at" --arg r "acme/widgets" --argjson n 7 \
   --arg resume "$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)" \
-  '{ts: $ts, event: "approver-restale-unavailable", number: $n,
+  '{ts: $ts, event: "approver-restale-unavailable", repo: $r, number: $n,
     result: "unavailable-killed", kill_reason: "rate-limit", resume_at: $resume}')"
 rc="$(run_case PR_LIST_JSON="$stale_progressed_list" \
   STANDING_STATE_7="CHANGES_REQUESTED" STANDING_AT_7="$recent_at" STANDING_COMMIT_7="oldsha7" \
   REVIEWS_7="[$(review_row 555 "pullwright-approver[bot]" "$recent_at")]" \
   NEWEST_7="$progressed_at" UNION_JSON="$killed_standdown_past" REVIEW_ACTION_7="posted")"
 assert_eq "a standdown whose own resume_at has already passed no longer blocks engagement" \
+  "1" "$(count "$tmp_dir/review-calls")"
+
+# agent-ops#3055 review: the union log is fleet-wide across every repo this
+# installation sweeps, and PR numbers collide across them — a standdown
+# recorded against a different repo's pull request #7 must never suppress
+# this repo's own #7.
+killed_standdown_other_repo="$(jq -nc --arg ts "$recent_at" --arg r "other/repo" --argjson n 7 \
+  --arg resume "$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)" \
+  '{ts: $ts, event: "approver-restale-unavailable", repo: $r, number: $n,
+    result: "unavailable-killed", kill_reason: "rate-limit", resume_at: $resume}')"
+rc="$(run_case PR_LIST_JSON="$stale_progressed_list" \
+  STANDING_STATE_7="CHANGES_REQUESTED" STANDING_AT_7="$recent_at" STANDING_COMMIT_7="oldsha7" \
+  REVIEWS_7="[$(review_row 555 "pullwright-approver[bot]" "$recent_at")]" \
+  NEWEST_7="$progressed_at" UNION_JSON="$killed_standdown_other_repo" REVIEW_ACTION_7="posted")"
+assert_eq "a standdown recorded for a same-numbered pull request in a different repo does not suppress this one" \
   "1" "$(count "$tmp_dir/review-calls")"
 
 # --- agent-ops#988: a re-review that reaches a verdict but posts nothing to
@@ -678,9 +693,9 @@ assert_eq "an engagement that could not even be attempted is retried" \
 
 # --- agent-ops#3019 acceptance criterion 2: the unreviewed trigger honours
 #     the same shared standdown memory the restale trigger does -------------
-killed_standdown_unreviewed="$(jq -nc --arg ts "$recent_at" --argjson n 30 \
+killed_standdown_unreviewed="$(jq -nc --arg ts "$recent_at" --arg r "acme/widgets" --argjson n 30 \
   --arg resume "$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)" \
-  '{ts: $ts, event: "approver-restale-unavailable", number: $n, mode: "unreviewed",
+  '{ts: $ts, event: "approver-restale-unavailable", repo: $r, number: $n, mode: "unreviewed",
     result: "unavailable-killed", kill_reason: "rate-limit", resume_at: $resume}')"
 rc="$(run_case PR_LIST_JSON="$unreviewed_list" UNION_JSON="$killed_standdown_unreviewed" REVIEW_ACTION_30="posted")"
 assert_eq "a standdown still in force skips the unreviewed trigger's engagement too" \

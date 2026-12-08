@@ -257,29 +257,38 @@ with the Reviewer's own.
       falls through on anything else, so the split changes no caller's
       behaviour by itself.
 
-      An `unavailable-killed` outcome for a `rate-limit` kill is logged as
-      its own `approver-restale-unavailable` event (`pr_url`, `repo`, `mode`,
-      `result`, `kill_reason`, `provider`, and — computed once, at the
-      moment of the kill, via `limit_decide_structured` against the kill's
-      own refusal — `resume_at`), and gives the recovery path its own
-      backoff, distinct from the sweep's ordinary cycle-to-cycle cadence
+      Every `unavailable-*` outcome — `unavailable-clone`, `unavailable-no-
+      engage`, and `unavailable-killed` alike — is logged as its own
+      `approver-restale-unavailable` event (`pr_url`, `repo`, `mode`,
+      `result`, `detail`); an `unavailable-killed` outcome additionally
+      carries `kill_reason` and, when known, `provider`, and — for a
+      `rate-limit` kill, computed once at the moment of the kill via
+      `limit_decide_structured` against the kill's own refusal — `resume_at`.
+      That `resume_at` gives the recovery path its own backoff, distinct
+      from the sweep's ordinary cycle-to-cycle cadence
       (agent-ops#3019 acceptance criterion 2): before either trigger calls
       `_approver_restale_review` again for the same pull request number,
       `approver_restale_standdown_resume_at` reads the fleet's union log for
       the most recent such event still carrying a `resume_at` in the future,
       and the sweep skips the engagement and logs why instead of retrying
       straight into a stand-down it already knows is still in force. Keyed
-      on the pull request's own number — shared by both triggers, rather
-      than the stale trigger's own `review_id` or the unreviewed trigger's
-      own head — because a rate-limit refusal is a fact about the account,
-      not about which review or commit was being judged when it landed, so
-      a push or a fresh review in the meantime does not make a still-future
-      `resume_at` any less true; the short window this covers (hours, from
-      the refusal's own estimate) makes the occasional one-engagement-late
-      imprecision of that choice cheaper than the loop it replaces. This
-      memory is the recovery path's own, read from the kill's own refusal
-      rather than from `fleet_limit_resume_at_for`'s fleet-wide stand-down
-      record: nothing on the ordinary `run_approver_stage` call path
+      on the pull request's own number, qualified by its repo slug — shared
+      by both triggers, rather than the stale trigger's own `review_id` or
+      the unreviewed trigger's own head — because a rate-limit refusal is a
+      fact about the account, not about which review or commit was being
+      judged when it landed, so a push or a fresh review in the meantime
+      does not make a still-future `resume_at` any less true; the short
+      window this covers (hours, from the refusal's own estimate) makes the
+      occasional one-engagement-late imprecision of that choice cheaper than
+      the loop it replaces. The repo slug still qualifies the key because
+      `_approver_restale_sweep_repo` runs this same union log against every
+      configured repo in turn (`lib/standdown.sh`), and those repos' pull
+      request numbers overlap — a bare number alone would let a stand-down
+      recorded for one repo's PR suppress recovery for an unrelated PR of
+      the same number in another. This memory is the recovery path's own,
+      read from the kill's own refusal rather than from
+      `fleet_limit_resume_at_for`'s fleet-wide stand-down record: nothing on
+      the ordinary `run_approver_stage` call path
       (`lib/coordinator-phase.sh`) feeds that record a rate limit it hits, so
       there is no fleet-wide record for this sweep to read instead.
 
