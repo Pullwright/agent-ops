@@ -521,6 +521,33 @@ assert_eq "decline: refiner-examined outcome is needs-refinement" \
 assert_eq "decline: ...with the block recorded" "1" "$(jq -r '.recorded' <<<"$xmn_evt")"
 
 # ============================================================================
+# (e2) agent-ops#3054: needs-refinement with no top-level `reason` at all, but
+# a real `missing`/`evidence` (a clean "this needs an owner, not a
+# refinement" decline written straight into those two fields) — recorded
+# with `missing` carried as the block's reason/detail, never degraded to the
+# uninformative "no reason given" placeholder that discarded it before.
+# ============================================================================
+verdicts='[{"repo":"o/r","item":"55","verdict":"needs-refinement",
+            "missing":"only a human or a higher-privileged stage can delete this branch directly; no Implementer-actionable specification exists",
+            "evidence":"git ls-remote confirms the branch still exists; gh pr list for its head is empty"}]'
+calls="$(run_case "needs-refinement recorded, no top-level reason" "$issue_candidates" "$verdicts")"
+
+af_evt="$(events_named "$calls" attempt-failed | head -n1)"
+assert_eq "no-reason decline: the block's detail is the model's own missing text, not the placeholder" \
+  "only a human or a higher-privileged stage can delete this branch directly; no Implementer-actionable specification exists" \
+  "$(jq -r '.detail' <<<"$af_evt")"
+assert_eq "no-reason decline: missing is still promoted to the unblock condition" \
+  "only a human or a higher-privileged stage can delete this branch directly; no Implementer-actionable specification exists" \
+  "$(jq -r '.unblock_condition' <<<"$af_evt")"
+assert_eq "no-reason decline: the evidence survives alongside it" \
+  "git ls-remote confirms the branch still exists; gh pr list for its head is empty" \
+  "$(jq -r '.evidence' <<<"$af_evt")"
+xmn_evt="$(events_named "$calls" refiner-examined | head -n1)"
+assert_eq "no-reason decline: refiner-examined's own detail is the missing text too" \
+  "only a human or a higher-privileged stage can delete this branch directly; no Implementer-actionable specification exists" \
+  "$(jq -r '.detail' <<<"$xmn_evt")"
+
+# ============================================================================
 # (f) needs-refinement with `missing` empty: refused by the completeness bar
 # ============================================================================
 verdicts='[{"repo":"o/r","item":"55","verdict":"needs-refinement","reason":"under-specified",
