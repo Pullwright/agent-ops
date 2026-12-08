@@ -210,12 +210,23 @@ if [[ -z "$unposted_prior_block" || "$unposted_prior_block" != *"approver-restal
   exit 1
 fi
 
+# Agent-ops#3019 acceptance criterion 2: the sweep's own standdown-backoff
+# memory, lifted verbatim for the same reason the two reductions above are —
+# the sweep body now calls it directly, ahead of each `_approver_restale_
+# review` call site.
+standdown_block="$(extract approver_restale_standdown_resume_at)"
+if [[ -z "$standdown_block" || "$standdown_block" != *"approver-restale-unavailable"* ]]; then
+  echo "FAIL - could not extract approver_restale_standdown_resume_at from lib/approver.sh — has it moved?" >&2
+  exit 1
+fi
+
 {
   # The union-log reductions are lifted verbatim too — both bounds are only
   # as good as their own reduction, so each runs against a real fixture file
   # rather than a stub.
   printf '%s\n' "$prior_block"
   printf '%s\n' "$unposted_prior_block"
+  printf '%s\n' "$standdown_block"
   printf '%s\n' "$sweep_block"
   printf '_approver_restale_sweep_repo "acme/widgets" "pullwright-approver[bot]"\n'
 } >>"$tmp_dir/harness.sh"
@@ -285,6 +296,52 @@ rc="$(run_case PR_LIST_JSON="$stale_progressed_list" \
 assert_eq "an unavailable re-review falls back to dismissal" "1" "$(count "$tmp_dir/dismiss-calls")"
 assert_contains "  ... naming the review id resolved from the reviews list" "review_id=555" "$(dismiss_calls)"
 assert_eq "  ... and never escalates on the same pass" "0" "$(count "$tmp_dir/escalate-calls")"
+
+# --- agent-ops#3019 acceptance criterion 2: a live rate-limit standdown
+#     blocks a fresh engagement, rather than retrying into it on the sweep's
+#     ordinary cadence ------------------------------------------------------
+
+killed_standdown_future="$(jq -nc --arg ts "$recent_at" --arg r "acme/widgets" --argjson n 7 \
+  --arg resume "$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)" \
+  '{ts: $ts, event: "approver-restale-unavailable", repo: $r, number: $n,
+    result: "unavailable-killed", kill_reason: "rate-limit", resume_at: $resume}')"
+rc="$(run_case PR_LIST_JSON="$stale_progressed_list" \
+  STANDING_STATE_7="CHANGES_REQUESTED" STANDING_AT_7="$recent_at" STANDING_COMMIT_7="oldsha7" \
+  REVIEWS_7="[$(review_row 555 "pullwright-approver[bot]" "$recent_at")]" \
+  NEWEST_7="$progressed_at" UNION_JSON="$killed_standdown_future" REVIEW_ACTION_7="posted")"
+assert_eq "a standdown still in force skips the engagement entirely" \
+  "0" "$(count "$tmp_dir/review-calls")"
+assert_eq "  ... never dismissal either — the standdown, not an exhausted re-review, is why nothing happened" \
+  "0" "$(count "$tmp_dir/dismiss-calls")"
+assert_eq "  ... nor escalation" "0" "$(count "$tmp_dir/escalate-calls")"
+assert_contains "  ... and the skip itself is logged, naming the resume_at it is honouring" \
+  "standing down until" "$(events)"
+
+killed_standdown_past="$(jq -nc --arg ts "$recent_at" --arg r "acme/widgets" --argjson n 7 \
+  --arg resume "$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)" \
+  '{ts: $ts, event: "approver-restale-unavailable", repo: $r, number: $n,
+    result: "unavailable-killed", kill_reason: "rate-limit", resume_at: $resume}')"
+rc="$(run_case PR_LIST_JSON="$stale_progressed_list" \
+  STANDING_STATE_7="CHANGES_REQUESTED" STANDING_AT_7="$recent_at" STANDING_COMMIT_7="oldsha7" \
+  REVIEWS_7="[$(review_row 555 "pullwright-approver[bot]" "$recent_at")]" \
+  NEWEST_7="$progressed_at" UNION_JSON="$killed_standdown_past" REVIEW_ACTION_7="posted")"
+assert_eq "a standdown whose own resume_at has already passed no longer blocks engagement" \
+  "1" "$(count "$tmp_dir/review-calls")"
+
+# agent-ops#3055 review: the union log is fleet-wide across every repo this
+# installation sweeps, and PR numbers collide across them — a standdown
+# recorded against a different repo's pull request #7 must never suppress
+# this repo's own #7.
+killed_standdown_other_repo="$(jq -nc --arg ts "$recent_at" --arg r "other/repo" --argjson n 7 \
+  --arg resume "$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)" \
+  '{ts: $ts, event: "approver-restale-unavailable", repo: $r, number: $n,
+    result: "unavailable-killed", kill_reason: "rate-limit", resume_at: $resume}')"
+rc="$(run_case PR_LIST_JSON="$stale_progressed_list" \
+  STANDING_STATE_7="CHANGES_REQUESTED" STANDING_AT_7="$recent_at" STANDING_COMMIT_7="oldsha7" \
+  REVIEWS_7="[$(review_row 555 "pullwright-approver[bot]" "$recent_at")]" \
+  NEWEST_7="$progressed_at" UNION_JSON="$killed_standdown_other_repo" REVIEW_ACTION_7="posted")"
+assert_eq "a standdown recorded for a same-numbered pull request in a different repo does not suppress this one" \
+  "1" "$(count "$tmp_dir/review-calls")"
 
 # --- agent-ops#988: a re-review that reaches a verdict but posts nothing to
 #     GitHub (an adjudication escalate) is neither dismissed nor re-engaged
@@ -634,6 +691,20 @@ rc="$(run_case PR_LIST_JSON="$unreviewed_list" UNION_JSON="$prior_unavailable" R
 assert_eq "an engagement that could not even be attempted is retried" \
   "1" "$(count "$tmp_dir/review-calls")"
 
+# --- agent-ops#3019 acceptance criterion 2: the unreviewed trigger honours
+#     the same shared standdown memory the restale trigger does -------------
+killed_standdown_unreviewed="$(jq -nc --arg ts "$recent_at" --arg r "acme/widgets" --argjson n 30 \
+  --arg resume "$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)" \
+  '{ts: $ts, event: "approver-restale-unavailable", repo: $r, number: $n, mode: "unreviewed",
+    result: "unavailable-killed", kill_reason: "rate-limit", resume_at: $resume}')"
+rc="$(run_case PR_LIST_JSON="$unreviewed_list" UNION_JSON="$killed_standdown_unreviewed" REVIEW_ACTION_30="posted")"
+assert_eq "a standdown still in force skips the unreviewed trigger's engagement too" \
+  "0" "$(count "$tmp_dir/review-calls")"
+assert_eq "  ... and never escalates on the strength of the skip alone" \
+  "0" "$(count "$tmp_dir/unreviewed-escalate-calls")"
+assert_contains "  ... logging the skip and the resume_at it is honouring" \
+  "standing down until" "$(events)"
+
 prior_stuck="$(jq -nc --arg ts "$engaged_old" \
   '{ts: $ts, event: "approver-unreviewed-engaged", pr_url: "https://github.com/acme/widgets/pull/30", head: "sha30", result: "posted"}')"
 rc="$(run_case PR_LIST_JSON="$unreviewed_list" UNION_JSON="$prior_stuck")"
@@ -681,6 +752,8 @@ mkdir -p "$workspace_root" "$cycle_dir"
 assert_in_workspace() { case "$1" in "$workspace_root"/*) return 0 ;; *) exit 1 ;; esac; }
 clone_repo() { [[ "${CLONE_FAILS:-0}" == "1" ]] && return 1; mkdir -p "$2"; return 0; }
 git() { return 0; }
+log_event() { printf '%s\t%s\n' "$1" "$2" >>"$T/review-events"; }
+limit_cooldown_default_hours=3
 
 approver_stage_verdict=""
 approver_stage_posted="false"
@@ -745,8 +818,8 @@ assert_contains "the borrowed globals are restored, never left mutated" \
 assert_contains "the recovery clone is torn down" "clone_left=no" "$review_out"
 
 rc="$(run_review_case VERDICT="")"
-assert_contains "a stage that reached no verdict at all is unavailable" \
-  "result=unavailable" "$(cat "$tmp_dir/review-stdout")"
+assert_contains "a stage that reached no verdict at all, without being killed, is unavailable-no-engage" \
+  "result=unavailable-no-engage" "$(cat "$tmp_dir/review-stdout")"
 
 rc="$(run_review_case VERDICT="escalate" POSTED="false")"
 assert_contains "a verdict reached but not written to GitHub (e.g. an adjudication escalate) is unposted" \
@@ -756,9 +829,117 @@ assert_contains "  ... and reports the same way in unreviewed mode" \
 
 rc="$(run_review_case CLONE_FAILS=1)"
 assert_eq "a failed clone is not a failed cycle" "0" "$rc"
-assert_contains "  ... it is reported as unavailable, for the dismissal fallback" \
-  "result=unavailable" "$(cat "$tmp_dir/review-stdout")"
+assert_contains "  ... it is reported as unavailable-clone, for the dismissal fallback" \
+  "result=unavailable-clone" "$(cat "$tmp_dir/review-stdout")"
 assert_eq "  ... and the stage is never engaged" "" "$(cat "$tmp_dir/stage-calls")"
+
+# --- agent-ops#3019: a real rate-limit kill, told apart from "never engaged" ---
+# The two harnesses above stub `run_approver_stage` outright, which is the
+# right split for "does `_approver_restale_review` classify what
+# `run_approver_stage` reports back" — but agent-ops#3019 was filed over
+# exactly the one case those stubs cannot produce: a real
+# `run_model_stage` launch that starts spending the account and is then cut
+# off mid-run. This harness's own `run_approver_stage` is the thinnest
+# wrapper that still exercises the real mechanism — it calls the real
+# `run_model_stage` (lib/stage-run.sh, unmodified) against a stub `claude`
+# that refuses with the same `rate_limit_event` shape
+# test/stage-watchdog.test.sh's own "rejected" mode uses, and leaves
+# `approver_stage_verdict` unset on the way out — exactly what the real
+# `run_approver_stage` does once `run_model_stage` returns a non-zero exit
+# with no parseable `.out` (see its own `(( rc != 0 )) || [[ -z
+# "$status_json" ]]` branch above).
+#
+# The three identical calls below are #3019's own observed shape — "three
+# consecutive kills against the same PR, ten-plus hours apart" — reproduced
+# in miniature: calling the same lifted `_approver_restale_review` three
+# times running must log three *distinguishable* `approver-restale-
+# unavailable` events (this harness's own `log_event` stub appends each to
+# "$T/review-events"), never the one undiagnosable `unavailable` the issue's
+# own ten hours of identical results were.
+mkdir -p "$tmp_dir/kill-bin"
+cat >"$tmp_dir/kill-bin/claude" <<'KILLSTUB'
+#!/usr/bin/env bash
+cat > /dev/null
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"s1","apiKeySource":"ANTHROPIC_API_KEY"}'
+printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":9999999999,"rateLimitType":"five_hour"}}'
+sleep 60
+KILLSTUB
+chmod +x "$tmp_dir/kill-bin/claude"
+
+cat >"$tmp_dir/kill-harness.sh" <<'KHARNESS'
+set -euo pipefail
+
+workspace_root="$T/ws"
+cycle_id="cyc-kill"
+cycle_dir="$T/cycdir-kill"
+mkdir -p "$workspace_root" "$cycle_dir"
+
+# shellcheck source=lib/stage-run.sh
+. "$SCRIPT_DIR/lib/stage-run.sh"
+# shellcheck source=lib/limit-detect.sh
+. "$SCRIPT_DIR/lib/limit-detect.sh"
+
+# Read by the signal handler lib/stage-run.sh assumes exists; unused here.
+# shellcheck disable=SC2034
+stage_pid=""
+# shellcheck disable=SC2034
+stage_name=""
+
+limit_cooldown_default_hours=3
+export ANTHROPIC_API_KEY="sk-ant-test-placeholder"
+export CLAUDE_CONFIG_DIR="$T/no-such-claude-config"
+
+assert_in_workspace() { case "$1" in "$workspace_root"/*) return 0 ;; *) exit 1 ;; esac; }
+clone_repo() { mkdir -p "$2"; return 0; }
+git() { return 0; }
+log_event() { printf '%s\t%s\n' "$1" "$2" >>"$T/review-events"; }
+
+approver_stage_verdict=""
+approver_stage_posted="false"
+run_approver_stage() {
+  local pr_url="$1" complexity="$2" out="$cycle_dir/approver.out"
+  approver_stage_posted="false"
+  approver_stage_verdict=""
+  run_model_stage approver 30 test-model "irrelevant" "$out" "$clone_dir" 20 || true
+  # A killed run never reaches a parseable `.out` — `approver_stage_verdict`
+  # stays empty, exactly as the real function leaves it on this path.
+}
+KHARNESS
+{
+  printf '%s\n' "$(extract _approver_restale_review)"
+  cat <<'KTAIL'
+_approver_restale_review "acme/widgets" "https://github.com/acme/widgets/pull/9" 9 "agent/3019" "high" "feat: thing"
+printf 'result_1=%s\n' "$_approver_restale_review_result"
+_approver_restale_review "acme/widgets" "https://github.com/acme/widgets/pull/9" 9 "agent/3019" "high" "feat: thing"
+printf 'result_2=%s\n' "$_approver_restale_review_result"
+_approver_restale_review "acme/widgets" "https://github.com/acme/widgets/pull/9" 9 "agent/3019" "high" "feat: thing"
+printf 'result_3=%s\n' "$_approver_restale_review_result"
+KTAIL
+} >>"$tmp_dir/kill-harness.sh"
+
+: >"$tmp_dir/review-events"
+env -i PATH="$tmp_dir/kill-bin:$PATH" HOME="$HOME" T="$tmp_dir" SCRIPT_DIR="$SCRIPT_DIR" \
+  bash "$tmp_dir/kill-harness.sh" >"$tmp_dir/kill-stdout" 2>"$tmp_dir/kill-stderr"
+kill_rc=$?
+kill_out="$(cat "$tmp_dir/kill-stdout")"
+kill_events="$(cat "$tmp_dir/review-events")"
+
+assert_eq "a real rate-limit kill mid-recovery is still a survived cycle" "0" "$kill_rc"
+assert_eq "...with no unbound-variable death on the way" "" "$(cat "$tmp_dir/kill-stderr")"
+assert_contains "a model process actually killed for rate-limit is unavailable-killed, not the generic unavailable #3019 observed" \
+  "result_1=unavailable-killed" "$kill_out"
+assert_contains "  ... every one of three repeated kills reports the same diagnosable value" \
+  "result_2=unavailable-killed" "$kill_out"
+assert_contains "  ... all three, not just the first" \
+  "result_3=unavailable-killed" "$kill_out"
+assert_eq "...and each of the three kills logs its own approver-restale-unavailable event (never collapsed into one)" \
+  "3" "$(grep -c 'approver-restale-unavailable' <<<"$kill_events" || true)"
+assert_contains "each logged event names the kill reason, never leaving it to archaeology" \
+  '"kill_reason":"rate-limit"' "$kill_events"
+assert_contains "  ... and the provider the kill happened against" \
+  '"provider":"anthropic"' "$kill_events"
+assert_contains "  ... and the resume_at this kill's own refusal computed, so a future cycle can back off" \
+  '"resume_at":"2286-11-20T17:46:39Z"' "$kill_events"
 
 # --- issue #1366: a schema-illegal cutoff-hours value (reaching jq's `tonumber`
 #     and erroring, e.g. "2h") still fails safe at each of the three sweep

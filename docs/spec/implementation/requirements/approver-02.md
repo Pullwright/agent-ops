@@ -783,9 +783,12 @@
       exactly the silent skip this invariant is built to notice from outside
       the sweep that skipped. The pipeline-act remedy logs the identical
       `approver-unreviewed-engaged` event requirement 46's own sweep would
-      (`result: "unavailable"`, truthful — this framework has no clone or
-      model credential with which to post a real review itself, the
-      host-independence this issue's own compatibility note requires) for
+      (`result: "unavailable-no-engage"`, truthful — this framework has no
+      clone or model credential with which to even attempt a real
+      engagement, let alone post a review, the host-independence this
+      issue's own compatibility note requires; it is never the
+      `unavailable-killed` requirement 46's own three-way split reserves for
+      a model process that actually started) for
       every candidate found. Logging it is the "enqueue" half of the issue's
       own remedy text: it starts the escalate clock
       `_approver_restale_sweep_repo` reads
