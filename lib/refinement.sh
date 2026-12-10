@@ -1717,7 +1717,18 @@ _refiner_process_one_verdict() {
   e_repo="$(jq -r '.repo // ""' <<<"$ex")"
   e_item="$(jq -r '.item // ""' <<<"$ex")"
   verdict="$(jq -r '.verdict // ""' <<<"$ex")"
-  e_reason="$(jq -r '.reason // "no reason given"' <<<"$ex")"
+  # agent-ops#3054: a `needs-refinement` decline carrying a real `missing`
+  # (what a selectable version would need — the Refiner's own account of why
+  # it cannot act) but no top-level `reason` must not have that account
+  # thrown away in favour of the generic "no reason given" placeholder, which
+  # is recorded as this verdict's whole `detail`/`reason` everywhere below —
+  # the block event (`record_needs_refinement_block`, via `e_synthetic`
+  # further down) and the `refiner-examined` event alike. `missing` is the
+  # richer, model-written account; the placeholder is reached only when
+  # neither field says anything at all.
+  e_reason="$(jq -r 'if ((.reason // "") | length) > 0 then .reason
+                     elif ((.missing // "") | length) > 0 then .missing
+                     else "no reason given" end' <<<"$ex")"
 
   claimed_entry="$(jq -c --arg r "$e_repo" --arg i "$e_item" \
     'map(select((.repo // "") == $r and ((.item // "") | tostring) == $i)) | first // empty' \
