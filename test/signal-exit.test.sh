@@ -444,6 +444,12 @@ setsid bash -c '
 ' holder "$capture" &
 holder_pid=$!
 sleep 0.3
+# Read while the holder is still there, for the cleanup below: this block's
+# whole subject is a takeover that does *not* end the holder's process group,
+# so unlike the stale-takeover block above, nothing in the code under test
+# will reap the holder's own `sleep` — this test has to, and it cannot ask for
+# the pgid once the holder itself is gone.
+holder_pgid="$(ps -o pgid= -p "$holder_pid" 2>/dev/null | tr -d ' ')"
 
 jq -n --argjson pid "$holder_pid" \
   --arg started_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -487,7 +493,15 @@ grace_verdict="within"
 assert_eq "zombie takeover: not waited out even though the holder is far from stale (${elapsed}s)" \
   "within" "$grace_verdict"
 
+# The whole group, not just the holder: KILL cannot be trapped, so killing the
+# holder alone leaves the `sleep 300` it backgrounded running, orphaned and
+# still holding the stdout it inherited from this script. That keeps this
+# file's own output pipe open for the remaining five minutes after the last
+# assertion — a test run that has finished but cannot be read as finished.
 kill -KILL "$holder_pid" 2>/dev/null
+if [[ -n "$holder_pgid" ]]; then
+  kill -KILL -- "-$holder_pgid" 2>/dev/null || true
+fi
 wait "$holder_pid" 2>/dev/null
 
 # --- agent-cycle.sh: the fast path never counts a zombie as fresh ------------
