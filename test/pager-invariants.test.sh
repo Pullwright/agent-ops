@@ -926,8 +926,8 @@ verdict="$(pager_eval_review_pipeline_failing "" "")"
 assert_eq "three failed runs, each ending review-end exit_code 0, still fire" "true" \
   "$(jq -r '.firing' <<<"$verdict")"
 assert_eq "  ... names exactly the node with the streak" "n1" "$(jq -r '.nodes | join(",")' <<<"$verdict")"
-assert_eq "  ... the evidence counts runs, not the events within them" "1" \
-  "$(grep -c 'n1 (3 runs)' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+assert_eq "  ... the evidence counts attempts, not the events within them" "1" \
+  "$(grep -c 'n1 (3 attempts)' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... a run that completed a review resets: n2's own 2-run tail does not fire" "0" \
   "$(jq -r '.nodes | index("n2") != null' <<<"$verdict" | grep -c true)"
 assert_eq "  ... names agent-ops#996's own project-reviewer verdict, the per-node reading this is the alarm for" "1" \
@@ -960,17 +960,17 @@ assert_eq "a stood-down run between failures neither resets nor counts" "true" \
   "$(jq -r '.firing' <<<"$(pager_eval_review_pipeline_failing "" "")")"
 
 # agent-ops#3035/#3090: reproducing cycle 20261203T034101Z-poetic-1-3625328's
-# own two events — Poetic-Poems/poetic-fiddle's own `review-stage-end`
-# (`exit_code: 0`) at 04:20:30Z and Pullwright/agent-ops's `review-attempt-failed`
-# at 04:42:45Z with `kill_reason: "rate-limit"` inside a recorded `limit-hit`
-# window — on top of the pre-existing streak of 2 the real #3031 page's own
-# history carried into that run. Grouping by the bare `review` id (the
-# defect this invariant carried before #3035) would read the whole run as
-# failed, extending the streak to 3 and firing — exactly what kept #3031
-# open long after the pipeline had recovered. Joined on the fine-grained
-# `cycle` instead, poetic-fiddle's own success resets the streak before the
-# rate-limited agent-ops attempt is even reached, and that attempt is then
-# excluded from the streak as a usage-limit cause rather than a genuine one.
+# own two `project-reviewer` attempts — Poetic-Poems/poetic-fiddle's own
+# `review-stage-end` (`exit_code: 0`) at 04:20:30Z and Pullwright/agent-ops's
+# rate-limit kill at 04:42:44Z — on top of the pre-existing streak of 2 the
+# real #3031 page's own history carried into that run. Both attempts share one
+# `review` id, so grouping by that id (the defect this invariant carried
+# before #3035) read the whole run as failed, extended the streak to 3 and
+# fired — which is what kept #3031 open eight days after the pipeline had
+# recovered. Joined on the fine-grained `cycle` instead, poetic-fiddle's own
+# success resets the streak to 0 and the agent-ops attempt leaves it at 1,
+# below the threshold: the page clears with no usage-limit exclusion needed
+# (agent-ops#3095).
 rv_log_mixed="$WORKDIR/review-log-mixed.jsonl"
 write_log "$rv_log_mixed" \
   "$(review_ev 2026-12-03T04:00:00Z poetic-1 p1 review-stage-end '{"stage":"project-reviewer","cycle":"p1","exit_code":1}')" \
@@ -979,30 +979,30 @@ write_log "$rv_log_mixed" \
   "$(review_ev 2026-12-03T04:10:05Z poetic-1 p2 review-attempt-failed '{"stage":"project-reviewer","cycle":"p2","stage_failure":true}')" \
   "$(review_ev 2026-12-03T04:20:30Z poetic-1 20261203T034101Z-poetic-1-3625328 review-stage-end \
       '{"stage":"project-reviewer","cycle":"20261203T034101Z-poetic-1-3625328:poetic-fiddle","exit_code":0}')" \
-  "$(review_ev 2026-12-03T04:40:00Z poetic-1 20261203T034101Z-poetic-1-3625328 limit-hit '{"resume_at":"2026-12-03T09:40:00Z"}')" \
   "$(review_ev 2026-12-03T04:42:44Z poetic-1 20261203T034101Z-poetic-1-3625328 review-stage-end \
       '{"stage":"project-reviewer","cycle":"20261203T034101Z-poetic-1-3625328:agent-ops","exit_code":1,"kill_reason":"rate-limit"}')" \
   "$(review_ev 2026-12-03T04:42:45Z poetic-1 20261203T034101Z-poetic-1-3625328 review-attempt-failed \
       '{"stage":"project-reviewer","cycle":"20261203T034101Z-poetic-1-3625328:agent-ops","stage_failure":true}')"
 PAGER_EVAL_REVIEW_UNION_LOG_FILE="$rv_log_mixed"
-assert_eq "a repo's own success resets the streak even when another repo in the same run failed, and the surviving rate-limited failure inside a recorded stand-down does not re-raise it" "false" \
+assert_eq "a repo's own success resets the streak even when another repo in the same run failed" "false" \
   "$(jq -r '.firing' <<<"$(pager_eval_review_pipeline_failing "" "")")"
 
-# The exclusion is scoped to a failure the stand-down actually caused
-# (`kill_reason: "rate-limit"`), never to "any failure while a stand-down
-# happens to be open" — a genuine failure logged inside the same window
-# still counts toward the streak.
-rv_log_genuine_in_window="$WORKDIR/review-log-genuine-in-window.jsonl"
-write_log "$rv_log_genuine_in_window" \
-  "$(review_ev 2026-12-03T04:00:00Z n3 g1 review-stage-end '{"stage":"project-reviewer","cycle":"g1","exit_code":1}')" \
-  "$(review_ev 2026-12-03T04:00:05Z n3 g1 review-attempt-failed '{"stage":"project-reviewer","cycle":"g1","stage_failure":true}')" \
-  "$(review_ev 2026-12-03T04:10:00Z n3 g2 review-stage-end '{"stage":"project-reviewer","cycle":"g2","exit_code":1}')" \
-  "$(review_ev 2026-12-03T04:10:05Z n3 g2 review-attempt-failed '{"stage":"project-reviewer","cycle":"g2","stage_failure":true}')" \
-  "$(review_ev 2026-12-03T04:20:00Z n3 g3 limit-hit '{"resume_at":"2026-12-03T09:20:00Z"}')" \
-  "$(review_ev 2026-12-03T04:30:00Z n3 g3 review-stage-end '{"stage":"project-reviewer","cycle":"g3","exit_code":1}')" \
-  "$(review_ev 2026-12-03T04:30:05Z n3 g3 review-attempt-failed '{"stage":"project-reviewer","cycle":"g3","stage_failure":true}')"
-PAGER_EVAL_REVIEW_UNION_LOG_FILE="$rv_log_genuine_in_window"
-assert_eq "a genuine (non-rate-limit) failure during an open stand-down still counts toward the streak" "true" \
+# A usage-limit kill counts toward the streak like any other failed attempt,
+# exactly as lib/stage-health.sh's `stage_health_verdicts` counts it for the
+# per-node verdict (agent-ops#996) this invariant is the fleet-vantage reader
+# of — the two readers agree because neither excludes it. Whether such a kill
+# should count at all is agent-ops#3095; this fixture pins today's answer so
+# that question is settled deliberately rather than drifted into.
+rv_log_rate_limited="$WORKDIR/review-log-rate-limited.jsonl"
+write_log "$rv_log_rate_limited" \
+  "$(review_ev 2026-12-03T04:00:00Z n3 g1 review-stage-end '{"stage":"project-reviewer","cycle":"g1:a","exit_code":1,"kill_reason":"rate-limit"}')" \
+  "$(review_ev 2026-12-03T04:00:05Z n3 g1 review-attempt-failed '{"stage":"project-reviewer","cycle":"g1:a","stage_failure":true}')" \
+  "$(review_ev 2026-12-03T04:10:00Z n3 g2 review-stage-end '{"stage":"project-reviewer","cycle":"g2:a","exit_code":1,"kill_reason":"rate-limit"}')" \
+  "$(review_ev 2026-12-03T04:10:05Z n3 g2 review-attempt-failed '{"stage":"project-reviewer","cycle":"g2:a","stage_failure":true}')" \
+  "$(review_ev 2026-12-03T04:30:00Z n3 g3 review-stage-end '{"stage":"project-reviewer","cycle":"g3:a","exit_code":1,"kill_reason":"rate-limit"}')" \
+  "$(review_ev 2026-12-03T04:30:05Z n3 g3 review-attempt-failed '{"stage":"project-reviewer","cycle":"g3:a","stage_failure":true}')"
+PAGER_EVAL_REVIEW_UNION_LOG_FILE="$rv_log_rate_limited"
+assert_eq "three rate-limit kills in a row still fire, the same reading stage_health_verdicts gives" "true" \
   "$(jq -r '.firing' <<<"$(pager_eval_review_pipeline_failing "" "")")"
 
 PAGER_EVAL_REVIEW_UNION_LOG_FILE=""

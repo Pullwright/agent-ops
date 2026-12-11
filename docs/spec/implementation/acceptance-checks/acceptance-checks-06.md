@@ -81,10 +81,10 @@
     attempts, joined on the per-repository `cycle` id rather than the bare
     `review` id so one repository's own `review-stage-end` success resets
     the streak even when another repository in the same multi-repo run
-    failed, and a failure whose `kill_reason` is `rate-limit` and whose own
-    `ts` falls inside a recorded usage-limit stand-down (`limit-hit`/
-    `limit-cleared`) does not count toward it — resets on an attempt that
-    completed a review, is left untouched by a stood-down run between two
+    failed, and a usage-limit kill (`kill_reason: "rate-limit"`) counting
+    toward it like any other failed attempt, the same reading
+    `stage_health_verdicts` gives (agent-ops#3095) — resets on an attempt
+    that completed a review, is left untouched by a stood-down run between two
     failures, and its evidence names agent-ops#996's own `project-reviewer`
     verdict — the per-node reading this invariant is the fleet-vantage
     alarm for — and counts attempts rather than events;

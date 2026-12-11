@@ -188,10 +188,7 @@ lib_check crash_loop_verdict "$(declare -f crash_loop_verdict)" "${CRASH_LOOP_VE
 # PAGER_EVAL_REVIEW_UNION_LOG_FILE, and ignores its UNION_LOG_FILE argument,
 # so its declaration is empty by design and its reads are pinned here
 # instead, so that a later read of the implementation union cannot hide
-# behind the exception. Its four types (agent-ops#3035) are the
-# `review-attempt-failed`/`review-stage-end` pair its per-cycle streak joins
-# on, plus `limit-hit`/`limit-cleared`, which it folds into the usage-limit
-# stand-down windows a rate-limited failure is excluded against.
+# behind the exception.
 pager_register_builtin_invariants 180 15 >/dev/null 2>&1
 assert_eq "the built-in registry is the twenty-two keys this test expects" "22" "${#PAGER_KEYS[@]}"
 pager_program_of() {  # pager_program_of KEY -> the EVAL_FN's body plus the bodies it reads through
@@ -214,8 +211,8 @@ for key in "${PAGER_KEYS[@]}"; do
   if [[ "$key" == "review-pipeline-failing" ]]; then
     assert_eq "built-in invariant '$key' declares nothing of the implementation union" "" \
       "${PAGER_EVAL_EVENTS[$key]}"
-    assert_eq "  ... and reads exactly the review union's four types, through PAGER_EVAL_REVIEW_UNION_LOG_FILE" \
-      "limit-cleared limit-hit review-attempt-failed review-stage-end" "$(event_reads "$program" | tr '\n' ' ' | sed 's/ $//')"
+    assert_eq "  ... and reads exactly the review union's two types, through PAGER_EVAL_REVIEW_UNION_LOG_FILE" \
+      "review-attempt-failed review-stage-end" "$(event_reads "$program" | tr '\n' ' ' | sed 's/ $//')"
   elif [[ -z "${PAGER_EVAL_EVENTS[$key]}" ]]; then
     assert_eq "built-in invariant '$key' declares no types, and its program reads none" "" \
       "$(event_reads "$program" | tr '\n' ' ' | sed 's/ $//')"

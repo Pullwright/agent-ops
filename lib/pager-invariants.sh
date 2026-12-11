@@ -61,16 +61,17 @@
 #                          — `.updater.seconds` already carries the
 #                          streak's own elapsed time (lib/updater-health.sh),
 #                          so no new bookkeeping is needed to test it.
-#   review-pipeline-failing  `review-log.jsonl`'s streak of failed review
-#                          *runs*, per node, at or above 3 (the same
-#                          threshold lib/stage-health.sh's own
+#   review-pipeline-failing  `review-log.jsonl`'s streak of failed
+#                          `project-reviewer` *attempts*, per node, at or
+#                          above 3 (the same threshold
+#                          lib/stage-health.sh's own
 #                          `stage_health_verdicts` uses, not schema-backed
 #                          for the identical reason that file states: this
 #                          class has not yet seen a real incident to tune
 #                          it against) with no completed review between —
-#                          a run, not an event, because `review-end` is
-#                          written on every run whatever happened (see the
-#                          function's own header). The fleet-vantage reader
+#                          an attempt, joined on the per-repository `cycle`
+#                          id, not a whole run and not a bare event (see
+#                          the function's own header). The fleet-vantage reader
 #                          of the same fact `docs/spec/review/requirements.md`
 #                          R19 publishes per node as `review_stage_health`
 #                          (agent-ops#996): R19 states the verdict, this
@@ -958,8 +959,7 @@ pager_eval_updater_stuck() {
 # one node's own stream, never the fleet union. So, per `cycle`:
 #
 #   a `review-stage-end` whose own `exit_code` is non-zero, or whose cycle    streak + 1
-#     has a matching `review-attempt-failed` (`stage_failure: true`) —
-#     excluding a usage-limit kill (below)
+#     has a matching `review-attempt-failed` (`stage_failure: true`)
 #   a `review-stage-end` with neither                                        streak → 0
 #   no `review-stage-end` at all for this stage (stand-down, skip, nothing   unchanged
 #     due, or a failure outside the `project-reviewer` stage such as a
@@ -973,37 +973,22 @@ pager_eval_updater_stuck() {
 # declines to guess, and R19's own heartbeat verdict is what answers the
 # question positively.
 #
-# A failing attempt whose matching `review-stage-end` carries
-# `kill_reason: "rate-limit"` and whose own `ts` falls inside a period this
-# union already records as a usage-limit stand-down (`limit-hit`/
-# `limit-cleared`, `lib/limit-detect.sh`'s `LIMIT_UNION_EVENTS`, both logged
-# to this same `review-log.jsonl` stream by `detect_and_log_limit_hit`) is
-# excluded from the streak entirely — the same class of exclusion
-# `pager_eval_idle_with_demand` already applies to other usage-limit-caused
-# non-progress elsewhere in this file, extended here to a cause this
-# invariant evaluates directly rather than through `fleet_nodes_json`'s own
-# `node-state`. The window is folded fleet-wide, not scoped to a provider: a
-# provider mismatch can at worst decline to raise an alarm it otherwise
-# would, never the reverse, which is the safer side of this invariant's own
-# purpose to err on.
+# A usage-limit kill (`kill_reason: "rate-limit"`) counts toward the streak
+# like any other failed attempt, exactly as `stage_health_verdicts` counts
+# it for the per-node verdict this invariant is the fleet-vantage reader of:
+# the two readers agree because neither excludes it. Whether such a kill
+# *should* count — and if not, how, given that the `limit-hit`/
+# `limit-cleared` events that would delimit a stand-down window are written
+# to `log.jsonl` and never to this stream (`review-cycle.sh`'s
+# `log_shared_limit_hit`, R16's first shared exception) — is agent-ops#3095.
 pager_eval_review_pipeline_failing() {
   local _fleet_nodes_json="$1" _union_log_file="$2"
   local review_union_file="${PAGER_EVAL_REVIEW_UNION_LOG_FILE:-}"
   local threshold=3
   [[ -n "$review_union_file" && -f "$review_union_file" ]] || { printf '{"firing":false}'; return 0; }
   jq -c -R -n --argjson threshold "$threshold" '
-    [ inputs | select(length > 0) | (fromjson? // empty) ] as $all
-    | ($all | map(select(.event == "review-attempt-failed" or .event == "review-stage-end"))) as $events
-    | ($all | map(select(.event == "limit-hit" or .event == "limit-cleared")) | sort_by(.ts)) as $limit_events
-    | (reduce $limit_events[] as $e (
-         {windows: [], open: null};
-         if $e.event == "limit-hit" then
-           (if .open == null then .open = $e.ts else . end)
-         else
-           (if .open != null then {windows: (.windows + [{start: .open, end: $e.ts}]), open: null} else . end)
-         end
-       )) as $wf
-    | ($wf.windows + (if $wf.open != null then [{start: $wf.open, end: null}] else [] end)) as $limit_windows
+    [ inputs | select(length > 0) | (fromjson? // empty)
+      | select(.event == "review-attempt-failed" or .event == "review-stage-end") ] as $events
     | ([ $events[] | .node // "unknown" ] | unique) as $nodes
     | ( [ $nodes[] as $n
           | ($events | map(select((.node // "unknown") == $n))) as $node_events
@@ -1017,25 +1002,17 @@ pager_eval_review_pipeline_failing() {
               . as $e
               | ($e.cycle // "") as $end_cycle
               | ($fails | map(select($end_cycle != "" and (.cycle // "") == $end_cycle)) | last) as $match
-              | { ts: $e.ts, kill_reason: ($e.kill_reason // null),
+              | { ts: $e.ts,
                   is_failure: (($e.exit_code // 1) != 0 or ($match != null)) }
             )) as $attempts
-          | (reduce $attempts[] as $a (
-              0;
-              if $a.is_failure then
-                (if $a.kill_reason == "rate-limit"
-                    and (any($limit_windows[]; .start <= $a.ts and (.end == null or $a.ts <= .end)))
-                 then . else . + 1 end)
-              else 0
-              end
-            )) as $streak
+          | (reduce $attempts[] as $a (0; if $a.is_failure then . + 1 else 0 end)) as $streak
           | select($streak >= $threshold)
           | {node: $n, streak: $streak} ] ) as $hits
     | if ($hits | length) == 0 then {firing: false}
       else {firing: true, nodes: ($hits | map(.node)),
-            evidence: ("failed review runs at/above " + ($threshold | tostring)
+            evidence: ("failed project-reviewer attempts at/above " + ($threshold | tostring)
               + " consecutively, with no completed review between (the fleet-vantage reader of the project-reviewer verdict agent-ops#996 publishes per node), on "
-              + (($hits | map("\(.node) (\(.streak) runs)")) | join(", ")))}
+              + (($hits | map("\(.node) (\(.streak) attempts)")) | join(", ")))}
       end
   ' < "$review_union_file" 2>/dev/null || printf '{"firing":false}'
 }

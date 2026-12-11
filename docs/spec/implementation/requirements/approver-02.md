@@ -428,23 +428,21 @@
       directly, since it takes one node's own stream, never the fleet
       union. So, per `cycle`: a `review-stage-end` whose own `exit_code` is
       non-zero, or whose cycle has a matching `review-attempt-failed`
-      (`stage_failure: true`), increments the streak — unless the failure
-      is a usage-limit kill (below); a `review-stage-end` with neither
-      resets it; no `review-stage-end` at all for the stage — a stand-down,
-      a skip, nothing due, or a failure outside the `project-reviewer`
-      stage such as a clone that never reached it — leaves the streak
-      untouched, since it carries no information about the pipeline's
-      health in either direction. That last case is the
+      (`stage_failure: true`), increments the streak; a `review-stage-end`
+      with neither resets it; no `review-stage-end` at all for the stage — a
+      stand-down, a skip, nothing due, or a failure outside the
+      `project-reviewer` stage such as a clone that never reached it —
+      leaves the streak untouched, since it carries no information about the
+      pipeline's health in either direction. That last case is the
       indistinguishability agent-ops#996 names, refused here rather than
-      guessed at. A failing attempt whose matching `review-stage-end`
-      carries `kill_reason: "rate-limit"`, and whose own `ts` falls inside a
-      period this same union already records as a usage-limit stand-down
-      (`limit-hit`/`limit-cleared`, `lib/limit-detect.sh`'s
-      `LIMIT_UNION_EVENTS`, both logged to `review-log.jsonl` by
-      `detect_and_log_limit_hit`), is excluded from the streak entirely —
-      the window is folded fleet-wide rather than scoped to a provider,
-      since a provider mismatch can at worst decline to raise an alarm it
-      otherwise would, never the reverse. 3 is not schema-backed, mirroring
+      guessed at. A usage-limit kill (`kill_reason: "rate-limit"`) counts
+      toward the streak like any other failed attempt, exactly as
+      `stage_health_verdicts` counts it for the per-node verdict: the two
+      readers agree because neither excludes it. Whether such a kill should
+      count — and if not, where the `limit-hit`/`limit-cleared` window
+      delimiting a stand-down would come from, given that `review-cycle.sh`
+      writes those events to `log.jsonl` and never to this stream (R16's
+      first shared exception) — is agent-ops#3095. 3 is not schema-backed, mirroring
       `lib/stage-health.sh`'s own un-schema-backed `THRESHOLD` default for
       the identical reason it states: this class has not yet seen a real
       incident to tune the number against. **This invariant is the
