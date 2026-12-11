@@ -359,6 +359,189 @@ else
   wait "$holder_pid" 2>/dev/null
 fi
 
+# --- agent-cycle.sh: a zombie lock holder is detected -------------------------
+# `kill -0` succeeds for a zombie exactly as it does for a live process, so
+# `pid_is_zombie` is what agent-ops#3081's fix relies on to tell them apart.
+# Checked here against a real, if briefly manufactured, zombie: bash itself
+# normally reaps a background child before any script could observe it as
+# one, so the manufacturing trick below execs the parent into `sleep` right
+# after forking, leaving nothing of it left to call wait().
+zombie_fn="$(awk '
+  /^pid_is_zombie\(\) \{$/ { on = 1 }
+  on                       { print }
+  on && /^\}$/             { exit }
+' "$SCRIPT_DIR/agent-cycle.sh")"
+
+if [[ "$zombie_fn" != *"/proc/"*"/stat"* ]]; then
+  printf 'FAIL - pid_is_zombie could not be found in agent-cycle.sh (renamed or moved?)\n'
+  failures=$(( failures + 1 ))
+elif [[ "$acquire_fn" != *"pid_is_zombie"* ]]; then
+  printf 'FAIL - acquire_lock no longer calls pid_is_zombie (renamed or moved?)\n'
+  failures=$(( failures + 1 ))
+else
+  capture="$tmp_dir/zombie-detect"
+  mkdir -p "$capture"
+  bash -c '
+    sleep 0.2 &
+    echo "$!" > "'"$capture"'/child.pid"
+    exec sleep 30
+  ' &
+  zombie_parent=$!
+
+  for _ in $(seq 1 50); do
+    [[ -s "$capture/child.pid" ]] && break
+    sleep 0.1
+  done
+  zombie_pid="$(cat "$capture/child.pid" 2>/dev/null || true)"
+
+  zombie_state=""
+  if [[ "$zombie_pid" =~ ^[0-9]+$ ]]; then
+    for _ in $(seq 1 50); do
+      zombie_state="$(awk -F'[()]' '{print $3}' "/proc/$zombie_pid/stat" 2>/dev/null \
+        | awk '{print $1}')"
+      [[ "$zombie_state" == "Z" ]] && break
+      sleep 0.1
+    done
+  fi
+
+  if [[ "$zombie_state" != "Z" ]]; then
+    printf 'FAIL - could not manufacture a zombie process to test pid_is_zombie against\n'
+    failures=$(( failures + 1 ))
+  else
+    (
+      eval "$zombie_fn"
+      pid_is_zombie "$$"; rc_self=$?
+      pid_is_zombie "$zombie_pid"; rc_zombie=$?
+      printf 'self: %s\n' "$rc_self"
+      printf 'zombie: %s\n' "$rc_zombie"
+    ) > "$capture/results.log" 2>&1
+    results="$(cat "$capture/results.log" 2>/dev/null)"
+    assert_contains "pid_is_zombie: a live, ordinary process is not a zombie" \
+      "self: 1" "$results"
+    assert_contains "pid_is_zombie: a process left unreaped by its parent is one" \
+      "zombie: 0" "$results"
+  fi
+
+  kill -KILL "$zombie_parent" 2>/dev/null
+  wait "$zombie_parent" 2>/dev/null
+fi
+
+# --- agent-cycle.sh: acquire_lock takes a zombie holder over on sight ---------
+# Stubbed rather than built from a real zombie — unlike the detector check
+# above, what this exercises is `acquire_lock`'s own branch, not
+# `pid_is_zombie`'s parsing, matching the Refiner's own suggested approach
+# (agent-ops#3081 acceptance criterion 2).
+capture="$tmp_dir/zombie-takeover"
+mkdir -p "$capture"
+
+# A holder that is very much alive and nowhere near stale — the point is
+# that only the (stubbed) zombie signal should trigger the takeover here,
+# never the age.
+setsid bash -c '
+  trap "printf \"holder-got-term\n\" >> \"$1/calls.log\"; exit 0" TERM
+  sleep 300 &
+  wait $!
+' holder "$capture" &
+holder_pid=$!
+sleep 0.3
+
+jq -n --argjson pid "$holder_pid" \
+  --arg started_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --arg host "${HOSTNAME:-}" \
+  '{pid: $pid, started_at: $started_at, host: $host}' > "$capture/lock.json"
+
+started_epoch="$(date +%s)"
+(
+  set -euo pipefail
+  # shellcheck disable=SC2034
+  lock_file="$capture/lock.json"
+  # shellcheck disable=SC2034
+  lock_stale_after_sec=14400
+  lock_acquired=0
+  # shellcheck disable=SC2317,SC2329
+  log_event() { printf 'event %s %s\n' "$1" "$2" >> "$capture/calls.log"; }
+  eval "$acquire_fn"
+  # Stub: simulate the holder being a zombie regardless of its real state,
+  # so this exercises acquire_lock's branch without depending on a real
+  # zombie's timing.
+  # shellcheck disable=SC2317,SC2329
+  pid_is_zombie() { return 0; }
+  acquire_lock
+  printf 'lock-acquired %s\n' "$lock_acquired" >> "$capture/calls.log"
+)
+zombie_takeover_rc=$?
+elapsed=$(( $(date +%s) - started_epoch ))
+
+calls="$(cat "$capture/calls.log" 2>/dev/null)"
+assert_eq "zombie takeover: acquire_lock over a (stubbed) zombie holder succeeds" \
+  "0" "$zombie_takeover_rc"
+assert_eq "zombie takeover: the holder is never signalled (a zombie cannot act on TERM)" \
+  "" "$(grep -o 'holder-got-term' <<<"$calls" || true)"
+assert_contains "zombie takeover: logged as a zombie takeover, not a stale-age one" \
+  "zombie lock holder pid $holder_pid" "$calls"
+assert_eq "zombie takeover: never logged as cycle-skipped" \
+  "" "$(grep -o 'cycle-skipped' <<<"$calls" || true)"
+assert_contains "zombie takeover: the lock was taken" "lock-acquired 1" "$calls"
+grace_verdict="within"
+(( elapsed >= 15 )) && grace_verdict="waited out the age-based grace"
+assert_eq "zombie takeover: not waited out even though the holder is far from stale (${elapsed}s)" \
+  "within" "$grace_verdict"
+
+kill -KILL "$holder_pid" 2>/dev/null
+wait "$holder_pid" 2>/dev/null
+
+# --- agent-cycle.sh: the fast path never counts a zombie as fresh ------------
+# This is the path that actually produced agent-ops#3081's 46 skipped
+# cycles: `skip_cycle_if_lock_fresh` runs, and can exit the whole cycle,
+# before the derivation `acquire_lock`'s own zombie check depends on ever
+# runs. If this fast path kept calling a zombie holder "fresh", the fix
+# above would never be reached until the full, multi-hour staleness window
+# elapsed — the 46-skips-and-climbing shape the issue reports.
+skip_fresh_fn="$(awk '
+  /^skip_cycle_if_lock_fresh\(\) \{$/ { on = 1 }
+  on                                  { print }
+  on && /^\}$/                        { exit }
+' "$SCRIPT_DIR/agent-cycle.sh")"
+
+if [[ "$skip_fresh_fn" != *"pid_is_zombie"* ]]; then
+  printf 'FAIL - skip_cycle_if_lock_fresh no longer calls pid_is_zombie (renamed or moved?)\n'
+  failures=$(( failures + 1 ))
+else
+  capture="$tmp_dir/zombie-skip-fresh"
+  mkdir -p "$capture/cycle"
+  jq -n --argjson pid "$$" \
+    --arg started_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --arg host "${HOSTNAME:-}" \
+    '{pid: $pid, started_at: $started_at, host: $host}' > "$capture/lock.json"
+
+  (
+    set -uo pipefail
+    # shellcheck disable=SC2034
+    lock_file="$capture/lock.json"
+    # shellcheck disable=SC2034
+    state_dir="$capture"
+    # shellcheck disable=SC2034
+    lock_stale_after_sec=14400
+    # shellcheck disable=SC2034
+    cycle_dir="$capture/cycle"
+    # shellcheck disable=SC2317,SC2329
+    log_event() { printf 'event %s %s\n' "$1" "$2" >> "$capture/calls.log"; }
+    # shellcheck disable=SC2317,SC2329
+    suppress_node_state_transitions() { :; }
+    eval "$skip_fresh_fn"
+    # shellcheck disable=SC2317,SC2329
+    pid_is_zombie() { return 0; }
+    skip_cycle_if_lock_fresh
+    printf 'fell-through\n' >> "$capture/calls.log"
+  )
+
+  calls="$(cat "$capture/calls.log" 2>/dev/null)"
+  assert_contains "skip_cycle_if_lock_fresh: falls through rather than treating a zombie as fresh" \
+    "fell-through" "$calls"
+  assert_eq "skip_cycle_if_lock_fresh: never logs cycle-skipped for a (stubbed) zombie holder" \
+    "" "$(grep -o 'cycle-skipped' <<<"$calls" || true)"
+fi
+
 printf '\n'
 if (( failures )); then
   printf '%d assertion(s) failed\n' "$failures"
