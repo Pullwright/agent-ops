@@ -337,6 +337,15 @@ else
     # shellcheck disable=SC2317,SC2329
     log_event() { printf 'event %s %s\n' "$1" "$2" >> "$capture/calls.log"; }
     eval "$acquire_fn"
+    # This block's subject is a holder that is live and *not* a zombie: a
+    # stale age is what must drive the takeover here, so the zombie branch
+    # `acquire_lock` consults ahead of it has to answer "no" deliberately.
+    # Without this stub that call is an undefined command, and its 127 only
+    # happens to read as "not a zombie" — the assertions below would pass
+    # over a `pid_is_zombie: command not found` on stderr, and would keep
+    # passing if the real function's verdict stopped being consulted at all.
+    # shellcheck disable=SC2317,SC2329
+    pid_is_zombie() { return 1; }
     acquire_lock
     printf 'lock-acquired %s\n' "$lock_acquired" >> "$capture/calls.log"
   )
