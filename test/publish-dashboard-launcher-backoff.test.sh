@@ -163,9 +163,10 @@ assert_eq "cheap local ticks still run several to a window" "1" \
 # under half a second of overhead per process, and as 4s on one with more —
 # the due age the assertions expect is built from the cost the launcher
 # persisted, whichever it was, so a loaded box shifts both together. 15-second windows
-# for the reason the cadence section above uses them: the loop admits a first
-# tick only in the window's first `LAUNCHER_WINDOW - 10` seconds, and five of
-# those cover the launcher's own start-up on a loaded box.
+# for the reason "The heartbeat's GitHub cadence" section in
+# test/publish-dashboard-launcher-ticks.test.sh uses them: the loop admits a
+# first tick only in the window's first `LAUNCHER_WINDOW - 10` seconds, and
+# five of those cover the launcher's own start-up on a loaded box.
 due_home="$(new_home nodeD)"
 due_state="$due_home/.local/state/poetic-agents"
 due_log="$tmp_dir/due-ticks"
@@ -222,15 +223,16 @@ assert_eq "and the line says so" "1" \
   "$(( $(grep -cE 'github: refreshing \(last fetch [0-9]+s ago, due after 5s\)' "$due_dashboard_log") >= 1 ))"
 
 # --- A backoff that outlasts its window is honoured by the next one (#2429) ----
-# The pacing section above proves the loop idles nine times a tick's cost —
-# inside its window. The backoff lived in the launcher's own process, so a
-# tick whose backoff ran past the window's end was followed, five minutes
-# later, by a fresh launcher that ran its first tick at once: the 1:9 held for
-# exactly as long as nine times a tick fitted in 295s, and on 2026-10-16 no
-# tick on any node did. The instant the backoff ends is therefore persisted as
-# the third field of `.dashboard-tick-cost`, and a window that opens before it
-# either idles until it (when a tick can still fit after it) or exits with no
-# tick at all.
+# "The loop paces itself off what a tick actually costs" section in
+# test/publish-dashboard-launcher-ticks.test.sh proves the loop idles nine
+# times a tick's cost — inside its window. The backoff lived in the
+# launcher's own process, so a tick whose backoff ran past the window's end
+# was followed, five minutes later, by a fresh launcher that ran its first
+# tick at once: the 1:9 held for exactly as long as nine times a tick fitted
+# in 295s, and on 2026-10-16 no tick on any node did. The instant the backoff
+# ends is therefore persisted as the third field of `.dashboard-tick-cost`,
+# and a window that opens before it either idles until it (when a tick can
+# still fit after it) or exits with no tick at all.
 #
 # A 2s local tick at 1:9 owes 18s. Window one is 15s, so the tick's backoff
 # runs past its end by at least 5s and must be persisted; window two, also 15s

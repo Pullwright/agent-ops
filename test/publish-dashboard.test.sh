@@ -1460,8 +1460,9 @@ assert_eq "launcher exits 0 on a healthy window" "0" "$?"
 
 # Windows in this file run back to back, where cron's are five minutes apart,
 # so the backoff a window persists for the one after it — the third field of
-# `.dashboard-tick-cost`, which "A backoff that outlasts its window" below is
-# about (#2429) — would reach into the window the next assertion runs, and
+# `.dashboard-tick-cost`, which "A backoff that outlasts its window is
+# honoured by the next one" in test/publish-dashboard-launcher-backoff.test.sh
+# is about (#2429) — would reach into the window the next assertion runs, and
 # idle it: the real publish above cost seconds, and owes nine times that.
 # Expiring the debt by hand between windows is the trick `touch -d` plays on
 # the GitHub stamp, standing in for the time cron would have let pass. The two
