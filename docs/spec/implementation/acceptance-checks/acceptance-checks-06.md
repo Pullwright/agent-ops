@@ -77,14 +77,17 @@
     `heartbeat_age_s` exceeds 2× the configured threshold; `updater-stuck`
     fires only on a live row reporting `updater.status: "stuck"` past 2×
     the configured threshold, never a stale row's; `review-pipeline-failing`
-    fires on a per-node streak of 3 or more failed review runs *each of
-    which ends in a `review-end` reporting `exit_code: 0`* — the shape
-    `review-cycle.sh` actually writes, and the one a reader reducing over
-    raw events would silence itself on — resets on a run that completed a
-    review, is left untouched by a stood-down run between two failures, and
-    its evidence names agent-ops#996's own `project-reviewer` verdict — the
-    per-node reading this invariant is the fleet-vantage alarm for — and
-    counts runs rather than events;
+    fires on a per-node streak of 3 or more failed `project-reviewer`
+    attempts, joined on the per-repository `cycle` id rather than the bare
+    `review` id so one repository's own `review-stage-end` success resets
+    the streak even when another repository in the same multi-repo run
+    failed, and a failure whose `kill_reason` is `rate-limit` and whose own
+    `ts` falls inside a recorded usage-limit stand-down (`limit-hit`/
+    `limit-cleared`) does not count toward it — resets on an attempt that
+    completed a review, is left untouched by a stood-down run between two
+    failures, and its evidence names agent-ops#996's own `project-reviewer`
+    verdict — the per-node reading this invariant is the fleet-vantage
+    alarm for — and counts attempts rather than events;
     `dashboard-unreadable` fires
     on a row whose `dashboard_fetch` names a slow fetch or a failed parse,
     never on a row carrying no probe result at all. Each of the five also

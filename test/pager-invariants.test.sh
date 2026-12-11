@@ -882,13 +882,18 @@ assert_eq "no configured threshold: never fires" "false" \
   "$(jq -r '.firing' <<<"$(pager_eval_updater_stuck "$us_nodes" /dev/null)")"
 PAGER_EVAL_UPDATER_STUCK_AFTER_MINUTES=20
 
-# --- review-pipeline-failing (agent-ops#1282) ------------------------------------
-# Every fixture run below carries the shape review-cycle.sh actually writes:
-# its `cleanup()` EXIT trap logs `review-end` on *every* run whatever
-# happened, and both ordinary `review-attempt-failed` sites `return 0`, so a
-# failed run's own `review-end` still reports `exit_code: 0`. A reader that
-# reduced over raw events and reset on that would reset on the very run that
-# just failed; these fixtures are what prove it does not.
+# --- review-pipeline-failing (agent-ops#1282, agent-ops#3035) ---------------------
+# Every fixture run below carries the shape review-cycle.sh actually writes
+# for the `project-reviewer` stage: its `cleanup()` EXIT trap logs
+# `review-end` on *every* run whatever happened, and both ordinary
+# `review-attempt-failed` sites `return 0`, so a failed run's own
+# `review-end` still reports `exit_code: 0`. A reader that reduced over raw
+# events and reset on that would reset on the very run that just failed;
+# these fixtures are what prove it does not. Each `review-stage-end`/
+# `review-attempt-failed` pair also carries the fine-grained `cycle` id
+# ("<review id>:<repo>" in production) the invariant now joins on instead of
+# the bare `review` id, so one repository's own failure can never be read as
+# another's.
 
 review_ev() {  # review_ev TS NODE REVIEW EVENT [EXTRA_JSON]
   jq -nc --arg ts "$1" --arg n "$2" --arg r "$3" --arg e "$4" --argjson extra "${5:-{\}}" \
@@ -896,21 +901,25 @@ review_ev() {  # review_ev TS NODE REVIEW EVENT [EXTRA_JSON]
 }
 rv_log="$WORKDIR/review-log.jsonl"
 write_log "$rv_log" \
-  "$(review_ev 2026-09-09T09:00:00Z n1 r1 review-stage-end '{"rc":1}')" \
-  "$(review_ev 2026-09-09T09:01:00Z n1 r1 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:00:00Z n1 r1 review-stage-end '{"stage":"project-reviewer","cycle":"r1","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:01:00Z n1 r1 review-attempt-failed '{"stage":"project-reviewer","cycle":"r1","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:02:00Z n1 r1 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:10:00Z n1 r2 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:10:00Z n1 r2 review-stage-end '{"stage":"project-reviewer","cycle":"r2","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:11:00Z n1 r2 review-attempt-failed '{"stage":"project-reviewer","cycle":"r2","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:12:00Z n1 r2 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:20:00Z n1 r3 review-stage-end '{"rc":124}')" \
-  "$(review_ev 2026-09-09T09:21:00Z n1 r3 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:20:00Z n1 r3 review-stage-end '{"stage":"project-reviewer","cycle":"r3","exit_code":124}')" \
+  "$(review_ev 2026-09-09T09:21:00Z n1 r3 review-attempt-failed '{"stage":"project-reviewer","cycle":"r3","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:22:00Z n1 r3 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T08:00:00Z n2 s1 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T08:00:00Z n2 s1 review-stage-end '{"stage":"project-reviewer","cycle":"s1","exit_code":1}')" \
+  "$(review_ev 2026-09-09T08:01:00Z n2 s1 review-attempt-failed '{"stage":"project-reviewer","cycle":"s1","stage_failure":true}')" \
   "$(review_ev 2026-09-09T08:02:00Z n2 s1 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T08:30:00Z n2 s2 review-stage-end '{"rc":0}')" \
+  "$(review_ev 2026-09-09T08:30:00Z n2 s2 review-stage-end '{"stage":"project-reviewer","cycle":"s2","exit_code":0}')" \
   "$(review_ev 2026-09-09T08:32:00Z n2 s2 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:00:00Z n2 s3 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:00:00Z n2 s3 review-stage-end '{"stage":"project-reviewer","cycle":"s3","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:01:00Z n2 s3 review-attempt-failed '{"stage":"project-reviewer","cycle":"s3","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:02:00Z n2 s3 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:30:00Z n2 s4 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:30:00Z n2 s4 review-stage-end '{"stage":"project-reviewer","cycle":"s4","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:31:00Z n2 s4 review-attempt-failed '{"stage":"project-reviewer","cycle":"s4","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:32:00Z n2 s4 review-end '{"exit_code":0}')"
 PAGER_EVAL_REVIEW_UNION_LOG_FILE="$rv_log"
 verdict="$(pager_eval_review_pipeline_failing "" "")"
@@ -935,16 +944,65 @@ assert_reduced_verdict_eq review-pipeline-failing "" /dev/null
 # guessed at here (R19's own heartbeat verdict is what answers it positively).
 rv_log_idle="$WORKDIR/review-log-idle.jsonl"
 write_log "$rv_log_idle" \
-  "$(review_ev 2026-09-09T09:00:00Z n1 r1 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:00:00Z n1 r1 review-stage-end '{"stage":"project-reviewer","cycle":"r1","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:01:00Z n1 r1 review-attempt-failed '{"stage":"project-reviewer","cycle":"r1","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:02:00Z n1 r1 review-end '{"exit_code":0}')" \
   "$(review_ev 2026-09-09T09:10:00Z n1 r2 review-stand-down '{"cause":"peer-pipeline-busy"}')" \
   "$(review_ev 2026-09-09T09:12:00Z n1 r2 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:20:00Z n1 r3 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:20:00Z n1 r3 review-stage-end '{"stage":"project-reviewer","cycle":"r3","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:21:00Z n1 r3 review-attempt-failed '{"stage":"project-reviewer","cycle":"r3","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:22:00Z n1 r3 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:30:00Z n1 r4 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:30:00Z n1 r4 review-stage-end '{"stage":"project-reviewer","cycle":"r4","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:31:00Z n1 r4 review-attempt-failed '{"stage":"project-reviewer","cycle":"r4","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:32:00Z n1 r4 review-end '{"exit_code":0}')"
 PAGER_EVAL_REVIEW_UNION_LOG_FILE="$rv_log_idle"
 assert_eq "a stood-down run between failures neither resets nor counts" "true" \
+  "$(jq -r '.firing' <<<"$(pager_eval_review_pipeline_failing "" "")")"
+
+# agent-ops#3035/#3090: reproducing cycle 20261203T034101Z-poetic-1-3625328's
+# own two events — Poetic-Poems/poetic-fiddle's own `review-stage-end`
+# (`exit_code: 0`) at 04:20:30Z and Pullwright/agent-ops's `review-attempt-failed`
+# at 04:42:45Z with `kill_reason: "rate-limit"` inside a recorded `limit-hit`
+# window — on top of the pre-existing streak of 2 the real #3031 page's own
+# history carried into that run. Grouping by the bare `review` id (the
+# defect this invariant carried before #3035) would read the whole run as
+# failed, extending the streak to 3 and firing — exactly what kept #3031
+# open long after the pipeline had recovered. Joined on the fine-grained
+# `cycle` instead, poetic-fiddle's own success resets the streak before the
+# rate-limited agent-ops attempt is even reached, and that attempt is then
+# excluded from the streak as a usage-limit cause rather than a genuine one.
+rv_log_mixed="$WORKDIR/review-log-mixed.jsonl"
+write_log "$rv_log_mixed" \
+  "$(review_ev 2026-12-03T04:00:00Z poetic-1 p1 review-stage-end '{"stage":"project-reviewer","cycle":"p1","exit_code":1}')" \
+  "$(review_ev 2026-12-03T04:00:05Z poetic-1 p1 review-attempt-failed '{"stage":"project-reviewer","cycle":"p1","stage_failure":true}')" \
+  "$(review_ev 2026-12-03T04:10:00Z poetic-1 p2 review-stage-end '{"stage":"project-reviewer","cycle":"p2","exit_code":1}')" \
+  "$(review_ev 2026-12-03T04:10:05Z poetic-1 p2 review-attempt-failed '{"stage":"project-reviewer","cycle":"p2","stage_failure":true}')" \
+  "$(review_ev 2026-12-03T04:20:30Z poetic-1 20261203T034101Z-poetic-1-3625328 review-stage-end \
+      '{"stage":"project-reviewer","cycle":"20261203T034101Z-poetic-1-3625328:poetic-fiddle","exit_code":0}')" \
+  "$(review_ev 2026-12-03T04:40:00Z poetic-1 20261203T034101Z-poetic-1-3625328 limit-hit '{"resume_at":"2026-12-03T09:40:00Z"}')" \
+  "$(review_ev 2026-12-03T04:42:44Z poetic-1 20261203T034101Z-poetic-1-3625328 review-stage-end \
+      '{"stage":"project-reviewer","cycle":"20261203T034101Z-poetic-1-3625328:agent-ops","exit_code":1,"kill_reason":"rate-limit"}')" \
+  "$(review_ev 2026-12-03T04:42:45Z poetic-1 20261203T034101Z-poetic-1-3625328 review-attempt-failed \
+      '{"stage":"project-reviewer","cycle":"20261203T034101Z-poetic-1-3625328:agent-ops","stage_failure":true}')"
+PAGER_EVAL_REVIEW_UNION_LOG_FILE="$rv_log_mixed"
+assert_eq "a repo's own success resets the streak even when another repo in the same run failed, and the surviving rate-limited failure inside a recorded stand-down does not re-raise it" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_review_pipeline_failing "" "")")"
+
+# The exclusion is scoped to a failure the stand-down actually caused
+# (`kill_reason: "rate-limit"`), never to "any failure while a stand-down
+# happens to be open" — a genuine failure logged inside the same window
+# still counts toward the streak.
+rv_log_genuine_in_window="$WORKDIR/review-log-genuine-in-window.jsonl"
+write_log "$rv_log_genuine_in_window" \
+  "$(review_ev 2026-12-03T04:00:00Z n3 g1 review-stage-end '{"stage":"project-reviewer","cycle":"g1","exit_code":1}')" \
+  "$(review_ev 2026-12-03T04:00:05Z n3 g1 review-attempt-failed '{"stage":"project-reviewer","cycle":"g1","stage_failure":true}')" \
+  "$(review_ev 2026-12-03T04:10:00Z n3 g2 review-stage-end '{"stage":"project-reviewer","cycle":"g2","exit_code":1}')" \
+  "$(review_ev 2026-12-03T04:10:05Z n3 g2 review-attempt-failed '{"stage":"project-reviewer","cycle":"g2","stage_failure":true}')" \
+  "$(review_ev 2026-12-03T04:20:00Z n3 g3 limit-hit '{"resume_at":"2026-12-03T09:20:00Z"}')" \
+  "$(review_ev 2026-12-03T04:30:00Z n3 g3 review-stage-end '{"stage":"project-reviewer","cycle":"g3","exit_code":1}')" \
+  "$(review_ev 2026-12-03T04:30:05Z n3 g3 review-attempt-failed '{"stage":"project-reviewer","cycle":"g3","stage_failure":true}')"
+PAGER_EVAL_REVIEW_UNION_LOG_FILE="$rv_log_genuine_in_window"
+assert_eq "a genuine (non-rate-limit) failure during an open stand-down still counts toward the streak" "true" \
   "$(jq -r '.firing' <<<"$(pager_eval_review_pipeline_failing "" "")")"
 
 PAGER_EVAL_REVIEW_UNION_LOG_FILE=""
