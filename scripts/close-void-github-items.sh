@@ -161,7 +161,30 @@ close_comment() {  # close_comment REASON EVIDENCE OBSOLETE_LABELLED
   printf '%s' "$(pipeline_comment_marker "$cycle_id" script)"
 }
 
-while IFS=$'\t' read -r item detail evidence stage; do
+while IFS= read -r candidate_json; do
+  [[ -n "$candidate_json" ]] || continue
+
+  # Decoded one candidate at a time, not as a single jq call over the whole
+  # array: jq's `.[] | expr` generator aborts on the first element where
+  # `expr` errors — an `evidence` field that is an object rather than a
+  # string failing `@tsv`'s own type check, for example — and never reaches
+  # the elements after it, which previously zeroed out an entire
+  # 223-candidate sweep from one malformed candidate, with the error sent to
+  # /dev/null (issue #3103). A decode failure here is reported as a
+  # `warning` carrying the jq error text, and drops only the one candidate
+  # that failed.
+  if row="$(jq -r '[.item,
+                     ((.detail // "") | if . == "" then "-" else . end),
+                     ((.evidence // "") | if . == "" then "-" else . end),
+                     (.stage // "-")] | @tsv' <<<"$candidate_json" 2>&1)"; then
+    IFS=$'\t' read -r item detail evidence stage <<<"$row"
+  else
+    item_guess="$(jq -r '.item // "unknown"' <<<"$candidate_json" 2>/dev/null || echo "unknown")"
+    [[ -n "$item_guess" && "$item_guess" != "null" ]] || item_guess="unknown"
+    warn "$item_guess" "could not decode candidate: $row"
+    continue
+  fi
+
   # bash's `read` collapses consecutive IFS-whitespace delimiters (tab
   # included) even when IFS is narrowed to just "\t", so an empty `detail`
   # (or, now that a column follows it, an empty `evidence`) would shift the
@@ -287,11 +310,7 @@ while IFS=$'\t' read -r item detail evidence stage; do
     # disagreement surfaces instead of reading as a stalled sweep.
     skip "$item" "unrecognised-shape"
   fi
-done < <(jq -r '.[] | [.item,
-                       ((.detail // "") | if . == "" then "-" else . end),
-                       ((.evidence // "") | if . == "" then "-" else . end),
-                       (.stage // "-")] | @tsv' \
-         <<<"$candidates_json" 2>/dev/null || true)
+done < <(jq -c '.[]' <<<"$candidates_json" 2>/dev/null || true)
 
 if (( deferred > 0 )); then
   jq -nc --argjson n "$deferred" '{action: "deferred", remaining: $n}'
