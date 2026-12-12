@@ -1926,15 +1926,18 @@ fi
 
 # Defence in depth alongside requirement 4g's stdin-only delivery (which is
 # what actually stops this reaching `MAX_ARG_STRLEN` again — retirement bounds
-# the steady state, not any one cycle's worst case): a `warning`, well under
-# the 131072-byte cap, if the extract stays large enough after retirement to
-# be worth a human's attention.
+# the steady state, not any one cycle's worst case): a `warning` if the
+# extract stays large enough after retirement to be worth a human's
+# attention, escalating the wording from "approaching" to "exceeded" once
+# the extract is actually past the cap rather than merely nearing it.
 void_json_bytes="$(printf '%s' "$void_json" | wc -c)"
 if (( void_json_bytes > 100000 )); then
+  void_json_bytes_verb="approaching"
+  (( void_json_bytes > 131072 )) && void_json_bytes_verb="exceeded"
   log_event "warning" "$(jq -nc \
-    --argjson n "$(v="$(jq 'length' <<<"$void_json" 2>&1)" || { guard_warn "void_json_bytes:n" "$v"; v=0; }; printf '%s' "$v")" --argjson b "$void_json_bytes" \
+    --argjson n "$(v="$(jq 'length' <<<"$void_json" 2>&1)" || { guard_warn "void_json_bytes:n" "$v"; v=0; }; printf '%s' "$v")" --argjson b "$void_json_bytes" --arg verb "$void_json_bytes_verb" \
     '{detail: ("void extract is " + ($b | tostring) + " bytes across " + ($n | tostring)
-               + " entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items")}')"
+               + " entries after retirement — " + $verb + " the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items")}')"
 fi
 
 }

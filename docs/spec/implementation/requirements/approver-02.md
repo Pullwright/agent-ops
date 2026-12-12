@@ -916,10 +916,12 @@
     now readable only by a human sampling log lines. Issue #1647 adds the
     dedicated invariant: **`void-extract-nearing-arg-max-cap`**
     (owner-only). Fires when that `warning`'s own `detail` (containing
-    "approaching the 131072-byte MAX_ARG_STRLEN cap") appears anywhere in
-    the trailing 24h, evidence the matched `detail` verbatim — it already
-    names the byte/entry counts. A single occurrence is enough to fire,
-    rather than waiting for a second one, on the same reasoning
+    "the 131072-byte MAX_ARG_STRLEN cap", under either the "approaching" or
+    "exceeded" wording the warning escalates between as the extract's size
+    changes) appears anywhere in the trailing 24h, evidence the matched
+    `detail` verbatim — it already names the byte/entry counts. A single
+    occurrence is enough to fire, rather than waiting for a second one, on
+    the same reasoning
     `pr-unreviewed` and `gather-claimed-degraded` apply to their own
     deterministic signatures; the trailing window, not "ever", is what lets
     it clear on its own once retirement catches the extract back up, since
