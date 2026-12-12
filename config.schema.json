@@ -1396,6 +1396,16 @@
         "spec": "The repeat count promotion (M13a) is measured against. A finding key restated across this many reports is filed once as a `pager: add invariant <key>` issue and logged as `monitor-promoted`; the key retires from the digest altogether once the invariant it names actually exists (M13b). `0` disables promotion outright."
       }
     },
+    "monitor_stuck_pager_eval_after_hours": {
+      "description": "How long a node's own `pager-evaluation-skipped`/`peer-view-stale` run (agent-ops#2266) may hold on an identical `last_ok_ts` before the digest's own \"Stuck pager evaluations\" section names it (agent-ops#3032) — a node silently contributing nothing to the pager for this long, with no page of its own, is exactly the \"pipeline stays green while quietly doing nothing\" failure mode this system is built to budget against. Independent of agent-ops#2924's own `pager-eval-frozen` invariant, which already pages directly once the same staleness crosses 2x `node_stale_after_minutes` (usually well under an hour): that path needs `node_stale_after_minutes` set and the node still reaching `pager_evaluate` at all, while this is the digest's own, unconditional read of the same union-log fact.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "default": 24,
+      "x-docs": {
+        "readme": "Hours a node's own `pager-evaluation-skipped`/`peer-view-stale` run may hold on an identical `last_ok_ts` before the Monitor digest's \"Stuck pager evaluations\" section names it.",
+        "spec": "The threshold `monitor_digest_stuck_evaluations` (M6) measures a node's own, un-advancing `last_ok_ts` against: a node whose latest windowed `pager-evaluation-skipped`/`peer-view-stale` event is still at least this many hours stale is named in the digest, by node, with its `last_ok_ts` and how long it has not advanced."
+      }
+    },
     "timeout_coordinator": {
       "$ref": "#/$defs/timeoutMinutes",
       "description": "Override for the Co-Ordinator's wall-clock backstop, in minutes. Omit it: the backstop is derived per (actor, repository, model) and starts at a shipped prior.",
