@@ -2097,7 +2097,8 @@ pager_remedy_pr_unreviewed() {
 # pager_eval_void_extract_nearing_arg_max_cap FLEET_NODES_JSON UNION_LOG_FILE
 # Fires when lib/candidate-gather.sh's own void-extract-size `warning` (its
 # `detail` containing "the 131072-byte MAX_ARG_STRLEN cap", under either the
-# "approaching" or "exceeded" wording that warning now escalates between)
+# "approaching" or "exceeded" wording the warning escalates between as the
+# extract's size changes)
 # appears anywhere in the trailing 24h — the same signature agent-ops#1641
 # found only because a human happened to read sampled log lines, twice,
 # after the retirement path requirements 34k/34n describe had already
