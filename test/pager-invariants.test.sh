@@ -1977,6 +1977,21 @@ voidcap_empty_log="$WORKDIR/void-extract-nearing-arg-max-cap-empty.jsonl"
 assert_eq "no warnings at all: never fires" "false" \
   "$(jq -r '.firing' <<<"$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_empty_log")")"
 
+# agent-ops#3089: the warning escalates from "approaching" to "exceeded"
+# once the extract is actually past the 131072-byte cap, not merely nearing
+# it — the invariant above must still match (and still fire on) that wording.
+voidcap_exceeded_log="$WORKDIR/void-extract-nearing-arg-max-cap-exceeded.jsonl"
+write_log "$voidcap_exceeded_log" \
+  "$(jq -nc --arg ts "$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning",
+     detail: "void extract is 144213 bytes across 160 entries after retirement — exceeded the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items"}')"
+verdict="$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_exceeded_log")"
+assert_eq "a void-extract warning past the cap itself (not just nearing it): still fires" \
+  "true" "$(jq -r '.firing' <<<"$verdict")"
+assert_eq "  ... evidence reports the escalated \"exceeded\" wording verbatim" \
+  "void extract is 144213 bytes across 160 entries after retirement — exceeded the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items" \
+  "$(jq -r '.evidence' <<<"$verdict")"
+
 # --- void-retirement-stalled (agent-ops#3047) -------------------------------
 #
 # The size invariant above watches the symptom alone; this one watches the
