@@ -61,16 +61,17 @@
 #                          — `.updater.seconds` already carries the
 #                          streak's own elapsed time (lib/updater-health.sh),
 #                          so no new bookkeeping is needed to test it.
-#   review-pipeline-failing  `review-log.jsonl`'s streak of failed review
-#                          *runs*, per node, at or above 3 (the same
-#                          threshold lib/stage-health.sh's own
+#   review-pipeline-failing  `review-log.jsonl`'s streak of failed
+#                          `project-reviewer` *attempts*, per node, at or
+#                          above 3 (the same threshold
+#                          lib/stage-health.sh's own
 #                          `stage_health_verdicts` uses, not schema-backed
 #                          for the identical reason that file states: this
 #                          class has not yet seen a real incident to tune
 #                          it against) with no completed review between —
-#                          a run, not an event, because `review-end` is
-#                          written on every run whatever happened (see the
-#                          function's own header). The fleet-vantage reader
+#                          an attempt, joined on the per-repository `cycle`
+#                          id, not a whole run and not a bare event (see
+#                          the function's own header). The fleet-vantage reader
 #                          of the same fact `docs/spec/review/requirements.md`
 #                          R19 publishes per node as `review_stage_health`
 #                          (agent-ops#996): R19 states the verdict, this
@@ -925,11 +926,11 @@ pager_eval_updater_stuck() {
 }
 
 # pager_eval_review_pipeline_failing FLEET_NODES_JSON UNION_LOG_FILE
-# Fires when any node's streak of failed review *runs* (review-log.jsonl,
-# fleet-replicated like log.jsonl — scripts/state-sync.sh does not exclude
-# it) reaches 3 with no successful run between. 3 mirrors
-# lib/stage-health.sh's own un-schema-backed `THRESHOLD` default for the
-# identical reason that file states: this class has not yet seen a real
+# Fires when any node's streak of failed `project-reviewer` attempts
+# (review-log.jsonl, fleet-replicated like log.jsonl — scripts/state-sync.sh
+# does not exclude it) reaches 3 with no successful attempt between. 3
+# mirrors lib/stage-health.sh's own un-schema-backed `THRESHOLD` default for
+# the identical reason that file states: this class has not yet seen a real
 # incident to tune the number against. The fleet-vantage reader of the same
 # fact `docs/spec/review/requirements.md` R19's own `project-reviewer` verdict
 # (agent-ops#996) carries in the heartbeat: R19 computes and publishes a
@@ -940,27 +941,46 @@ pager_eval_updater_stuck() {
 # — see this file's header) rather than either of its own two arguments,
 # since review-log.jsonl's union is not the implementation union log.
 #
-# A *run*, grouped by the `review` id review-cycle.sh's own `log_event`
-# stamps on every line it writes, not a bare event: `review-end` is written
-# by that script's `cleanup()` EXIT trap on every run whatever happened, and
-# both ordinary `review-attempt-failed` sites (a clone that would not clone,
-# a Reviewer stage that exited non-zero, timed out or returned no usable
-# completion) `return 0`, so the run itself still exits 0. Reducing over raw
-# events and resetting on `review-end`'s own `exit_code == 0` therefore
-# resets the streak on the very run that just failed, and the streak can
-# never reach 3 at one repository per run — inert for exactly the case
-# agent-ops#996 describes and this invariant exists to read. So, per run:
+# An *attempt*, joined on the fine-grained `cycle` field ("<review
+# id>:<repo slug>") review-cycle.sh stamps on every `review-stage-end` and
+# `review-attempt-failed` it writes for the `project-reviewer` stage — never
+# the bare `review` id every event on the stream also carries, which can
+# cover several repositories in one while-loop invocation. Grouping by the
+# bare id (agent-ops#3035) marked an *entire* multi-repo run failed the
+# moment any one repository in it failed, discarding that another
+# repository's own `review-stage-end` in the same run genuinely succeeded —
+# the real defect behind issue #3031 staying open long after the pipeline
+# had recovered: a run that reviewed one repository successfully and lost
+# another to a rate-limit kill kept extending the streak a clean repository
+# attempt should have reset. `lib/stage-health.sh`'s own `stage_health_verdicts`
+# already does this per-repo join correctly for the node-local, per-node
+# verdict agent-ops#996 publishes; this invariant mirrors the same join
+# fleet-wide rather than depending on it directly, since that reader takes
+# one node's own stream, never the fleet union. So, per `cycle`:
 #
-#   any `review-attempt-failed`               the run failed          streak + 1
-#   none, and a `review-stage-end`            a review completed      streak → 0
-#   neither (stand-down, skip, nothing due)   carries no information  unchanged
+#   a `review-stage-end` whose own `exit_code` is non-zero, or whose cycle    streak + 1
+#     has a matching `review-attempt-failed` (`stage_failure: true`)
+#   a `review-stage-end` with neither                                        streak → 0
+#   no `review-stage-end` at all for this stage (stand-down, skip, nothing   unchanged
+#     due, or a failure outside the `project-reviewer` stage such as a
+#     clone that never reached it)
 #
-# The third line is the whole point of grouping: a run that stood down or
-# had no repository due says nothing about whether the pipeline works, so it
-# must neither raise the alarm nor silence one — which is the very
-# indistinguishability agent-ops#996 names, refused here rather than
-# answered: this invariant declines to guess, and R19's own heartbeat
-# verdict is what answers the question positively.
+# The third line is the whole point of the join: an attempt that never
+# reached the `project-reviewer` stage, or a cycle that stood down with
+# nothing due, says nothing about whether the pipeline works, so it must
+# neither raise the alarm nor silence one — the very indistinguishability
+# agent-ops#996 names, refused here rather than answered: this invariant
+# declines to guess, and R19's own heartbeat verdict is what answers the
+# question positively.
+#
+# A usage-limit kill (`kill_reason: "rate-limit"`) counts toward the streak
+# like any other failed attempt, exactly as `stage_health_verdicts` counts
+# it for the per-node verdict this invariant is the fleet-vantage reader of:
+# the two readers agree because neither excludes it. Whether such a kill
+# *should* count — and if not, how, given that the `limit-hit`/
+# `limit-cleared` events that would delimit a stand-down window are written
+# to `log.jsonl` and never to this stream (`review-cycle.sh`'s
+# `log_shared_limit_hit`, R16's first shared exception) — is agent-ops#3095.
 pager_eval_review_pipeline_failing() {
   local _fleet_nodes_json="$1" _union_log_file="$2"
   local review_union_file="${PAGER_EVAL_REVIEW_UNION_LOG_FILE:-}"
@@ -972,18 +992,27 @@ pager_eval_review_pipeline_failing() {
     | ([ $events[] | .node // "unknown" ] | unique) as $nodes
     | ( [ $nodes[] as $n
           | ($events | map(select((.node // "unknown") == $n))) as $node_events
-          | ( $node_events | group_by(.review // "")
-              | map({ts: (map(.ts) | min),
-                     failed: ((map(.event) | index("review-attempt-failed")) != null)})
-              | sort_by(.ts) ) as $runs
-          | (reduce $runs[] as $r (0; if $r.failed then . + 1 else 0 end)) as $streak
+          | ( $node_events
+              | map(select(.event == "review-stage-end" and (.stage // "") == "project-reviewer"))
+              | sort_by(.ts) ) as $ends
+          | ( $node_events
+              | map(select(.event == "review-attempt-failed" and (.stage // "") == "project-reviewer"
+                            and (.stage_failure == true) and ((.cycle // "") != "")))) as $fails
+          | ( $ends | map(
+              . as $e
+              | ($e.cycle // "") as $end_cycle
+              | ($fails | map(select($end_cycle != "" and (.cycle // "") == $end_cycle)) | last) as $match
+              | { ts: $e.ts,
+                  is_failure: (($e.exit_code // 1) != 0 or ($match != null)) }
+            )) as $attempts
+          | (reduce $attempts[] as $a (0; if $a.is_failure then . + 1 else 0 end)) as $streak
           | select($streak >= $threshold)
           | {node: $n, streak: $streak} ] ) as $hits
     | if ($hits | length) == 0 then {firing: false}
       else {firing: true, nodes: ($hits | map(.node)),
-            evidence: ("failed review runs at/above " + ($threshold | tostring)
+            evidence: ("failed project-reviewer attempts at/above " + ($threshold | tostring)
               + " consecutively, with no completed review between (the fleet-vantage reader of the project-reviewer verdict agent-ops#996 publishes per node), on "
-              + (($hits | map("\(.node) (\(.streak) runs)")) | join(", ")))}
+              + (($hits | map("\(.node) (\(.streak) attempts)")) | join(", ")))}
       end
   ' < "$review_union_file" 2>/dev/null || printf '{"firing":false}'
 }

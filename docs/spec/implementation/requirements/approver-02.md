@@ -409,34 +409,50 @@
       age from the union log the way `firing-missed` has to for a fact that
       is never published at all.
     - **`review-pipeline-failing`** (owner-only). Fires when any node's
-      streak of failed review *runs* (`review-log.jsonl`, fleet-replicated
-      like `log.jsonl` — `scripts/state-sync.sh` does not exclude it)
-      reaches 3 with no completed review between. A run — grouped by the
-      `review` id `review-cycle.sh`'s own `log_event` stamps on every line —
-      rather than a bare event, because `review-end` is written by that
-      script's `cleanup()` EXIT trap on *every* run whatever happened, and
-      both of its ordinary `review-attempt-failed` sites return success, so
-      a run that just failed still reports `review-end` with `exit_code: 0`;
-      a reader resetting on that would reset on the very run it was counting
-      and could never reach 3 at one repository per run. So, per run: any
-      `review-attempt-failed` increments; none, plus a `review-stage-end`,
-      resets; neither — a stand-down, a skip, nothing due — leaves the streak
-      untouched, since such a run carries no information about the pipeline's
-      health in either direction. That last case is the indistinguishability
-      agent-ops#996 names, refused here rather than guessed at. 3 is not schema-backed,
-      mirroring `lib/stage-health.sh`'s own un-schema-backed `THRESHOLD`
-      default for the identical reason it states: this class has not yet
-      seen a real incident to tune the number against. (`stage_health_
-      verdicts` itself counts non-zero `stage-end` events and never counts
-      `attempt-failed` toward its streak — the threshold is shared, the
-      reduction is this invariant's own, because the two pipelines record
-      a failed attempt differently.) **This invariant is the fleet-vantage
-      reader of the same fact `docs/spec/review/requirements.md` R19 publishes
-      per node as `review_stage_health` (agent-ops#996): R19 states the
-      verdict where a human or the dashboard can read it, this invariant
-      reduces the fleet's replicated `review-log.jsonl` union and files a
-      page when nobody is reading** — the two are complementary rather than
-      redundant, and its evidence names the verdict it is the alarm for.
+      streak of failed `project-reviewer` attempts (`review-log.jsonl`,
+      fleet-replicated like `log.jsonl` — `scripts/state-sync.sh` does not
+      exclude it) reaches 3 with no successful attempt between. An attempt
+      is joined on the fine-grained `cycle` field ("`<review id>:<repo>`")
+      `review-cycle.sh` stamps on every `review-stage-end`/
+      `review-attempt-failed` it writes for the `project-reviewer` stage —
+      never the bare `review` id every event on the stream also carries,
+      which can cover several repositories in one while-loop invocation:
+      grouping by the bare id instead (agent-ops#3035) marked an entire
+      multi-repo run failed the moment any one repository in it failed,
+      discarding that another repository's own `review-stage-end` in the
+      same run genuinely succeeded, and kept issue #3031 open long after
+      the pipeline had recovered. `lib/stage-health.sh`'s own
+      `stage_health_verdicts` already performs this per-repo join for the
+      node-local, per-node verdict agent-ops#996 publishes; this invariant
+      mirrors the same join fleet-wide rather than depending on that reader
+      directly, since it takes one node's own stream, never the fleet
+      union. So, per `cycle`: a `review-stage-end` whose own `exit_code` is
+      non-zero, or whose cycle has a matching `review-attempt-failed`
+      (`stage_failure: true`), increments the streak; a `review-stage-end`
+      with neither resets it; no `review-stage-end` at all for the stage — a
+      stand-down, a skip, nothing due, or a failure outside the
+      `project-reviewer` stage such as a clone that never reached it —
+      leaves the streak untouched, since it carries no information about the
+      pipeline's health in either direction. That last case is the
+      indistinguishability agent-ops#996 names, refused here rather than
+      guessed at. A usage-limit kill (`kill_reason: "rate-limit"`) counts
+      toward the streak like any other failed attempt, exactly as
+      `stage_health_verdicts` counts it for the per-node verdict: the two
+      readers agree because neither excludes it. Whether such a kill should
+      count — and if not, where the `limit-hit`/`limit-cleared` window
+      delimiting a stand-down would come from, given that `review-cycle.sh`
+      writes those events to `log.jsonl` and never to this stream (R16's
+      first shared exception) — is agent-ops#3095. 3 is not schema-backed, mirroring
+      `lib/stage-health.sh`'s own un-schema-backed `THRESHOLD` default for
+      the identical reason it states: this class has not yet seen a real
+      incident to tune the number against. **This invariant is the
+      fleet-vantage reader of the same fact `docs/spec/review/requirements.md`
+      R19 publishes per node as `review_stage_health` (agent-ops#996): R19
+      states the verdict where a human or the dashboard can read it, this
+      invariant reduces the fleet's replicated `review-log.jsonl` union and
+      files a page when nobody is reading** — the two are complementary
+      rather than redundant, and its evidence names the verdict it is the
+      alarm for.
     - **`dashboard-unreadable`** (owner-only). Fires when a row's
       `dashboard_fetch: {seconds, parsed}` field — a fact no node can
       observe about itself — names a fetch slower than
