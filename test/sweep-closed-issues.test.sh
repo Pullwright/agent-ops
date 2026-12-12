@@ -829,6 +829,37 @@ run_sweep_for "x/y" "$c" "$state23" >/dev/null
 assert_contains "pass 3: the count resumes from 1, not from 0" \
   '"x/y":{"stall":{"pr_number":9100,"count":2}}' "$(cat "$cursor_file23")"
 
+# --- Case 24: a PR body past the single-argv cap doesn't crash the union ----------
+# (agent-ops#3098) — the union of the two listings passes each one's full JSON
+# text, PR bodies included, through `jq --argjson`. Once either listing's text
+# alone crosses the kernel's single-argument cap (MAX_ARG_STRLEN, 131072 bytes
+# on Linux) that `jq` exec fails outright with "Argument list too long" before
+# jq ever runs, and the union — and every merged PR's issue-close behind it —
+# silently goes empty. Sized well past that cap, not merely near it, so this
+# keeps testing something once the cap itself, or the fixture bodies, change
+# size.
+over_cap_body="$(head -c 200000 /dev/zero | tr '\0' 'x')"
+if /bin/true "$over_cap_body" 2>/dev/null; then
+  printf 'ok   - this kernel imposes no single-argument cap; Case 24 has nothing to guard\n'
+else
+  c="$tmp_dir/case24"; mkdir -p "$c"
+  # $over_cap_body goes to jq via --rawfile, never --arg: an --arg value is
+  # itself argv, so building the fixture that way would trip the very cap
+  # this case means to test, before the sweep script is even reached.
+  over_cap_body_file="$c/over-cap-body.txt"
+  printf '%s' "$over_cap_body" > "$over_cap_body_file"
+  jq -n --rawfile body "$over_cap_body_file" \
+    '[{number: 9200, url: "https://github.com/x/y/pull/9200",
+       body: ("<!-- agent-ops:closes-issue item=9201 -->\n" + $body),
+       mergeCommit: {oid: "v24"}}]' > "$c/prs.json"
+  jq -n '{state: "open"}' > "$c/issue-9201"
+
+  out="$(run_sweep "$c")"
+  assert_eq "a PR body past the single-argv cap still gets its issue closed" \
+    '{"action":"closed","issue":9201,"pr_number":9200,"pr_url":"https://github.com/x/y/pull/9200"}' \
+    "$(jq -c 'select(.action == "closed")' <<<"$out")"
+fi
+
 if (( failures > 0 )); then
   echo "$failures failure(s)"
   exit 1

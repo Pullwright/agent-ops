@@ -289,9 +289,23 @@ fi
 cursor_pr_numbers_json="$(jq -c '[.[].number]' <<<"$cursor_prs_json" 2>/dev/null || echo '[]')"
 
 # Union of both listings, de-duplicated by pull request number, so a pull
-# request either call found is examined exactly once below.
-swept_prs_json="$(jq -nc --argjson a "$prs_json" --argjson b "$cursor_prs_json" \
-  '($a + $b) | unique_by(.number)')"
+# request either call found is examined exactly once below. Each listing
+# carries full PR bodies and is written to a temp file and read back with
+# `--slurpfile` rather than passed on argv with `--argjson` (agent-ops#3098):
+# once either listing's JSON text alone crosses the kernel's single-argument
+# cap, an `--argjson` exec fails outright with "Argument list too long"
+# before jq ever runs, leaving $swept_prs_json empty and this pass closing
+# nothing — the same argv-cap class as #2357's `stage_budget_table` and
+# #2876's `lib/eligibility.sh`. $prs_json_file outlives this block — the
+# escalation-retirement pass below reads the same listing the same way, for
+# the same reason — and is removed once that pass is done with it.
+prs_json_file="$(mktemp)"
+cursor_prs_json_file="$(mktemp)"
+printf '%s' "$prs_json" > "$prs_json_file"
+printf '%s' "$cursor_prs_json" > "$cursor_prs_json_file"
+swept_prs_json="$(jq -nc --slurpfile a "$prs_json_file" --slurpfile b "$cursor_prs_json_file" \
+  '($a[0] + $b[0]) | unique_by(.number)')"
+rm -f "$cursor_prs_json_file"
 
 # The Approver-adjudication escalation retirement (agent-ops#1215, requirement
 # 8c/17c): `lib/approver.sh`'s own `land` path retires the escalation the
@@ -362,8 +376,8 @@ if [[ -n "$enabler_escalation_label" ]]; then
       | ((.body // "") | capture("pr-(?<n>[0-9]+)-approver-adjudication")? // null) as $m
       | select($m != null)
       | [(.number|tostring), .url, $m.n] | @tsv' <<<"$esc_json" 2>/dev/null || true)"
-    esc_rows_for_swept="$(jq -r --argjson prs "$prs_json" '
-      ([$prs[].number]) as $swept
+    esc_rows_for_swept="$(jq -r --slurpfile prs "$prs_json_file" '
+      ([$prs[0][].number]) as $swept
       | .[]
       | select((.stateReason // "" | ascii_downcase) != "reopened")
       | ((.body // "") | capture("pr-(?<n>[0-9]+)-approver-adjudication")? // null) as $m
@@ -426,6 +440,7 @@ $(pipeline_comment_marker "$cycle_id" script)"
     done <<<"$esc_rows"
   fi
 fi
+rm -f "$prs_json_file"
 
 # close_named_issue PR_NUMBER PR_URL MERGE_SHA ITEM EVIDENCE — shared by the
 # marker/branch-derived primary target below and by each extra same-repo
