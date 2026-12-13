@@ -54,7 +54,7 @@ compute_band_eligibility() {
 # Taking this snapshot first, from the untouched gather, is what lets a
 # blocked ref that is still at its live head SHA reach the Enabler at all.
 live_pr_refs_json="$(jq -c \
-  '[.[] | .slug as $s | ((.merge_conflicts // []) + (.dequeued // []) + (.abandoned_drafts // []))[] | ($s + "#" + .ref)]' \
+  '[.[] | .slug as $s | ((.merge_conflicts // []) + (.dequeued // []) + (.red_heads // []) + (.abandoned_drafts // []))[] | ($s + "#" + .ref)]' \
   <<<"$ordered_repos_json" 2>/dev/null || true)"
 
 # Same snapshot, for the one other ref shape a blocked marker can be keyed to
@@ -117,7 +117,7 @@ fi
 # Co-Ordinator whole: drop any entry this repo's own blocked or void record
 # names, exactly as exclude_claimed_items already dropped claimed ones.
 # `findings`, `review_feedback`, `abandoned_drafts`, `merge_conflicts`,
-# `dequeued`, `landing_refusals`, `human_visibility` and `tech_debt` all get the identical
+# `dequeued`, `red_heads`, `landing_refusals`, `human_visibility` and `tech_debt` all get the identical
 # second pass `exclude_blocked_or_void_items` first gave `tech_debt` alone
 # (issue #310) — there is nothing about that exclusion tech-debt-specific,
 # only tech-debt was the band it was first proven on. Every band the repo
@@ -139,7 +139,7 @@ fi
 # void — with no per-item judgement left for it to apply, and no room for a
 # verdict like "requires per-item evaluation against blocked/void/claimed
 # records" to be true of any of them.
-for eligibility_band in findings review_feedback abandoned_drafts merge_conflicts dequeued landing_refusals human_visibility tech_debt; do
+for eligibility_band in findings review_feedback abandoned_drafts merge_conflicts dequeued red_heads landing_refusals human_visibility tech_debt; do
   while IFS= read -r eb_slug; do
     [[ -n "$eb_slug" ]] || continue
     eb_current="$(jq -c --arg s "$eb_slug" --arg f "$eligibility_band" \
@@ -231,7 +231,7 @@ refiner_prefetch_source_json="$ordered_repos_json"
 # the same two facts `prefetch_refiner_sources`' own Refiner-only pre-fetch
 # below already gates its reads on, in this same function.
 if [[ -n "${refiner_model:-}" ]]; then
-for decision_band in findings review_feedback abandoned_drafts merge_conflicts dequeued landing_refusals human_visibility tech_debt; do
+for decision_band in findings review_feedback abandoned_drafts merge_conflicts dequeued red_heads landing_refusals human_visibility tech_debt; do
   while IFS= read -r db_slug; do
     [[ -n "$db_slug" ]] || continue
     db_current="$(jq -c --arg s "$db_slug" --arg f "$decision_band" \
@@ -272,28 +272,35 @@ enabler_eligible_json="$(enabler_eligible_items "$union_log" \
   "" "$refinement_after_coordinator_cycles" "$repo_slug_aliases_json")"
 
 # Issue #238's third acceptance: a blocked `merge-conflicts`/`dequeued`/
-# `abandoned-drafts` item's ref is scoped to the head SHA it was detected at
-# (requirements 3e, 3g, 3z) precisely so a later push mints a fresh ref that
+# `red-heads`/`abandoned-drafts` item's ref is scoped to the head SHA it was
+# detected at (requirements 3e, 3g, 3z, 3aa) precisely so a later push mints
+# a fresh ref that
 # no old block covers — but the old ref itself is never cleared, only
 # superseded, so without this filter it would sit `enabler_eligible` forever,
 # costing a full engagement every time its recheck clock came round only to be
 # voided as stale (as happened to `pr-205-conflict-305ca060016d`, claimed and
 # voided three minutes later). This cycle's own fresh
-# `merge_conflicts`/`dequeued`/`abandoned_drafts` arrays — snapshotted into
+# `merge_conflicts`/`dequeued`/`red_heads`/`abandoned_drafts` arrays —
+# snapshotted into
 # `live_pr_refs_json` by `compute_band_eligibility` above, before its own
 # subtraction loop removes every blocked entry from those same bands in
 # `ordered_repos_json` (requirement 35e, issue #1119) — are the current truth
 # for every PR still in any of those states; a SHA-scoped ref absent from them
 # has been superseded (a newer push), resolved, or requeued, either way stale.
 # Only refs shaped `pr-<n>-conflict-<sha>`/`pr-<n>-superseded-<sha>`/
-# `pr-<n>-dequeued-<sha>`/`pr-<n>-abandoned-<sha>` are tested — the
+# `pr-<n>-dequeued-<sha>`/`pr-<n>-redhead-<sha>`/`pr-<n>-abandoned-<sha>` are
+# tested — the
 # merge-conflicts gather mints the first two (requirement 3g), both scoped to
 # the same head SHA, so both go stale the same way, and a refused supersession
 # void is recorded blocked under the second (requirement 32a) exactly as a
 # refused conflict void is under the first. `pr-<n>-dequeued-<sha>` (the
-# gather-dequeued.sh gather, requirement 3z) goes stale the identical way: a
-# fresh push (a fix, or anyone else's) or a re-queue mints no *new* ref this
-# script would test — it simply stops appearing in `dequeued`, which is what
+# gather-dequeued.sh gather, requirement 3z) and `pr-<n>-redhead-<sha>` (the
+# gather-red-heads.sh gather, requirement 3aa) both go stale the identical
+# way: a
+# fresh push (a fix, or anyone else's) or a re-queue/resettle mints no *new*
+# ref this
+# script would test — it simply stops appearing in `dequeued`/`red_heads`,
+# which is what
 # "absent from the live set" already means. Every other blocked item kind (a
 # tech-debt id, an issue number, a review-feedback round) has no such
 # re-detectable "current" state to compare against, and
@@ -345,7 +352,7 @@ stale_enabler_refs_json='[]'
   --argjson live_pr "$live_pr_refs_json" --argjson live_td "$live_td_refs_json" '
   [ .[] | (.repo // "") as $repo | (.item // "") as $item
         | select(
-            (($item | test("^pr-[0-9]+-(conflict|superseded|dequeued|abandoned)-[0-9a-f]+$"))
+            (($item | test("^pr-[0-9]+-(conflict|superseded|dequeued|redhead|abandoned)-[0-9a-f]+$"))
              and (($live_pr | index($repo + "#" + $item)) == null))
             or
             (($item | test("^TD-[A-Za-z0-9]+-[0-9]+$"))

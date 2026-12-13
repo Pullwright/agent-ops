@@ -290,7 +290,8 @@ issue_state_reapply() {  # <candidates-json> <state-issues-json> <prior-excluded
 # agent-ops#2916: the PR-keyed half of `issue_state_reapply`'s own currency
 # re-test (above), mirrored for every replayed band keyed on `pr_number`
 # rather than an issue number — `abandoned_drafts_raw`, `merge_conflicts_raw`,
-# `dequeued_raw` and `landing_refusals_raw` in the cached branch of
+# `dequeued_raw`, `red_heads_raw` and `landing_refusals_raw` in the cached
+# branch of
 # `gather_ordered_repos` (lib/candidate-gather.sh). Re-applies
 # `gather_source_state`'s own `open_prs` sample ({n, u, h, d}, already in
 # scope at zero further GitHub cost) to a band replayed from
@@ -299,7 +300,7 @@ issue_state_reapply() {  # <candidates-json> <state-issues-json> <prior-excluded
 # `true`, any entry whose matching pull request has since flipped from draft
 # to ready. Only `abandoned_drafts_raw` passes `true`: a draft flipping ready
 # is exactly the transition that retires it as an abandoned-draft candidate
-# (it is now review-feedback's or a human's to act on), while the other three
+# (it is now review-feedback's or a human's to act on), while the other four
 # bands' candidacy never turns on draft state at all.
 #
 # Absence from `open_prs` is a drop here, unlike `issue_state_reapply`'s own
@@ -657,7 +658,7 @@ coordinator_refinements_view() {  # <refinements-json> <ordered-repos-json>
     | ( [ $repos[]?
           | {key: (.slug // "" | tostring),
              value: ( [ (.findings, .review_feedback, .merge_conflicts, .dequeued,
-                         .abandoned_drafts, .landing_refusals, .human_visibility,
+                         .red_heads, .abandoned_drafts, .landing_refusals, .human_visibility,
                          .issues, .tech_debt)[]?
                         | .ref? // empty | tostring ]
                       | map({key: ., value: true}) | from_entries )} ]
@@ -1051,6 +1052,7 @@ CANDIDATE_ENTRY_LOOKUP_JQ='
       elif $source == "review-feedback" then ($r.review_feedback // [])[] | select(.ref == $item)
       elif $source == "merge-conflicts" then ($r.merge_conflicts // [])[] | select(.ref == $item)
       elif $source == "dequeued" then ($r.dequeued // [])[] | select(.ref == $item)
+      elif $source == "red-heads" then ($r.red_heads // [])[] | select(.ref == $item)
       elif $source == "landing-refusals" then ($r.landing_refusals // [])[] | select(.ref == $item)
       elif $source == "abandoned-drafts" then ($r.abandoned_drafts // [])[] | select(.ref == $item)
       elif $source == "human-visibility" then ($r.human_visibility // [])[] | select(.ref == $item)
@@ -1111,6 +1113,9 @@ CANDIDATE_TEMPLATE_JQ='
   elif $source == "dequeued" then
     {title: (.title // ""), context: (.body // ""),
      acceptance: "Diagnose and fix the merge-group checks failure that got this pull request dequeued, then push to the existing branch."}
+  elif $source == "red-heads" then
+    {title: (.title // ""), context: (.body // ""),
+     acceptance: "Diagnose and fix the required check failure(s) on this pull request'"'"'s current head, then push to the existing branch."}
   elif $source == "landing-refusals" then
     {title: (.title // ""), context: (.body // ""),
      acceptance: "Answer every unreconciled comment above on the existing pull request — implementing what it asks or replying to contest it — and cite each one with its own <!-- agent-ops:reconciles comment=<id> --> line; leave the pull request ready."}
@@ -1143,7 +1148,7 @@ CANDIDATE_TEMPLATE_JQ='
 # (`item_live_entry` above) before templating, unconditionally, whether or
 # not this cycle actually trimmed it: a work order's `context` must never
 # depend on the band entry's freshness at all, not merely recover when it was
-# visibly short this cycle. For the other seven sources, the pre-fetched
+# visibly short this cycle. For the other nine sources, the pre-fetched
 # entry is used directly — `lib/coordinator-input.sh`'s own header confirms
 # the fit ladder never touches these, so there is nothing for a live fetch to
 # correct.
@@ -1405,7 +1410,7 @@ coordinator_unassessable_items() {  # <eligible-json> <trimmed-json>
 #
 # Read *after* requirement 2.2a's back-pressure decision, for the reason
 # requirement 3t's tech-debt-only predecessor was: a restricted cycle narrows
-# every repo's `sources` to the four finishing ones, and a verdict is owed no
+# every repo's `sources` to the five finishing ones, and a verdict is owed no
 # account of a band this cycle forbade it to select from. Which is also why
 # each band is gated on the repo's own `sources` here rather than on the array
 # merely being non-empty: back-pressure narrows the list without emptying
@@ -1482,6 +1487,7 @@ coordinator_eligible_items() {  # <ordered-repos-json> <blocked-json> [escalated
                            or ((.superseded_by // null) != null))];
                  "merge-conflicts"),
             band($r; $srcs; $e.dequeued; "dequeued"),
+            band($r; $srcs; $e.red_heads; "red-heads"),
             band($r; $srcs; $e.landing_refusals; "landing-refusals"),
             band($r; $srcs; $e.abandoned_drafts; "abandoned-drafts"),
             band($r; $srcs; $e.human_visibility; "human-visibility"),
@@ -1521,11 +1527,13 @@ candidate_preclaimed() {  # <repo> <item> <claims-at-gather-json> -> 0 iff alrea
 
 # Requirement 17a/issue #238: which PR a finishing-source candidate targets, for
 # the PR-keyed claim below to key on. The candidate's own `pr_number` when it
-# carries a usable one — prompts/coordinator.md requires it on all four
-# finishing sources' work orders — and otherwise the number the *item ref*
-# itself embeds, because all four gather scripts mint their refs with it in
+# carries a usable one — prompts/coordinator.md requires it on all finishing
+# sources' work orders — and otherwise the number the *item ref*
+# itself embeds, because every one of these gather scripts mints its refs
+# with it in
 # them by construction (`pr-<n>-review-<id>`, `pr-<n>-conflict-<sha>`,
-# `pr-<n>-dequeued-<sha>`, `pr-<n>-abandoned-<sha>`; requirements 3c, 3e, 3z,
+# `pr-<n>-dequeued-<sha>`, `pr-<n>-redhead-<sha>`, `pr-<n>-abandoned-<sha>`;
+# requirements 3c, 3e, 3z, 3aa,
 # 3g). The fallback is the whole point: this claim is the hard gate that
 # excludes a peer fleet-wide, and a gate that engages only when the model
 # remembered to copy a field is not one — a single omitted `pr_number` would
@@ -2254,6 +2262,34 @@ gather_dequeued() {
     return
   fi
   printf '%s\n' "$out" > "$cycle_dir/dequeued-$safe.json"
+  printf '%s' "$out"
+}
+
+# Pre-fetch the ready PRs this system raised whose own head checks have gone
+# red after their last review round was already answered (issue #3048).
+# Same rationale as gather_dequeued: a required check failing is a transition
+# the open-PR digest cannot see at all (no commit lands, `updatedAt` barely
+# moves), so the array is computed here and fed to the fingerprint verbatim
+# for the no-op short-circuit to notice it (see scripts/gather-red-heads.sh
+# and lib/noop-skip.sh). A direct pass through to the gatherer script, the
+# same shape as gather_dequeued.
+gather_red_heads() {
+  local slug="$1" out safe
+  safe="${slug//\//_}"
+  out="$("$SCRIPT_DIR/scripts/gather-red-heads.sh" "$slug" "$pr_label" "$branch_prefix" \
+        2>"$cycle_dir/red-heads-$safe.err" || true)"
+  # Requirement 34n's liveness retirement, same marker discipline as
+  # `dequeued-$safe.ok`: written iff this cycle's own read produced a
+  # valid array and said nothing on stderr.
+  if [[ -n "$out" ]] && jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1 \
+     && [[ ! -s "$cycle_dir/red-heads-$safe.err" ]]; then
+    : > "$cycle_dir/red-heads-$safe.ok"
+  fi
+  if [[ -z "$out" ]] || ! jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1; then
+    printf '[]'
+    return
+  fi
+  printf '%s\n' "$out" > "$cycle_dir/red-heads-$safe.json"
   printf '%s' "$out"
 }
 
