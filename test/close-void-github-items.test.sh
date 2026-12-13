@@ -262,6 +262,18 @@ assert_eq "a landing-refusal-shaped void is never actioned here" \
   "$(jq -c . <<<"$out")"
 assert_eq "and gh is never even called for it either" "" "$(cat "$c/calls.log" 2>/dev/null || true)"
 
+# --- Case 4b-iv: a red-head void likewise names a pull request and is left alone --
+# `pr-<n>-redhead-<head-sha>` (requirement 3aa, issue #3048) makes the same
+# shape of claim `-conflict-`/`-dequeued-` do — the *required check* is gone,
+# not the pull request, which stays live and ready — so it carries the
+# identical exclusion.
+c="$tmp_dir/case4b4"; mkdir -p "$c"
+out="$(run "$c" '[{"item":"pr-268-redhead-abc123def456","detail":"the failing check was fixed","stage":"coordinator"}]')"
+assert_eq "a red-head-shaped void is never actioned here" \
+  '{"action":"ineligible","item":"pr-268-redhead-abc123def456","reason":"not-a-closable-shape"}' \
+  "$(jq -c . <<<"$out")"
+assert_eq "and gh is never even called for it either" "" "$(cat "$c/calls.log" 2>/dev/null || true)"
+
 # --- Case 4c: a Dependabot supersession void closes through the ordinary branch ---
 # A superseded Dependabot bump mints the distinct `pr-<n>-superseded-…` shape
 # (scripts/gather-merge-conflicts.sh, TD-PPagop-26081304) — its claim is that the

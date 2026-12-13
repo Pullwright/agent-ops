@@ -316,8 +316,8 @@
     - **a pull request** (`pr-<n>-abandoned-…`, `-review-…`, `-superseded-…`)
       — closed the same way, iff still open.
 
-    **The `-conflict-`, `-dequeued-` and `-landing-refusal-` shapes are
-    excluded from the pull-request case
+    **The `-conflict-`, `-dequeued-`, `-redhead-` and `-landing-refusal-`
+    shapes are excluded from the pull-request case
     above.** `pr-<n>-conflict-<head-sha>` names the pull request only to say
     the *conflict* on it resolved — the void is about the conflict, not about
     the pull request, which stays a live, ready PR of ours the moment the
@@ -331,13 +331,17 @@
     the identical shape of claim about a dequeue rather than a conflict — the
     pull request stays live and ready, waiting on the human's own re-queue —
     so it is excluded on the same reasoning (TD-PPagop-26081409).
+    `pr-<n>-redhead-<head-sha>` (requirement 3aa, issue #3048) makes the
+    identical shape of claim about a required check rather than a conflict or
+    a dequeue — the pull request stays live and ready, waiting on nothing but
+    a fix to the failing check — so it is excluded on the same reasoning.
     `pr-<n>-landing-refusal-<ids>` (requirement 53, issue #979) makes the
     identical shape of claim about a comment-reconciliation refusal instead —
     the pull request stays live and ready, waiting on nothing but the answer
     a landing-refusals Implementer round already gave it — scoped to the
-    unreconciled comment ids exactly as `-conflict-`/`-dequeued-` are scoped
-    to a head SHA, so it is excluded on the same reasoning. So a void of any
-    of the three shapes closes nothing: it is left
+    unreconciled comment ids exactly as `-conflict-`/`-dequeued-`/`-redhead-`
+    are scoped to a head SHA, so it is excluded on the same reasoning. So a
+    void of any of the four shapes closes nothing: it is left
     exactly like a void shape that names no GitHub object at all, below. The
     exclusion is decided before the per-call action cap, exactly as the
     `stage` gate below is: these shapes are never actionable on any cycle, so
