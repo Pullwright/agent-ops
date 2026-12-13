@@ -1656,6 +1656,19 @@
         }
       }
     },
+    "credit_refusal_retry_interval_hours": {
+      "description": "Hours to wait before retrying a model the account has refused with a credits-required error (`rate_limit_info.errorCode: \"credits_required\"` — this model needs purchased usage credits on the current subscription plan, never an ordinary account-wide rate limit). The next launch after the interval doubles as the cheap retry this stands down for; a refusal that persists simply extends the window from its own fresh timestamp.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "default": 6,
+      "x-docs": {
+        "readme": "Hours. How long to wait before retrying a model refused for usage credits (`credits_required`), rather than every cycle.",
+        "spec": "The retry-suppression window `credit_refusal_should_skip` (lib/credit-refusal.sh, issue #3034) gates every launch on, keyed per (model, lane): a model refused with `credits_required` is not retried until this many hours have passed since its most recent refusal. The next launch past the window is itself the retry — no separate probe, since a credits refusal already answers in under a second.",
+        "value": {
+          "spec": "6 h"
+        }
+      }
+    },
     "github_min_core_budget": {
       "description": "GitHub REST (`core`) rate-limit points a cycle must find remaining before it is worth starting. Below this the Script stands the cycle down at requirement 2.0, before any model token is spent, until GitHub's stated reset. `0` turns this resource's floor off.",
       "type": "integer",

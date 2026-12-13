@@ -172,6 +172,35 @@ assert_eq "a future structured resetsAt is passed through unchanged" \
   "$(date -u -d "@$future_reset_epoch" +%Y-%m-%dT%H:%M:%SZ)" "$(jq -r '.resume_at' <<<"$event")"
 assert_eq "no warning accompanies an acceptable resume_at" "" "$(last_warning_event)"
 
+# --- A credits-required kill never reaches the structured path (agent-ops#3034) --
+# A model-scoped credits refusal carries its own `rate_limit_info` — often
+# with a `resetsAt` of its own (the window's, not a credits deadline) — which
+# would otherwise read as a legitimate account-wide stand-down and publish a
+# fleet-wide freeze over a refusal that leaves every other model untouched.
+rm -f "$log_file"; log_file="$(mktemp)"
+fleet_limit_publish_calls=0
+printf 'irrelevant\n' > "$work_dir/out"
+: > "$work_dir/out.stderr"
+future_credit_epoch=$(( $(date +%s) + 3600 ))
+stage_rate_limit_json="$(jq -nc --argjson r "$future_credit_epoch" \
+  '{status: "rejected", resetsAt: $r, errorCode: "credits_required", overageDisabledReason: "out_of_credits"}')"
+stage_kill_reason="credits-required"
+
+rc=0
+detect_and_log_limit_hit "$work_dir/out" || rc=$?
+assert_eq "a credits-required kill reports failure rather than a handled hit" "1" "$rc"
+assert_eq "...and logs no limit-hit event at all" "" "$(last_limit_hit_event)"
+assert_eq "...nor publishes a fleet-wide stand-down" "0" "$fleet_limit_publish_calls"
+
+# Same guard for the pre-launch standdown's own kill reason.
+stage_kill_reason="credits-required-standdown"
+rc=0
+detect_and_log_limit_hit "$work_dir/out" || rc=$?
+assert_eq "a credits-required-standdown kill is guarded the same way" "1" "$rc"
+assert_eq "...and logs no limit-hit event either" "" "$(last_limit_hit_event)"
+
+unset stage_kill_reason
+
 rm -rf "$work_dir"
 rm -f "$log_file"
 

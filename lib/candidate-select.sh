@@ -1956,6 +1956,18 @@ log_voided_items() {
 
 detect_and_log_limit_hit() {
   local out_file="$1" text resume_at class reset_known evidence="" ts sanitized
+  # Issue #3034: a `credits-required`(-standdown) kill is a refusal of one
+  # *model*, already recorded and escalated by `lib/credit-refusal.sh` at the
+  # moment it happened (`run_model_stage`'s own hot loop). It must never
+  # reach the structured branch below: `stage_rate_limit_json` still carries
+  # `rate_limit_info` for this kill (kept for forensics), and that object
+  # often carries its own `resetsAt` too — feeding it to
+  # `limit_decide_structured` would read a model-scoped credit exhaustion as
+  # an account-wide rate limit and publish a fleet-wide provider stand-down
+  # (`fleet_limit_publish`) over a refusal that leaves every other model on
+  # the account untouched.
+  [[ "${stage_kill_reason:-}" != "credits-required" && "${stage_kill_reason:-}" != "credits-required-standdown" ]] \
+    || return 1
   # Two sources, and the structured one comes first because it is better
   # evidence, not merely earlier: the stream's own `rate_limit_info` carries
   # an epoch reset time, so the stand-down is a fact rather than the estimate

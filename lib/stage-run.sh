@@ -32,6 +32,14 @@
 # caller of this file alone must not have to know it also needs lib/model-id.sh
 # or lib/lane.sh loaded first.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lane.sh"
+# shellcheck source=lib/credit-refusal.sh
+# credit_refusal_should_skip/credit_refusal_on_detect (issue #3034) — the
+# model-scoped usage-credit stand-down and its escalation, self-sourced for
+# the same reason: a caller of this file alone still resolves both names,
+# degrading to their own documented no-ops wherever the surrounding cycle
+# (a bare test, review-cycle.sh, monitor-cycle.sh) has nothing more to offer
+# them.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/credit-refusal.sh"
 
 # PROVIDER_SUBSTRATE/MODEL_PROVIDER are lib/model-id.sh's: the provider each
 # model resolves to (requirement 1a), and — populated as a side effect of
@@ -1229,6 +1237,23 @@ run_model_stage() {
   # shellcheck disable=SC2034
   stage_lane="$forced_lane"
 
+  # Issue #3034: a model this account has already refused for usage credits
+  # on this exact lane, inside its own retry-suppression window
+  # (credit_refusal_should_skip, lib/credit-refusal.sh), is refused here
+  # outright rather than launched to be refused again — the same "no-open-
+  # lane" shape immediately above, never spending a process on a foregone
+  # conclusion. Checked after the lane is drawn/forced, never before: the
+  # record is scoped to (model, lane), and until this point `forced_lane`
+  # may not yet be the lane this launch is actually about to use.
+  if credit_refusal_should_skip "$model" "$forced_lane"; then
+    : >"$stream_file"
+    : >"$out_file"
+    printf 'run_model_stage: the %s stage was not launched: %s is still refused for usage credits on this account'\''s %s lane (issue #3034) — retried only once every credit_refusal_retry_interval_hours\n' \
+      "$stage" "$model" "${forced_lane:-unmanaged}" >"$out_file.stderr"
+    stage_kill_reason="credits-required-standdown"
+    return 1
+  fi
+
   # stdout (the event stream) and stderr (diagnostics) are kept in separate
   # files — merging them would let stray stderr output break the JSON parse
   # of the events.
@@ -1313,6 +1338,27 @@ run_model_stage() {
       if rate_limit_info="$(stage_rejected_rate_limit "$stream_file" "$substrate")"; then
         # shellcheck disable=SC2034  # read by each pipeline's limit detection
         stage_rate_limit_json="$rate_limit_info"
+        # Issue #3034: `errorCode: "credits_required"` is a refusal of this
+        # one *model* — the account needs purchased usage credits to run it
+        # on the current subscription plan, and nothing about it clears on a
+        # timer — never the account-wide rate limit `stage_rate_limit_json`
+        # otherwise means. Telling the two apart here, at the one place that
+        # can see the live stream, is what keeps `detect_and_log_limit_hit`
+        # (lib/candidate-select.sh) from reading this as a provider-wide
+        # freeze and publishing a fleet stand-down over one refused model —
+        # its own guard reads `stage_kill_reason`, set below, to tell them
+        # apart. Deliberately never keyed on `overageDisabledReason` alone
+        # (agent-ops#3034's own Enabler comment): a genuine five-hour window
+        # limit carries that same field, and only `errorCode` (equivalently
+        # the CLI's own top-level `api_error_code`/`api_error` on the
+        # stream's terminal `result` event) distinguishes the two.
+        if [[ "$(jq -r '.errorCode // empty' <<<"$rate_limit_info" 2>/dev/null)" == "credits_required" ]]; then
+          stage_kill_reason="credits-required"
+          _stage_kill "$pid" "$cwd"
+          rc=124
+          credit_refusal_on_detect "$model" "$forced_lane" "$stage" || true
+          break
+        fi
         stage_kill_reason="rate-limit"
         _stage_kill "$pid" "$cwd"
         rc=124

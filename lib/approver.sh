@@ -465,7 +465,7 @@ approver_post_or_warn() {
 approver_escalate() {
   local pr_url="$1" reasons_json="$2" condition="${3:-}"
   local number item_ref body_file reasons_text created issue_title why_text reopen_section=""
-  local recent_close prev_number prev_url prev_closed_at owed=0
+  local recent_close prev_number prev_url prev_closed_at owed=0 credit_record
   number="${pr_url##*/}"
   item_ref="pr-${number}-approver-adjudication"
   body_file="$cycle_dir/approver-escalation-${number}.md"
@@ -519,6 +519,20 @@ your own review and merge are the releasing act.
     *)
       issue_title="Approver adjudication could not settle $pr_url"
       why_text="The Approver App refused $pr_url twice in a row. A critical-tier adjudication engagement then read both the pull request and the prior refusals and could not resolve the disagreement on its own."
+      # Issue #3034 (agent-ops#2952's own "could not resolve the
+      # disagreement" wording was exactly this misdiagnosis): this default
+      # condition also covers an adjudication engagement that was killed
+      # before it ever reached a verdict (`run_approver_stage`'s own
+      # `rc != 0`/unparseable branch) — and `$model` (the critical-tier
+      # model that call site resolved, visible here by bash's ordinary
+      # dynamic scoping across a direct function call, same as every other
+      # ambient global this file reads) having a recorded credits-required
+      # refusal is a concrete, checkable reason, not a guess.
+      if [[ -n "${model:-}" ]] \
+         && credit_record="$(credit_refusal_union_record "$model")" \
+         && [[ -n "$credit_record" ]]; then
+        why_text="The Approver App refused $pr_url twice in a row, and the critical-tier adjudication engagement meant to settle it never ran: \`$model\` has been refused for usage credits on this account since $(jq -r '.first_seen' <<<"$credit_record") — not a disagreement neither side could resolve."
+      fi
       ;;
   esac
   {
@@ -1673,15 +1687,28 @@ approver_restale_unposted_prior_engagement() {
 # fresh escalation rather than colliding with the old one's.
 _approver_unreviewed_escalate() {
   local slug="$1" pr_url="$2" number="$3" item_ref="$4" first_engaged_at="$5"
-  local body_file created
+  local body_file created why_text credit_record
+
+  # Issue #3034: before falling back to the generic "most likely the
+  # verdict's own GitHub write keeps failing" guess, check for a recorded
+  # reason that actually explains it — the critical-tier model the recovery
+  # engagement (a streak of refusals routes it to `approver_model_critical`,
+  # same as an ordinary adjudication) runs at having been refused for usage
+  # credits, which also means every recovery engagement since has been
+  # killed before it could reach a verdict at all, let alone write one.
+  why_text="The cycle that owed this pull request its Approver round never delivered one (requirement 46's unreviewed trigger, agent-ops#890), and recovery engagements since $first_engaged_at have not left a standing review either — most likely the verdict's own GitHub write keeps failing. \`approver_restale_escalate_after_hours\` ($approver_restale_escalate_after_hours h) has now passed since that first engagement."
+  if [[ -n "${approver_model_critical:-}" ]] \
+     && credit_record="$(credit_refusal_union_record "$approver_model_critical")" \
+     && [[ -n "$credit_record" ]]; then
+    why_text="The cycle that owed this pull request its Approver round never delivered one (requirement 46's unreviewed trigger, agent-ops#890), and recovery engagements since $first_engaged_at have not left a standing review either — because \`$approver_model_critical\`, the Approver's own critical tier, has been refused for usage credits on this account since $(jq -r '.first_seen' <<<"$credit_record") (see any \`credit-refusal:$approver_model_critical:*\` issue this pipeline has already filed). \`approver_restale_escalate_after_hours\` ($approver_restale_escalate_after_hours h) has now passed since that first engagement."
+  fi
 
   body_file="$cycle_dir/approver-unreviewed-escalation-${number}.md"
   {
     printf '## What the autonomous pipeline needs from you\n\n'
     printf 'Review %s yourself — it is ready, raised by this pipeline, and carries no Approver review at all, and the recovery engagements the restale sweep has been arming for it are not producing one.\n\n' "$pr_url"
     printf '## Why the pipeline is blocked\n\n'
-    printf "The cycle that owed this pull request its Approver round never delivered one (requirement 46's unreviewed trigger, agent-ops#890), and recovery engagements since %s have not left a standing review either — most likely the verdict's own GitHub write keeps failing. \`approver_restale_escalate_after_hours\` (%s h) has now passed since that first engagement.\n\n" \
-      "$first_engaged_at" "$approver_restale_escalate_after_hours"
+    printf '%s\n\n' "$why_text"
     cat <<UNREVIEWED_ESC_BODY
 ## When you're done: close this issue
 
