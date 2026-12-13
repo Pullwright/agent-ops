@@ -117,6 +117,7 @@ Keys:
 | `monitor_max_filings_per_run` | `3` | The most items one monitor run may file (tech-debt issues, `pw::decision` records and escalations together). Everything past the cap is deferred, named in the report with its finding key, and offered again next run. `0` files nothing and reports everything. |
 | `monitor_tactical_keys` | `[]` | The configuration keys the Monitor may decide on its own authority, recorded as a `pw::decision` a human vetoes by reopening. Empty (the default) means it proposes tactical levers in its report and moves none. |
 | `monitor_promote_after` | `2` | How many Monitor reports must restate the same finding key before the Script turns it into a `pager: add invariant <key>` tech-debt issue and marks the key `promoted`, so the model stops re-reporting it. `0` disables promotion. |
+| `monitor_stuck_pager_eval_after_hours` | `24` | Hours a node's own `pager-evaluation-skipped`/`peer-view-stale` run may hold on an identical `last_ok_ts` before the Monitor digest's "Stuck pager evaluations" section names it. |
 | `timeout_coordinator` | *(unset)* | Minutes, and an override. Leave it out — the backstop tunes itself, and a key set here outranks the derivation for as long as it is there. A repo entry's own `stage_timeouts` outranks this key in turn, for that repo alone — see [`repos`](#extended-notes-repos). |
 | `timeout_implementer` | *(unset)* | Minutes, and an override. As above. |
 | `timeout_reviewer` | *(unset)* | Minutes, and an override. As above. |

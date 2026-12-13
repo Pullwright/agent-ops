@@ -157,6 +157,65 @@ monitor_digest_pager() {
   printf '%s\n' "$out"
 }
 
+# monitor_digest_stuck_evaluations UNION_LOG_FILE SINCE_ISO NOW_EPOCH \
+#                                   [THRESHOLD_HOURS]
+# Every node whose own `pager-evaluation-skipped`/`peer-view-stale` run
+# (agent-ops#2266) in the window has gone un-advancing for more than
+# THRESHOLD_HOURS (default 24), as [{node, last_ok_ts, stale_minutes}] —
+# agent-ops#3032: a node silently skipping its own pager evaluation for
+# weeks, with nothing in the digest saying so until `node-stale` eventually
+# caught the same node going fully dark for publication too (ockham-2, three
+# weeks on an identical `last_ok_ts`).
+#
+# `pager_evaluate`'s own peer-view-stale branch (`lib/pager.sh`) logs one
+# `pager-evaluation-skipped {reason: "peer-view-stale", last_ok_ts}` event
+# every time it skips, which `monitor_digest_events` already counts under its
+# own event class — but a count and a list of contributing nodes says
+# nothing about whether the *same* frozen instant is being logged over and
+# over. This reader asks that question directly: group the window's skip
+# events by node, keep only the latest per node (the same "newest matters
+# most" reasoning `monitor_digest_events`'s own samples already use), and
+# report it only once its own `last_ok_ts` is old enough, relative to
+# NOW_EPOCH, to be worth a human's attention rather than an ordinary,
+# transient skip that will clear on its own within a cycle or two.
+#
+# This is a floor, not the only guard on this condition: agent-ops#2924's
+# `pager-eval-frozen` invariant pages directly once the same staleness
+# crosses 2x `node_stale_after_minutes` (usually under an hour) — but that
+# path depends on `node_stale_after_minutes` being set and on the node
+# itself staying in `pager_evaluate`'s loop at all. This section is the
+# digest's own, independent read of the identical union-log fact, so a human
+# skimming a report still sees it even where the pager path does not apply.
+#
+# An event with no `node`, no parseable `last_ok_ts`, or a `reason` other
+# than `peer-view-stale` contributes nothing; a missing or unreadable
+# union log degrades to `[]`, never a failure.
+monitor_digest_stuck_evaluations() {
+  local union_log="${1:-}" since="${2:-}" now_epoch="${3:-}" threshold_hours="${4:-24}"
+  [[ "$now_epoch" =~ ^[0-9]+$ ]] || now_epoch="$(date +%s)"
+  [[ "$threshold_hours" =~ ^[0-9]+([.][0-9]+)?$ ]] || threshold_hours=24
+  if [[ ! -s "$union_log" ]]; then printf '[]\n'; return 0; fi
+  local out
+  out="$(jq -c -R -n --arg since "$since" --argjson now "$now_epoch" \
+    --argjson threshold_hours "$threshold_hours" '
+    [ inputs | select(length > 0) | (fromjson? // empty)
+      | select(type == "object")
+      | select(.event == "pager-evaluation-skipped")
+      | select((.reason // "") == "peer-view-stale")
+      | select((.ts // "") >= $since)
+      | select((.node // "") != "")
+      | select((try (.last_ok_ts | fromdateiso8601) catch null) != null) ]
+    | group_by(.node)
+    | map(sort_by(.ts) | last)
+    | map(. + {stale_seconds: ($now - (.last_ok_ts | fromdateiso8601))})
+    | map(select(.stale_seconds >= ($threshold_hours * 3600)))
+    | map({node, last_ok_ts, stale_minutes: ((.stale_seconds / 60) | floor)})
+    | sort_by(.node)
+  ' "$union_log" 2>/dev/null)" || out=""
+  [[ -n "$out" ]] || out='[]'
+  printf '%s\n' "$out"
+}
+
 # monitor_digest_limits UNION_LOG_FILE NOW_EPOCH
 # Every provider currently standing down on a usage limit, right now (issue
 # #2135) — a live-state list in the same sense `monitor_digest_pager`'s own
@@ -422,16 +481,23 @@ monitor_digest_gotchas() {
 # providers currently standing down, defaulting to `[]` — a caller that has
 # not yet adopted this gets a digest whose "Currently frozen providers"
 # section always reads `_none_`, exactly as before this section existed.
+#
+# STUCK_JSON is agent-ops#3032's own: `monitor_digest_stuck_evaluations`'
+# array of nodes whose own pager evaluation has gone un-advancing past the
+# configured threshold, defaulting to `[]` — a caller that has not yet
+# adopted this gets a digest whose "Stuck pager evaluations" section always
+# reads `_none_`, exactly as before this section existed.
 monitor_digest_build() {
   local window="${1:-{\}}" events="${2:-[]}" pager="${3:-{\}}" nodes="${4:-[]}" \
         work="${5:-{\}}" forge="${6:-{\}}" gotchas="${7:-[]}" promoted="${8:-[]}" \
-        peers="${9:-null}" limits="${10:-[]}" out
+        peers="${9:-null}" limits="${10:-[]}" stuck="${11:-[]}" out
   out="$(jq -nc --argjson window "$window" --argjson events "$events" \
     --argjson pager "$pager" --argjson nodes "$nodes" --argjson work "$work" \
     --argjson forge "$forge" --argjson gotchas "$gotchas" --argjson promoted "$promoted" \
-    --argjson peers "$peers" --argjson limits "$limits" \
+    --argjson peers "$peers" --argjson limits "$limits" --argjson stuck "$stuck" \
     '{window: $window, peers: $peers, events: $events, pager: $pager, nodes: $nodes,
-      work: $work, forge: $forge, gotchas: $gotchas, promoted: $promoted, limits: $limits}' 2>/dev/null)" || out=''
+      work: $work, forge: $forge, gotchas: $gotchas, promoted: $promoted, limits: $limits,
+      stuck_pager_evaluations: $stuck}' 2>/dev/null)" || out=''
   [[ -n "$out" ]] || out='{}'
   printf '%s\n' "$out"
 }
@@ -571,6 +637,13 @@ _monitor_digest_render_at() {
                           then " — assigned to \((.assignees | join(", ")))" else "" end)
                        + "\n\n  ```\n  " + ((.body // "") | esc) + "\n  ```" ]
                    | join("\n") ) + "\n" end ) )),
+
+    block("Stuck pager evaluations";
+      ( if (.stuck_pager_evaluations // []) | length == 0 then "_none_\n"
+        else ( [ .stuck_pager_evaluations[]
+                 | "- `\(.node)` — `last_ok_ts` `\(.last_ok_ts)` has not advanced in "
+                   + "\(.stale_minutes) min (~\((.stale_minutes / 60) | floor) h)" ]
+               | join("\n") ) + "\n" end )),
 
     block("Currently frozen providers";
       ( if (.limits // []) | length == 0 then "_none_\n"

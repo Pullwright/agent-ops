@@ -219,6 +219,9 @@ monitor_max_filings="$(cfg '.monitor_max_filings_per_run')"
 monitor_tactical_keys_json="$(cfg_json '.monitor_tactical_keys')"
 monitor_promote_after="$(cfg '.monitor_promote_after')"
 [[ "$monitor_promote_after" =~ ^[0-9]+$ ]] || monitor_promote_after=2
+monitor_stuck_pager_eval_after_hours="$(cfg '.monitor_stuck_pager_eval_after_hours')"
+[[ "$monitor_stuck_pager_eval_after_hours" =~ ^[0-9]+([.][0-9]+)?$ ]] \
+  || monitor_stuck_pager_eval_after_hours=24
 monitor_hour="$(cfg '.schedule.monitor_hour')"
 prompt_overrides_json="$(cfg_json '.prompt_overrides')"
 limit_cooldown_default_hours="$(cfg '.limit_cooldown_default')"
@@ -928,7 +931,9 @@ digest_json="$(monitor_digest_build \
        "$SCRIPT_DIR/docs/spec/dashboard/README.md")" \
   "$(monitor_digest_promoted "$promoted_open_json")" \
   "$monitor_peers_json" \
-  "$(monitor_digest_limits "$union_log" "$now_epoch")")"
+  "$(monitor_digest_limits "$union_log" "$now_epoch")" \
+  "$(monitor_digest_stuck_evaluations "$union_log" "$since_iso" "$now_epoch" \
+       "$monitor_stuck_pager_eval_after_hours")")"
 
 digest_file="$run_dir/digest.md"
 IFS=$'\t' read -r digest_rung digest_bytes \

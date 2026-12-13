@@ -279,6 +279,19 @@ M6. <a id="mon-m6"></a>**The model never reads a primary record.** The Script as
      open with no transition in the window, and a transition can have no open
      page behind it, and it is the *open pages* the triage duty (M15) is owed
      to.
+   - **every node whose own pager evaluation is stuck** (agent-ops#3032): a
+     node whose latest windowed `pager-evaluation-skipped`/`peer-view-stale`
+     event (agent-ops#2266) carries a `last_ok_ts` at least
+     `monitor_stuck_pager_eval_after_hours` old, named with that node, its
+     `last_ok_ts` and how long it has not advanced — grouped by node, one
+     entry per node rather than one per skip, since the fact worth a human's
+     attention is the staleness, not the count of times it was logged while
+     staying stale. Independent of agent-ops#2924's own `pager-eval-frozen`
+     pager invariant, which already pages directly once the same staleness
+     crosses 2x `node_stale_after_minutes`: that path needs
+     `node_stale_after_minutes` configured and the node still reaching
+     `pager_evaluate` at all, while this section is the digest's own,
+     unconditional read of the identical union-log fact.
    - **every provider currently frozen on a usage limit** (issue #2135),
      right now rather than within the window — the same "live state, not a
      transition log" distinction the pager section draws between its own
@@ -795,11 +808,13 @@ M19. <a id="mon-m19"></a>**No `node-state` transition.** The Monitor writes none
    optimisation — the same ordering hazard `lib/pager.sh` and
    `lib/merge-budget.sh` defer for. `shellcheck`-clean; sets its own `PATH`.
 2. <a id="mon-c-2"></a>`lib/monitor-digest.sh` implementing M6, M6a, M6b and M7, including the
-   promoted-findings section (M13a) `monitor_digest_promoted` shapes and the
+   promoted-findings section (M13a) `monitor_digest_promoted` shapes, the
    currently-frozen-providers section (issue #2135) `monitor_digest_limits`
    shapes, over `lib/limit-detect.sh`'s own `limit_union_frozen_providers`
-   and `limit_union_state_for`. Pure readers, unit-tested over fixture logs
-   (`test/monitor-digest.test.sh`); `shellcheck`-clean.
+   and `limit_union_state_for`, and the stuck-pager-evaluations section
+   (agent-ops#3032) `monitor_digest_stuck_evaluations` shapes. Pure readers,
+   unit-tested over fixture logs (`test/monitor-digest.test.sh`);
+   `shellcheck`-clean.
 3. <a id="mon-c-3"></a>`prompts/monitor.md` implementing M10, M10a and M15.
 4. <a id="mon-c-4"></a>`lib/stage-health.sh`'s `STAGE_NAMES_JSON` parameter and merging writer,
    implementing M17.
@@ -836,8 +851,12 @@ supplies its own values.
    without one; the currently-frozen-providers section lists a provider once
    per live stand-down, two simultaneously frozen providers as two entries,
    and carries no entry for a provider whose hit has lapsed or been cleared;
-   and every reader returns its empty shape for a missing file rather than
-   failing.
+   the stuck-pager-evaluations section (agent-ops#3032) names a node once,
+   not once per skip event, only once its latest windowed
+   `pager-evaluation-skipped`/`peer-view-stale` event's `last_ok_ts` is at
+   least `monitor_stuck_pager_eval_after_hours` old, and carries no entry for
+   a node whose skip is more recent than that; and every reader returns its
+   empty shape for a missing file rather than failing.
 3. <a id="mon-ac-3"></a>**The bound holds exactly (M7).** Same file: the rendered digest is never
    larger than `monitor_max_input_bytes`, measured in bytes, at every rung
    including the truncating one; the rung climbs monotonically as the bound
