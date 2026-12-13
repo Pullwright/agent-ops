@@ -301,12 +301,20 @@ M6. <a id="mon-m6"></a>**The model never reads a primary record.** The Script as
      `reset_known`, and the same human description `limit_describe` gives
      the dashboard banner and `--status`. A provider whose hit has already
      lapsed or been superseded by a `limit-cleared` carries no entry.
-   - **every node's heartbeat verdicts** — per-stage health, updater, compose,
-     image, mirror, doctor. A peer's row comes from its own `heartbeat.json`,
-     never from anything this node derives on a peer's behalf; this node's own
-     row is assembled from the files that heartbeat is folded from
-     (`.stage-health.json`, `.doctor-status.json`), because a node keeps no
-     copy of its own published heartbeat outside the state mirror.
+   - **every node's heartbeat verdicts** — per-stage health, the review
+     pipeline's own symmetric `project-reviewer` verdict (agent-ops#996),
+     updater, compose, image, mirror, doctor. A peer's row comes from its own
+     `heartbeat.json`, never from anything this node derives on a peer's
+     behalf; this node's own row is assembled from the files that heartbeat
+     is folded from (`.stage-health.json`, `.review-stage-health.json`,
+     `.doctor-status.json`), because a node keeps no copy of its own
+     published heartbeat outside the state mirror. A failing `project-reviewer`
+     verdict renders into the same Nodes table's Failing-stages cell as any
+     other stage, consecutive-failure count and last detail included, so a
+     `review-pipeline-failing` page (lib/pager-invariants.sh) can be triaged
+     from this table alone rather than needing a live login to read the
+     equivalent from `.review-stage-health.json` or the dashboard's own panel
+     (agent-ops#3033).
    - **the host-facts record** for each node where one exists (`null` where
      no collector has run, which is itself worth seeing).
    - **the throughput fold**: selections per work source (the source-state
@@ -844,7 +852,9 @@ supplies its own values.
    *newest* samples; events outside the 24 h window are excluded; the pager
    section separates transitions from open pages; the node section reads a
    peer's verdicts from its `heartbeat.json` and this node's from
-   `.stage-health.json`, and carries each node's host-facts record or `null`;
+   `.stage-health.json`/`.review-stage-health.json`, folds a failing
+   `project-reviewer` verdict into the same Failing-stages cell as any other
+   stage (agent-ops#3033), and carries each node's host-facts record or `null`;
    the throughput fold counts selections per source, stand-downs per cause,
    `none-selected` reasons verbatim and the fit rung histogram; the gotcha
    reader lifts a `## Gotchas` section and contributes nothing for a file

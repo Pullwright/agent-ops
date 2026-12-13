@@ -302,16 +302,24 @@ monitor_digest_promoted() {
 
 # monitor_digest_nodes SELF_NODE STATE_DIR PEERS_DIR
 # Every node's published verdicts, as [{node, self, ts, role, stage_health,
-# updater, compose, image, mirror, doctor, host}] sorted with self first.
+# review_stage_health, updater, compose, image, mirror, doctor, host}]
+# sorted with self first.
 #
 # A peer's row comes from its own `heartbeat.json` — the record it published
 # about itself — never from anything this node derives on a peer's behalf,
 # the same rule scripts/publish-dashboard.sh's own fleet fold states at
 # length. This node's own row is assembled from the files that heartbeat is
-# folded *from* (`.stage-health.json`, `.doctor-status.json`), because a node
-# does not keep a copy of its own published heartbeat outside the state
-# mirror, and reading the mirror would make this reader depend on a git
-# checkout rather than on state_dir.
+# folded *from* (`.stage-health.json`, `.review-stage-health.json`,
+# `.doctor-status.json`), because a node does not keep a copy of its own
+# published heartbeat outside the state mirror, and reading the mirror would
+# make this reader depend on a git checkout rather than on state_dir.
+#
+# `review_stage_health` is the review pipeline's own symmetric verdict
+# (agent-ops#996) — a sibling of `stage_health`, never merged into it, on the
+# identical `{computed_at, threshold, idle_after_hours, stages}` shape — so a
+# `review-pipeline-failing` page (lib/pager-invariants.sh) can be triaged from
+# this table alone rather than needing a live login to read it from
+# `.review-stage-health.json` or the dashboard's own panel (agent-ops#3033).
 #
 # `host` is the host-facts record (docs/reference/host-facts-schema.md) where one
 # exists — the only route by which a CronJob-shaped Monitor may know anything
@@ -323,9 +331,11 @@ monitor_digest_nodes() {
   rows="$(mktemp 2>/dev/null)" || { printf '[]\n'; return 0; }
   self_row="$(jq -nc --arg n "$self_node" \
     --argjson sh "$(jq -c '.' "$state_dir/.stage-health.json" 2>/dev/null || printf 'null')" \
+    --argjson rsh "$(jq -c '.' "$state_dir/.review-stage-health.json" 2>/dev/null || printf 'null')" \
     --argjson dr "$(jq -c '{timestamp, verdict, fails, warns}' "$state_dir/.doctor-status.json" 2>/dev/null || printf 'null')" \
     --argjson host "$(jq -c '.' "$state_dir/host-facts/$self_node.json" 2>/dev/null || printf 'null')" \
-    '{node: $n, self: true, ts: null, role: null, stage_health: $sh, updater: null,
+    '{node: $n, self: true, ts: null, role: null, stage_health: $sh,
+      review_stage_health: $rsh, updater: null,
       compose: null, image: null, mirror: null, doctor: $dr, host: $host}' 2>/dev/null)" || self_row=''
   [[ -n "$self_row" ]] && printf '%s\n' "$self_row" >> "$rows"
   for hb in "$peers_dir"/*/heartbeat.json; do
@@ -335,7 +345,8 @@ monitor_digest_nodes() {
     peer_host="$(jq -c '.' "$(dirname "$hb")/host-facts/$peer.json" 2>/dev/null || printf 'null')"
     jq -c --argjson host "$peer_host" '
       {node: (.node // "unknown"), self: false, ts: (.ts // null), role: (.role // null),
-       stage_health: (.stage_health // null), updater: (.updater // null),
+       stage_health: (.stage_health // null), review_stage_health: (.review_stage_health // null),
+       updater: (.updater // null),
        compose: (.compose // null), image: (.image // null), mirror: (.mirror // null),
        doctor: (.doctor // null), host: $host}' "$hb" 2>/dev/null >> "$rows" || true
   done
@@ -661,8 +672,10 @@ _monitor_digest_render_at() {
         + "|---|---|---|---|---|---|---|---|---|---|---|\n"
         + ( [ .nodes[]
               | "| `\(.node)` | \(.self) | \(.ts // "—") | \(.role // "—") "
-                + "| \( [ ((.stage_health.stages // {}) | to_entries[] | select(.value.verdict == "failing")
-                         | "\(.key) (\(.value.last_detail // "no detail" | esc)"
+                + "| \( [ (((.stage_health.stages // {}) | to_entries[]),
+                          ((.review_stage_health.stages // {}) | to_entries[])
+                          | select(.value.verdict == "failing")
+                         | "\(.key) (\(.value.consecutive_failures // "?") consecutive: \(.value.last_detail // "no detail" | esc)"
                            + ((.value.last_failure // null) as $lf
                               | if $lf != null then ", last failed \($lf)" else "" end)
                            + ")") ]
