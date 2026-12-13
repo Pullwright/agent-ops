@@ -106,6 +106,25 @@ assert_eq "an empty reason still closes the issue" \
 assert_contains "and the evidence still reaches the comment" \
   "the fix merged in PR #206" "$calls"
 
+# --- Case 1c: a candidate jq cannot decode is a warning, not a stalled sweep ------
+# An object-shaped `evidence` field (the structured void-citation shape,
+# `{"ref": …, "path": …, "expect": …}`) fails `@tsv`'s own type check. Before
+# issue #3103 this aborted jq's `.[] | …` generator for the whole array —
+# with its stderr sent to /dev/null — and every candidate after the bad one,
+# here item "198", silently produced no action at all. This pins both halves
+# of the fix: the bad candidate is reported, by name, as a `warning` carrying
+# the jq error text, and the good candidate right after it still closes.
+c="$tmp_dir/case1c"; mkdir -p "$c"
+out="$(run "$c" '[{"item":"350","detail":"ok","evidence":{"ref":"main","path":"x","expect":"present"},"stage":"coordinator"},{"item":"198","detail":"already fixed elsewhere","stage":"coordinator"}]')"
+assert_eq "the undecodable candidate is reported as a warning naming it" \
+  "350" "$(jq -r 'select(.action == "warning" and .item == "350") | .item' <<<"$out")"
+assert_contains "...carrying the jq decode-error text" \
+  "could not decode candidate" \
+  "$(jq -r 'select(.action == "warning" and .item == "350") | .detail' <<<"$out")"
+assert_eq "the candidate after it is still processed and closed" \
+  '{"action":"closed","item":"198","kind":"issue","closed_by":"sweep"}' \
+  "$(jq -c 'select(.item == "198")' <<<"$out")"
+
 # --- Case 2: the object is already closed (a human, or another route) -------------
 c="$tmp_dir/case2"; mkdir -p "$c"
 touch "$c/issue-198-closed"
