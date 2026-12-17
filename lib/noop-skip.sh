@@ -42,6 +42,7 @@
 #   review-feedback                                      | review_feedback (verbatim)
 #   merge-conflicts                                      | merge_conflicts (verbatim)
 #   dequeued                                             | dequeued (verbatim)
+#   red-heads                                            | red_heads (verbatim)
 #   landing-refusals                                     | landing_refusals (verbatim)
 #   abandoned-drafts                                     | abandoned_drafts (verbatim)
 #   human-visibility                                     | human_visibility (verbatim)
@@ -114,6 +115,19 @@
 # re-keyed the entry to the new head SHA — busting this fingerprint on every
 # round while nothing had actually changed, which is precisely the wake-up this
 # file exists to avoid paying for twice.
+#
+# `red_heads` (requirement 3aa, issue #3048) is hashed verbatim for the
+# identical reason as `dequeued`, and the omission would bite identically: a
+# required check settling red on an already-answered head moves nothing the
+# `open_prs` digest samples — no commit lands (the head SHA is the one the
+# checks ran against), `updated_at` does not move, and `mergeable` is
+# untouched — so without this line every other hashed input is byte-identical
+# across the exact cycle the candidate appears, and the source whose whole
+# purpose is noticing a silently-broken pull request would itself go unnoticed
+# until the forced recheck. gather-red-heads.sh reads the required checks live
+# and this array carries the result, so a head settling red *adds* an entry
+# and a fix (which re-keys the ref to the new head, whose own checks restart
+# at `pending` and are excluded) removes it.
 #
 # `landing_refusals` (requirement 53, issue #979) is hashed verbatim for the
 # same class of reason as `dequeued`: gate 4's own refusal
@@ -282,6 +296,7 @@ NOOP_CANON_JQ='
         review_feedback: (.review_feedback // []),
         merge_conflicts: (.merge_conflicts // []),
         dequeued: (.dequeued // []),
+        red_heads: (.red_heads // []),
         landing_refusals: (.landing_refusals // []),
         abandoned_drafts: (.abandoned_drafts // []),
         human_visibility: (.human_visibility // []),
