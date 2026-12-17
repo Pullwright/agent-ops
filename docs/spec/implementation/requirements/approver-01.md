@@ -411,7 +411,15 @@ with the Reviewer's own.
     duplicate-guarded `create_escalation_issue` (`enabler_assignee`) as
     everything else in this requirement, deduplicated per head
     (`pr-<n>-approver-unreviewed-<head>`), logged as
-    `approver-unreviewed-escalated`. Like every reduction the union log
+    `approver-unreviewed-escalated`. Its own default wording guesses that
+    the verdict's own GitHub write keeps failing; before filing that guess,
+    it checks `approver_model_critical` — the tier every recovery engagement
+    here resolves to — against the fleet's own recorded credits refusals
+    (`credit_refusal_union_record`, `lib/credit-refusal.sh`, issue #3034),
+    and when one exists for this model names it and its first-seen time
+    instead, since a credit-refused critical tier means every recovery
+    engagement since has been refused before it could reach a verdict to
+    write at all. Like every reduction the union log
     backs, the engagement memory is approximate across nodes for one
     propagation interval; the worst transient outcome is a doubled
     engagement whose second review lands under the same App identity, which

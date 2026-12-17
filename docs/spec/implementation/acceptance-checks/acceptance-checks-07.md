@@ -279,6 +279,36 @@
    Reviewer-Agent, `monitor-cycle.sh`'s Monitor, and the Co-Ordinator,
    Approver, Enabler and Refiner each in their own `lib/*.sh`) call it
    unconditionally, the same convention `stage_watchdog_warning` already is.
+   The same file's own `credits-required`/`window-limit` cases cover
+   requirement 4e's fifth stop (issue #3034): a stream carrying
+   `rate_limit_info.errorCode: "credits_required"` is stopped at once and
+   attributed to `credits-required`, never `rate-limit`, while a fixture
+   sharing `overageDisabledReason: "out_of_credits"` but carrying no
+   `errorCode` at all — the true-negative shape a genuine five-hour window
+   limit actually has — is still attributed to the ordinary `rate-limit`.
+   `test/credit-refusal.test.sh` passes: `credit_refusal_union_record` folds
+   the fleet union to the (model, lane)-scoped first/last-seen/count a
+   refusal record needs, reading every lane a model was ever refused on when
+   none is named and nothing at all from an absent or unreadable union;
+   `credit_refusal_should_skip` stands a pair down inside
+   `credit_refusal_retry_interval_hours` of its most recent refusal and lets
+   it through once that window passes, gated to the exact (model, lane) pair
+   rather than any other; `credit_refusal_on_detect` is a no-op with neither
+   `crash_loop_repo` nor `enabler_assignee` configured, and otherwise files
+   (or calls through to, dedup being `create_escalation_issue`'s own job)
+   exactly one escalation per detection, naming the model and lane and both
+   remedies in its body; and `run_model_stage` itself refuses to launch a
+   standing-down pair without ever invoking the runner, while a pair past its
+   window or carrying no record at all launches normally. `test/candidate-
+   select-limit-hit.test.sh` passes: `detect_and_log_limit_hit` reports
+   failure and logs no `limit-hit` and no fleet-wide publish at all for
+   either `credits-required` or `credits-required-standdown`, never reading
+   the kill's own `rate_limit_info` as an account-wide stand-down.
+   `test/approver.test.sh` passes: `approver_escalate`'s unparseable/failed-
+   verdict condition and `_approver_unreviewed_escalate` each name a recorded
+   credits refusal of the relevant critical-tier model in place of their own
+   generic guess when the union log holds one for it, and keep the generic
+   guess, unchanged, when it does not.
    `test/limit-detect.test.sh` passes: `limit_decide_structured` returns the
    stated reset as a known one, maps a seven-day limit to the weekly class and
    a five-hour one to `other`, falls back exactly as the prose path does when

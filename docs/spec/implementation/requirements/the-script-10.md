@@ -274,8 +274,16 @@
    can comment on a pull request before it pushes, stopped abruptly by any
    means, can produce the same gap.
 10. <a id="impl-10"></a>**Usage-limit detection.** Two sources, and the structured one is
-    preferred wherever it exists. When a stage was stopped because its stream
-    reported the account `rejected` (requirement 4e), the `limit-hit` is
+    preferred wherever it exists. Neither runs at all when `stage_kill_reason`
+    is `credits-required` or `credits-required-standdown` (requirement 4e,
+    issue #3034): that kill is already a model-scoped credits refusal,
+    recorded and escalated per (model, lane) by `lib/credit-refusal.sh` the
+    moment it happened, and its own `rate_limit_info` often carries a
+    `resetsAt` of its own — the window's, not a credits deadline — that
+    either source below would otherwise read as grounds for an account-wide
+    stand-down, freezing every model on the provider over a refusal that
+    leaves every other one untouched. When a stage was stopped because its
+    stream reported the account `rejected` (requirement 4e), the `limit-hit` is
     derived from that `rate_limit_info` by `limit_decide_structured`: it
     states `resetsAt` as an epoch, so the stand-down is a fact rather than an
     estimate, and it is the only source available on that path at all, since a

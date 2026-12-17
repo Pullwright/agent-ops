@@ -39,6 +39,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$SCRIPT_DIR/lib/escalation-lookup.sh"
 # shellcheck source=lib/approver.sh
 . "$SCRIPT_DIR/lib/approver.sh"
+# credit_refusal_union_record (issue #3034), real: approver_escalate and
+# _approver_unreviewed_escalate both read it to tell a model-scoped credits
+# refusal apart from their own default guesses. Sourced directly rather than
+# through lib/stage-run.sh (which self-sources it for its own callers): this
+# file never calls `credit_refusal_should_skip`/`credit_refusal_on_detect`,
+# and agent-cycle.sh's own sourcing order (lib/stage-run.sh ahead of
+# lib/approver.sh, both ahead of any stage launch) already guarantees the one
+# function this file does call is defined by the time either reads it for
+# real.
+# shellcheck source=lib/credit-refusal.sh
+. "$SCRIPT_DIR/lib/credit-refusal.sh"
 # approver_escalation_retire wraps its own close comment in the same
 # header/marker envelope every other comment this system posts carries
 # (component 3f) — agent-cycle.sh sources this file too.
@@ -587,6 +598,33 @@ assert_not_contains "no recent close: no \"why it's back\" section" \
   "Why this is back" "$(esc_body)"
 RECENT_CLOSE=""
 
+# --- approver_escalate: a recorded credits refusal replaces the guess ------
+# (issue #3034) agent-ops#2952's own "could not resolve the disagreement"
+# wording was exactly this misdiagnosis for an adjudication engagement that
+# was never actually run — killed before it reached a verdict because its own
+# critical-tier model was refused for usage credits. The default condition
+# now checks `model` (ambient, same as the real call site inside
+# run_approver_stage) against the union log before falling back to the guess.
+model="claude-fable-5"
+jq -nc --arg ts "$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)" \
+  '{ts: $ts, event: "stage-end", stage: "approver", model: "claude-fable-5",
+    lane: "subscription", kill_reason: "credits-required"}' > "$union_log"
+run_escalate ""
+assert_contains "a recorded credits refusal for \$model replaces the generic guess" \
+  "has been refused for usage credits on this account since" "$(esc_why)"
+assert_eq "  ... and no longer claims the adjudication could not resolve it" "no" \
+  "$([[ "$(esc_why)" == *"could not resolve the disagreement"* ]] && printf 'yes' || printf 'no')"
+assert_eq "  ... while keeping the standing \"could not settle\" title unchanged" \
+  "Approver adjudication could not settle $URL" "$(cat "$esc_dir/title")"
+unset model
+: > "$union_log"
+
+# An unrefused model (or no model at all) keeps the original guess —
+# confirms the check above is additive, not a replacement of the default.
+run_escalate ""
+assert_contains "no recorded refusal: the original guess still fires" \
+  "could not resolve the disagreement on its own" "$(esc_why)"
+
 # --- the requirement 8c re-filing guard (agent-ops#779, decided on #784) -----
 # The identical guard requirement 8f applies to open_question_escalate
 # (test/open-question-adjudication.test.sh), reusing the same two pure
@@ -759,6 +797,58 @@ ar_reset "$(jq -nc --arg body 'Item: `pr-77-approver-adjudication` · pull reque
 approver_escalation_retire "$AR_URL" land "abc123"
 assert_eq "an escalation a human reopened is left alone" "0" "$(ar_closes_count)"
 assert_eq "  ... and logs nothing" "0" "${#events[@]}"
+
+# --- _approver_unreviewed_escalate: a recorded credits refusal replaces ---
+#     the generic "verdict's own GitHub write keeps failing" guess too ------
+# (issue #3034) The restale sweep's own unreviewed-escalation filer guesses
+# the same way approver_escalate's default condition did — and for the same
+# reason: a recovery engagement at a credit-refused critical-tier model is
+# killed before it ever reaches a verdict, so there is never a GitHub write
+# to have failed in the first place. Exercised directly, the real
+# implementation rather than the stub test/approver-restale-sweep.test.sh
+# installs for its own, unrelated assertions.
+uru_dir="$tmp_dir/unreviewed-escalate"
+mkdir -p "$uru_dir"
+cycle_dir="$uru_dir"
+cycle_id="test-cycle"
+node_name="test-node"
+enabler_escalation_label="escalation"
+approver_restale_escalate_after_hours=24
+events=()
+create_escalation_issue() {
+  printf '%s\n' "$4" > "$uru_dir/title"
+  printf '11\thttps://github.com/acme/widgets/issues/11'
+}
+UR_URL="https://github.com/acme/widgets/pull/77"
+uru_first_engaged="$(date -u -d '-30 hours' +%Y-%m-%dT%H:%M:%SZ)"
+
+# No recorded refusal at all: the original generic guess fires, unchanged.
+unset approver_model_critical
+: > "$union_log"
+_approver_unreviewed_escalate "acme/widgets" "$UR_URL" 77 "pr-77-approver-unreviewed-abc" "$uru_first_engaged"
+assert_contains "no recorded refusal: the unreviewed filer's original guess still fires" \
+  "most likely the verdict's own GitHub write keeps failing" \
+  "$(cat "$uru_dir/approver-unreviewed-escalation-77.md")"
+
+# approver_model_critical has a recorded credits refusal: the body names it
+# instead of guessing at a failed write.
+approver_model_critical="claude-fable-5"
+jq -nc --arg ts "$(date -u -d '-6 hours' +%Y-%m-%dT%H:%M:%SZ)" \
+  '{ts: $ts, event: "stage-end", stage: "approver", model: "claude-fable-5",
+    lane: "subscription", kill_reason: "credits-required"}' > "$union_log"
+_approver_unreviewed_escalate "acme/widgets" "$UR_URL" 77 "pr-77-approver-unreviewed-def" "$uru_first_engaged"
+assert_contains "a recorded refusal of the Approver's own critical-tier model replaces the guess" \
+  "claude-fable-5\`, the Approver's own critical tier, has been refused for usage credits" \
+  "$(cat "$uru_dir/approver-unreviewed-escalation-77.md")"
+assert_eq "  ... and no longer blames a failed GitHub write" "no" \
+  "$([[ "$(cat "$uru_dir/approver-unreviewed-escalation-77.md")" == *"verdict's own GitHub write keeps failing"* ]] \
+     && printf 'yes' || printf 'no')"
+assert_eq "  ... while the issue title is unaffected" \
+  "Ready pull request $UR_URL has no Approver review, and recovery engagements are not producing one" \
+  "$(cat "$uru_dir/title")"
+
+unset approver_model_critical
+: > "$union_log"
 
 # --- Survives the caller's shell options ---------------------------------------
 # agent-cycle.sh runs under `set -euo pipefail`; every call site captures
