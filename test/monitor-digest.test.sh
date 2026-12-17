@@ -280,6 +280,10 @@ cat > "$state/.stage-health.json" <<'EOF'
  "stages":{"coordinator":{"verdict":"ok","last_success":"2026-09-11T10:00:00Z","consecutive_failures":0,"last_detail":null},
            "implementer":{"verdict":"failing","last_success":null,"consecutive_failures":4,"last_detail":"clone refused","last_failure":"2026-09-10T08:00:00Z"}}}
 EOF
+cat > "$state/.review-stage-health.json" <<'EOF'
+{"computed_at":"2026-09-11T11:05:00Z","threshold":3,"idle_after_hours":48,
+ "stages":{"project-reviewer":{"verdict":"failing","last_success":"2026-09-10T20:00:00Z","consecutive_failures":4,"last_detail":"reviewer returned no usable completion"}}}
+EOF
 cat > "$state/.doctor-status.json" <<'EOF'
 {"timestamp":"2026-09-11T11:30:00Z","verdict":"warn","fails":[],"warns":["one warning"]}
 EOF
@@ -304,11 +308,15 @@ assert_eq "every node in the fleet gets a row" "3" "$(jq 'length' <<<"$nodes")"
 assert_eq "self sorts first" "n1" "$(jq -r '.[0].node' <<<"$nodes")"
 assert_eq "self's own stage health comes from the file its heartbeat is folded from" \
   "failing" "$(jq -r '.[0].stage_health.stages.implementer.verdict' <<<"$nodes")"
+assert_eq "self's own review-pipeline stage health comes from its own file too (agent-ops#3033)" \
+  "failing" "$(jq -r '.[0].review_stage_health.stages["project-reviewer"].verdict' <<<"$nodes")"
 assert_eq "self's doctor verdict travels too" "warn" "$(jq -r '.[0].doctor.verdict' <<<"$nodes")"
 assert_eq "a peer's verdicts come from its own heartbeat, never derived here" \
   "drift" "$(jq -r '.[] | select(.node == "n2") | .compose.verdict' <<<"$nodes")"
 assert_eq "a peer's own stage health travels with it" \
   "failing" "$(jq -r '.[] | select(.node == "n2") | .stage_health.stages.reviewer.verdict' <<<"$nodes")"
+assert_eq "a node with no review_stage_health in its own heartbeat reads null rather than vanishing" \
+  "null" "$(jq -r '.[] | select(.node == "n2") | .review_stage_health' <<<"$nodes")"
 assert_eq "a node's host-facts record is carried whole" \
   "kubernetes" "$(jq -r '.[] | select(.node == "n2") | .host.driver' <<<"$nodes")"
 assert_eq "a node with no host-facts record reads null rather than vanishing" \
@@ -427,13 +435,15 @@ assert_contains "no STUCK_JSON argument: the stuck-evaluations section renders _
   $'## Stuck pager evaluations\n\n_none_' "$rendered"
 assert_contains "the node table names a failing stage" "implementer" "$rendered"
 assert_contains "and carries that stage's own detail, not just its name" \
-  "implementer (clone refused" "$rendered"
+  "implementer (4 consecutive: clone refused" "$rendered"
 assert_contains "issue #2547: a failing stage carrying last_failure names when its streak last failed" \
-  "implementer (clone refused, last failed 2026-09-10T08:00:00Z)" "$rendered"
+  "implementer (4 consecutive: clone refused, last failed 2026-09-10T08:00:00Z)" "$rendered"
 assert_contains "a failing stage with no last_detail falls back to an explicit label" \
-  "reviewer (no detail)" "$rendered"
+  "reviewer (3 consecutive: no detail)" "$rendered"
 assert_lacks "  ... and with no last_failure in its heartbeat, no 'last failed' suffix is added" \
-  "reviewer (no detail, last failed" "$rendered"
+  "reviewer (3 consecutive: no detail, last failed" "$rendered"
+assert_contains "agent-ops#3033: self's failing project-reviewer heartbeat (review_stage_health) is triageable from this table alone" \
+  "project-reviewer (4 consecutive: reviewer returned no usable completion)" "$rendered"
 assert_contains "the gotcha sections are present at rung 0" "## Known signatures" "$rendered"
 assert_contains "a real row of the implementation spec's Gotchas table reaches the digest" \
   "A \`--json\` field that is cheap to type and expensive to fetch" "$rendered"
@@ -549,6 +559,9 @@ assert_contains "while the event counts it was protecting are still there" \
 escaped_nodes='[{"node":"n4","self":false,"ts":"2026-09-11T12:00:00Z","role":"active",
   "stage_health":{"stages":{"builder":{"verdict":"failing",
     "last_detail":"line one | line two\nline three"}}},
+  "updater":null,"compose":null,"image":null,"mirror":null,"doctor":null,"host":null},
+ {"node":"n5","self":false,"ts":"2026-09-11T12:00:00Z","role":"active",
+  "stage_health":null,"review_stage_health":null,
   "updater":null,"compose":null,"image":null,"mirror":null,"doctor":null,"host":null}]'
 escaped_digest="$(monitor_digest_build \
   "$(jq -nc '{from:"f",to:"t",hours:24,node:"n1"}')" '[]' '{}' "$escaped_nodes" '{}' '{}' '[]' '[]')"
@@ -557,7 +570,9 @@ escaped_rendered="$(cat "$tmp_dir/escaped.md")"
 assert_eq "the nodes table still has exactly one header separator row" \
   "1" "$(grep -c '^|---|---|---|---|---|---|---|---|---|---|---|$' <<<"$escaped_rendered")"
 assert_contains "a pipe inside last_detail is escaped rather than splitting the cell" \
-  'builder (line one \\| line two line three)' "$escaped_rendered"
+  'builder (? consecutive: line one \\| line two line three)' "$escaped_rendered"
+assert_contains "agent-ops#3033: a node with no review_stage_health data renders exactly as today — no spurious cell content" \
+  '| `n5` | false | 2026-09-11T12:00:00Z | active | — |' "$escaped_rendered"
 
 printf '\n'
 if (( failures )); then
