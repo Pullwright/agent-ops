@@ -207,16 +207,20 @@ assert_eq "...naming the (model, lane) item ref create_escalation_issue dedups o
   "credit-refusal:claude-fable-5:subscription" "$(cat "$calls_dir/create-escalation-issue.item-ref")"
 assert_eq "...under the escalation label" \
   "escalation" "$(cat "$calls_dir/create-escalation-issue.label")"
+# shellcheck disable=SC2016  # $1 is the child bash -c's own positional parameter, not this shell's.
 assert_true "...naming the model and lane in the title" \
   bash -c '[[ "$1" == *"claude-fable-5"* && "$1" == *"subscription"* ]]' _ \
   "$(cat "$calls_dir/create-escalation-issue.title")"
 assert_eq "...and the filing is logged" \
   "credit-refusal-escalated" "$log_event_last_name"
+# shellcheck disable=SC2016  # $1 is the child bash -c's own positional parameter, not this shell's.
 assert_true "...naming the model in the logged event" \
   bash -c '[[ "$1" == *"claude-fable-5"* ]]' _ "$log_event_last_payload"
 body_file="$(find "$cycle_dir" -name 'credit-refusal-*.md' | head -n1)"
+# shellcheck disable=SC2016  # $1 is the child bash -c's own positional parameter, not this shell's.
 assert_true "...and the body file names both remedies" \
   bash -c '[[ -f "$1" ]] && grep -q "buy usage credits" "$1" && grep -q "reconfigure" "$1"' _ "$body_file"
+# shellcheck disable=SC2016  # $1 is the child bash -c's own positional parameter, not this shell's.
 assert_true "...and names the Approver's own critical tier as a user of this model" \
   bash -c '[[ -f "$1" ]] && grep -q "approver_model_critical" "$1"' _ "$body_file"
 

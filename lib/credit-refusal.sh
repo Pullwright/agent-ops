@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2154,SC2034  # this file's functions read the cycle's own globals (crash_loop_repo, enabler_assignee, enabler_escalation_label, cycle_dir, cycle_id, node_name) — assigned by agent-cycle.sh, which sources every lib/*.sh file into one process (#771), never locally.
 #
 # lib/credit-refusal.sh — telling a model-scoped usage-credit refusal apart
 # from an ordinary account-wide rate limit (issue #3034).
@@ -161,11 +162,15 @@ credit_refusal_on_detect() {
   local body_file="${cycle_dir:-${TMPDIR:-/tmp}}/credit-refusal-${model//[^A-Za-z0-9._-]/-}-${lane_label}.md"
   {
     printf '## This account has no usage credits left for one model\n\n'
+    # shellcheck disable=SC2016  # the backticks are literal Markdown, not command substitution.
     printf -- '- model: `%s`\n- lane: `%s`\n- first refused: `%s`\n\n' \
       "$model" "$lane_label" "$first_seen"
+    # shellcheck disable=SC2016  # the backticks are literal Markdown, not command substitution.
     printf 'The API refuses every request against this model with `credits_required`/`model_requires_usage_credits` — the current subscription plan needs purchased usage credits to run it, and they are exhausted. Every other model on this account keeps working; this is scoped to the one model named above, not the whole account.\n\n'
     printf '## What uses this model\n\n%s\n\n' "$used_by_text"
+    # shellcheck disable=SC2016  # the backtick around credit_refusal_retry_interval_hours is literal Markdown, not command substitution.
     printf '## What to do\n\nEither buy usage credits for this account, or reconfigure the stage(s) above onto a model the current plan already covers. Either answer retires this escalation; until then the pipeline keeps retrying this model only once every `credit_refusal_retry_interval_hours`, not every cycle.\n\n'
+    # shellcheck disable=SC2016  # the backtick around %s is literal Markdown, and $cycle_id/$node_name are interpolated by the outer double quotes below, not this printf's own single-quoted format string.
     printf -- '---\nItem: `%s` · raised by the Script (issue #3034)%s%s\n' \
       "$item_ref" \
       "${cycle_id:+ · cycle \`$cycle_id\`}" \
