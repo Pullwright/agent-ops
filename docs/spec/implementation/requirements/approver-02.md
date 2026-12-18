@@ -19,7 +19,10 @@
     source time which invariants exist. EVAL_FN is a pure function, `EVAL_FN
     FLEET_NODES_JSON UNION_LOG_FILE`, printing one line — `{firing,
     evidence}`, plus an optional `nodes` array the dashboard's own node-card
-    badge reads — with one documented exception (`page-outlived-item`,
+    badge reads and an optional `repos` array naming the repositories this
+    firing's own evidence is scoped to (agent-ops#3004, folded into the
+    dedup item reference below) — with one documented exception
+    (`page-outlived-item`,
     below) that reads GitHub directly rather than a replicated fact, since
     an issue's own terminal state is not something any heartbeat carries.
     UNION_LOG_FILE is the union reduced to the event types the key's
@@ -88,7 +91,8 @@
 
     `pager_file`/`pager_close` are the filing and auto-close primitives.
     Every firing invariant that reaches the hysteresis threshold gets one
-    issue per key, in `pager_repo` (empty falls back to `crash_loop_repo`;
+    issue per key — one per key *and* firing repo set, for an invariant whose
+    verdict names `repos` (below) — in `pager_repo` (empty falls back to `crash_loop_repo`;
     both empty disables filing — invariants still evaluate and `pager_file`
     still logs `pager-fired`, with `issue_number`/`issue_url` null, so the
     transition still reaches the dashboard and the key can still return to
@@ -106,6 +110,39 @@
     requirement 36a's backtick-delimited token, these bodies carrying a
     `ref: <item>` footer of their own rather than an `` Item: `<item>` ``
     one.
+
+    An invariant whose verdict names `repos` has that set folded into the
+    reference — `pager:<key>:<repo>[+<repo>…]`, the repositories deduplicated,
+    sorted and `+`-joined by `_pager_evaluate_one`, which also hands it to a
+    `pipeline-act` remedy as `PAGER_REMEDY_REPO_SCOPE` (the same documented-
+    exception convention `PAGER_REMEDY_REPO` uses) so a remedy filing an
+    issue of its own keys it the same way (`pager_remedy_landing_never_armed`'s
+    `pager-reader:<key>:<repo-scope>`). A fire naming a disjoint repo set
+    therefore opens its own page rather than reusing the one the bare key
+    already has open for an unrelated repository's occurrence — agent-ops#3004,
+    where an open `landing-never-armed` page showed one repository's 19
+    `arm-failed` refusals while the `pager-fired` event logged against that
+    same issue two days later carried another repository's 84, almost all
+    `dequeued-actionable`. An invariant naming no `repos` (every other one
+    shipped) keys on the bare reference, and `_pager_page_key`'s own
+    `[A-Za-z0-9-]+` class stops at the separating colon, so a scoped
+    reference still yields the key `page-outlived-item` matches against the
+    registry rather than reading as orphaned. `pager_close`'s own search
+    stays on the bare reference, which a scoped page's footer contains, so a
+    page of either shape is found when the key clears.
+
+    A dedup hit — the page for this key and repo scope is already open —
+    refreshes that page rather than leaving it showing whichever evidence
+    first created it (agent-ops#3004's second half): the current title is
+    read back and, where this firing's own `Pager: <key> (<evidence>)`
+    differs from it, edited to it with a comment naming the newer evidence
+    posted alongside (`_pager_refresh_issue_evidence`, for every invariant
+    reusing the primitive, not `landing-never-armed` alone). An unchanged
+    title refreshes nothing, and the whole refresh is best-effort on the same
+    terms as every other `gh` call here: a read or write that fails must not
+    fail the fire it is only annotating. Neither the hit nor the refresh
+    revisits the existing issue's own `Priority:` band (requirement 1's own
+    shared guide sets it once, at filing).
 
     The label is *ensured* in `pager_repo` on the create path, and only
     there, exactly as `create_escalation_issue` does it (requirement 6a's
@@ -749,7 +786,11 @@
       files a `pw::type:tech-debt` issue against this pipeline's own
       repository (the reader, `lib/landing.sh`, lives here, never in a
       target repo), naming the histogram and, on the same condition as the
-      evidence, the #718 diagnosis, on `verdict-unanimous`'s own terms.
+      evidence, the #718 diagnosis, on `verdict-unanimous`'s own terms. This
+      is the one invariant whose verdict names `repos` — exactly the
+      repositories the evidence above names, sorted — so both its page and
+      that remedy's own tech-debt issue key on the repo-scoped item reference
+      rather than the bare key (agent-ops#3004).
     - **`landing-refused-unknown`** (pipeline-act). Fires when
       `landing-refused` events of class `unknown` (`lib/landing.sh`'s own
       `unknown:<reason>` vocabulary — the fail-closed answer

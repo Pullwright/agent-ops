@@ -9,7 +9,8 @@
 # PAGER_REMEDY_CYCLE, and agent-ops#1280's PAGER_EVAL_REPOS_JSON/PAGER_EVAL_
 # PR_LABEL/PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS/PAGER_EVAL_
 # LANDING_ARMED_WITHIN_DAYS, and agent-ops#3047's PAGER_EVAL_VOID_RETIREMENT_
-# STALL_HOURS, are set here for a dynamically-invoked EVAL_FN/
+# STALL_HOURS, and agent-ops#3004's PAGER_REMEDY_REPO_SCOPE,
+# are set here for a dynamically-invoked EVAL_FN/
 # remedy function to read (see this file's own header) — real, load-bearing
 # reads this tool cannot see across an indirect call by name.
 # SC2016: every backtick inside a single-quoted printf format string below is
