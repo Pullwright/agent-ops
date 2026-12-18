@@ -219,15 +219,34 @@ _latest_unresolved() {
 # block recorded under a slug in that repo's `previous_slugs`, leaving
 # requirement 18a's re-read-suppression marker unable to cover a renamed
 # block.
+#
+# A block carrying `kind: "usage-limit-expiring"` (agent-ops#2993,
+# `handle_stage_failure`'s own usage-limit refusal case) additionally expires
+# itself the moment its own `resume_at` is no longer in the future — no
+# `unblocked` event required. That condition needs no Co-Ordinator or Enabler
+# judgement at all: the account that refused the stage answers again on its
+# own, at a time the refusal itself already named or estimated, so the block
+# must not outlive it waiting for an engagement to notice the obvious. A
+# `resume_at` that fails to parse is treated as still in force — this is the
+# one case a malformed record must fail closed, not open, since the
+# alternative is silently dropping a block that may still be real. `now` is
+# jq's own wall-clock read at evaluation time, matching every other reader
+# of `resume_at` in this codebase (`limit_sanitize_resume_at`'s own
+# `resume_at > now` gate).
 BLOCKED_ITEMS_EVENTS="attempt-failed unblocked recheck-clean"
 # shellcheck disable=SC2016  # jq's $b/$rechecks/$aliases, not the shell's.
 BLOCKED_ITEMS_JQ='
   def canon_repo($r): ($aliases[$r] // $r);
   def latest_unresolved($set; $clear): '"$LATEST_UNRESOLVED_JQ"';
+  def usage_limit_expired:
+    (.kind // "") == "usage-limit-expiring"
+    and ((.resume_at // "") != "")
+    and ((try (.resume_at | fromdateiso8601) catch null) as $r | $r != null and $r <= now);
   . as $all
   | ($all | latest_unresolved("attempt-failed"; "unblocked")) as $blocked
   | ([ $all[] | select(.event == "recheck-clean" and (.item // "") != "") ]) as $rechecks
   | $blocked
+  | map(select(usage_limit_expired | not))
   | map(. as $b
         | ($rechecks
            | map(select(.item == $b.item
@@ -241,11 +260,16 @@ BLOCKED_ITEMS_JQ='
 # blocked_items [LOG_FILE] [ALIASES_JSON]
 # Print, as a JSON array, the most recent attempt-failed event for every item
 # with no later unblocked event — the items a Co-Ordinator must skip *for now*,
-# and may clear itself once the impediment has demonstrably gone. Each entry
-# additionally carries `recheck_clean_ts` when a `recheck-clean` marker exists
-# for it (requirement 18a) — the newest such ts, for the Co-Ordinator to
-# compare a blocked GitHub issue's `updated_at` against alongside the block's
-# own `ts`. Reads LOG_FILE, or stdin if it is omitted or "-".
+# and may clear itself once the impediment has demonstrably gone — except a
+# `kind: "usage-limit-expiring"` block (agent-ops#2993) whose own `resume_at`
+# has passed, which this function drops unconditionally rather than report:
+# that block's own condition clears itself, and reporting it past its own
+# reset time would describe an impediment that is already gone. Each
+# surviving entry additionally carries `recheck_clean_ts` when a
+# `recheck-clean` marker exists for it (requirement 18a) — the newest such
+# ts, for the Co-Ordinator to compare a blocked GitHub issue's `updated_at`
+# against alongside the block's own `ts`. Reads LOG_FILE, or stdin if it is
+# omitted or "-".
 #
 # ALIASES_JSON (issue #2064, extended by #2359) is threaded into
 # `BLOCKED_ITEMS_JQ`'s own `latest_unresolved`, so an `unblocked` logged under
@@ -1357,6 +1381,14 @@ ENABLER_ELIGIBLE_JQ='
   ($all | ('"$OPEN_BLOCKED_JQ"')) as $blocked
   | [ $blocked[]
       | . as $b
+      # Agent-ops#2993: a `usage-limit-expiring` block (one that reaches here
+      # at all has not yet passed its own `resume_at` — `BLOCKED_ITEMS_JQ`
+      # already dropped it otherwise) never becomes Enabler-eligible on its
+      # own account. Its condition needs no judgement and clears itself the
+      # moment the account answers again; escalating it on a coordinator-cycle
+      # threshold would spend an Enabler engagement on exactly the condition
+      # this block exists to avoid spending one on.
+      | select(($b.kind // "") != "usage-limit-expiring")
       | ([ $all[]
            | select(.event == "escalated" and same_item($b)
                     and ((.issue_number // "") | tostring | test("^[0-9]+$"))) ]
