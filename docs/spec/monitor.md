@@ -86,7 +86,10 @@ budget (M12), the dedup (M13) and the provenance line (M11) bound it.
   already claimed.
 - **One shared quota signal.** A `limit-hit` event is written to the *shared*
   `log.jsonl` in the same shape (M3.1/M18), so a usage-limit hit in any
-  pipeline stands all three down, and the dashboard shows it. Every other
+  pipeline stands all three down, and the dashboard shows it. A
+  `credits-required` kill is not one: it refuses one model, not the account,
+  so this pipeline's `detect_and_log_limit_hit` excludes it exactly as the
+  implementation pipeline's does (issue #3034). Every other
   monitor event goes to this pipeline's own stream (M18).
 - **It never runs as a stage of `agent-cycle.sh`**, never writes a label the
   Co-Ordinator keys on, and never edits `config.json` (M1).

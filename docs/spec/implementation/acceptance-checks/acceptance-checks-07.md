@@ -303,7 +303,10 @@
    select-limit-hit.test.sh` passes: `detect_and_log_limit_hit` reports
    failure and logs no `limit-hit` and no fleet-wide publish at all for
    either `credits-required` or `credits-required-standdown`, never reading
-   the kill's own `rate_limit_info` as an account-wide stand-down.
+   the kill's own `rate_limit_info` as an account-wide stand-down — and the
+   function's other two copies, `review-cycle.sh`'s and `monitor-cycle.sh`'s,
+   each carry the same guard, read structurally out of the file since those
+   two are not reachable from this test's own process.
    `test/approver.test.sh` passes: `approver_escalate`'s unparseable/failed-
    verdict condition and `_approver_unreviewed_escalate` each name a recorded
    credits refusal of the relevant critical-tier model in place of their own

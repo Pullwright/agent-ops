@@ -201,6 +201,27 @@ assert_eq "...and logs no limit-hit event either" "" "$(last_limit_hit_event)"
 
 unset stage_kill_reason
 
+# --- All three copies of the function carry the same guard -------------------
+# `detect_and_log_limit_hit` exists three times — here in
+# lib/candidate-select.sh, and again in review-cycle.sh and monitor-cycle.sh,
+# each near-verbatim and each publishing the *shared* stand-down through
+# `log_shared_limit_hit`. The exercised assertions above reach only this
+# copy, so a guard added to one and forgotten in the others would leave two
+# pipelines freezing the whole provider over one model's exhausted credits
+# with nothing failing. These read the other two structurally, the same way
+# acceptance check 9's own `grep -c detect_and_log_limit_hit agent-cycle.sh`
+# reads its single-definition invariant.
+guard_in_copy() {  # <file>
+  awk '/^detect_and_log_limit_hit\(\) \{/ { inside = 1 }
+       inside { print }
+       inside && /^\}/ { exit }' "$1" \
+    | grep -c 'credits-required-standdown' || true
+}
+for copy in review-cycle.sh monitor-cycle.sh; do
+  assert_eq "$copy's own copy of detect_and_log_limit_hit guards the credits-required kills" \
+    "1" "$(guard_in_copy "$SCRIPT_DIR/$copy")"
+done
+
 rm -rf "$work_dir"
 rm -f "$log_file"
 

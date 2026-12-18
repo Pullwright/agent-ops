@@ -488,6 +488,13 @@ log_shared_limit_hit() {
 # a usage-limit / spend-cap phrase; 1 otherwise.
 detect_and_log_limit_hit() {
   local out_file="$1" text resume_at class reset_known
+  # Issue #3034: a `credits-required`(-standdown) kill is a refusal of one
+  # *model*, never of the account — see lib/candidate-select.sh's copy of
+  # this guard for why it must come ahead of the structured branch below,
+  # whose own `rate_limit_info` would otherwise freeze the whole provider
+  # over a refusal every other model on the account is untouched by.
+  [[ "${stage_kill_reason:-}" != "credits-required" && "${stage_kill_reason:-}" != "credits-required-standdown" ]] \
+    || return 1
   # The structured record first, on the same reasoning agent-cycle.sh gives at
   # its copy of this: it states a real reset time, and it is the only source
   # that exists at all for a stage stopped the moment the account refused —
