@@ -1811,6 +1811,12 @@ pager_remedy_digest_truncated() {
 # unconditionally on a histogram made entirely of deterministic classes puts
 # a false diagnosis into the remedy's own tech-debt issue (the #1352
 # complaint, fixed here mechanically rather than narrated).
+#
+# The verdict's own `repos` field (agent-ops#3004) names exactly the $hits
+# repos below, sorted — `_pager_evaluate_one`'s opt-in convention (see
+# `pager_file`'s own REPO_SCOPE paragraph) for folding a repo-scoped
+# invariant's firing repo(s) into its dedup item, so a fire naming a
+# disjoint repo set never reuses another repo's already-open tracking issue.
 pager_eval_landing_never_armed() {
   local _fleet_nodes_json="$1" union_log_file="$2"
   local repos_json="${PAGER_EVAL_REPOS_JSON:-}" days="${PAGER_EVAL_LANDING_ARMED_WITHIN_DAYS:-}"
@@ -1857,7 +1863,7 @@ pager_eval_landing_never_armed() {
              histogram: ($hist | map("\(.class): \(.count)") | join(", "))}
         ] ) as $hits
     | if ($hits | length) == 0 then {firing: false}
-      else {firing: true, nodes: [],
+      else {firing: true, nodes: [], repos: ($hits | map(.repo) | sort),
             evidence: ("at merge_autonomy agent-merges-routine or above with zero landing-armed events in the trailing "
               + ($days | tostring) + " day(s) despite landing-refused activity"
               + (if ($hits | any(.has_unknown)) then " (the #718 signature)" else "" end) + ", on "
@@ -1883,10 +1889,17 @@ pager_eval_landing_never_armed() {
 # reached `critical`, …) gets the histogram and nothing more: a human still
 # has everything needed to start from the right gate, without a false claim
 # about which one actually failed.
+#
+# KEY's own item reference folds in PAGER_REMEDY_REPO_SCOPE (agent-ops#3004,
+# `pager_file`'s own REPO_SCOPE paragraph) exactly as `pager_file`'s own
+# `item` does, for the identical reason: without it, a later fire naming a
+# disjoint repo set would dedup onto whichever repository's tech-debt issue
+# this function already has open for KEY, rather than filing its own.
 pager_remedy_landing_never_armed() {
-  local key="$1" evidence="$2" repo="${PAGER_REMEDY_REPO:-}"
+  local key="$1" evidence="$2" repo="${PAGER_REMEDY_REPO:-}" repo_scope="${PAGER_REMEDY_REPO_SCOPE:-}"
   [[ -n "$repo" ]] || { printf 'no pager_repo configured — could not file the tech-debt issue'; return 1; }
   local item="pager-reader:$key" body_file created number
+  [[ -n "$repo_scope" ]] && item="pager-reader:$key:$repo_scope"
   body_file="$(mktemp)"
   {
     printf 'A fleet-wide invariant fired: a repository configured at merge_autonomy agent-merges-routine or above armed no landing in pager_landing_armed_within_days despite refusal activity.\n\n'
