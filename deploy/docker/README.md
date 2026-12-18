@@ -168,20 +168,30 @@ ceilings (D14)" comment, and the "Resource ceilings" section of
 `.env.example`) are tuned for the 6 GiB WSL2 VM they were measured on,
 running two nodes side by side — a host materially smaller than that, such
 as the ~1.87 GiB / 2 vCPU tier `poetic-1` and `poetic-2` run on, declares
-more memory and CPU across its containers than it physically has, which
-`scripts/doctor.sh`'s host-budget check reports as a `[warn]` (negative
-`budget.mem_headroom_bytes`/`cpu_headroom_nanos` in
-`docs/reference/host-facts-schema.md`).
+more memory and CPU across its containers than it physically has.
+`scripts/doctor.sh`'s host-budget check reports this as a `[warn]` when the
+declared sum plus its configured reserve
+(`host_budget_reserved_memory_bytes`/`_cpus`, `config.schema.json`) exceeds
+the host's own totals — not simply whenever
+`budget.mem_headroom_bytes`/`cpu_headroom_nanos`
+(`docs/reference/host-facts-schema.md`) reads negative, since the reserve can
+turn a positive headroom into `over` too.
 
 `deploy/docker/.env.poetic-tier.example` is a ready-to-append override for
 that tier — `cat .env.poetic-tier.example >> .env` after step 2 above, before
-the first `docker compose up -d` — sizing the same ten services' declared
-sum at roughly 1.4 GiB and just under 2.0 CPUs instead. Read its own header
-comment before applying it: shrinking a ceiling does not shrink what a
-container actually asks for, so watch for exit 137 ([When it
-misbehaves](#when-it-misbehaves)) afterwards and raise
-`AGENT_OPS_SCHEDULER_MEMORY` specifically if it shows up, rather than
-reverting the rest of the file.
+the first `docker compose up -d` — sizing this project's own ten services'
+declared sum at roughly 1.2 GiB and 1.95 CPUs instead of the WSL2
+reference's ~4.25 GiB / 8.0. Read its own header comment before applying
+it: shrinking a ceiling does not shrink what a container actually asks for,
+so watch for exit 137 ([When it misbehaves](#when-it-misbehaves)) afterwards
+and raise `AGENT_OPS_SCHEDULER_MEMORY` specifically if it shows up, rather
+than reverting the rest of the file. It also does not, by itself, clear the
+`[warn]` on poetic-1/poetic-2: the check sums every running container the
+host's Docker socket sees, not only this project's, and these two hosts
+also run a sibling Compose project's own containers (the shared-watchtower
+cross-project load agent-ops#1944 documents) that this file cannot shrink —
+see the template's own header comment for the arithmetic, and
+agent-ops#3134 for what is left of the `[warn]` once this file is applied.
 
 The complementary, host-level alternative — setting `memory.high` on the
 scheduler's parent cgroup directly, rather than (or alongside) its
