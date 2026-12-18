@@ -3123,6 +3123,13 @@
       "file": "docs/spec/implementation/requirements/the-script-06.md",
       "title": "Dequeued-PR pre-fetch (TD-PPagop-26081409, issue #374)."
     },
+    "IMPL 3aa": {
+      "kind": "impl",
+      "label": "3aa",
+      "anchor": "impl-3aa",
+      "file": "docs/spec/implementation/requirements/the-script-06.md",
+      "title": "Red-head pre-fetch (issue #3048)."
+    },
     "IMPL 3j": {
       "kind": "impl",
       "label": "3j",

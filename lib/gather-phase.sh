@@ -65,16 +65,19 @@ run_pending_decision_acts
 # --- 2.2a Back-pressure, decided (requirement 2.2a) ---
 # Deferred from step 2.2 until the sources were gathered. Back-pressure's stated
 # purpose is to throttle new work and stop the landing gate silting up — and the
-# four *finishing* sources do neither: `review-feedback` answers a review the
+# five *finishing* sources do neither: `review-feedback` answers a review the
 # human has already written, `merge-conflicts` rebases a ready PR that is
 # waiting to land, `dequeued` fixes the merge-group checks failure that got a
-# ready PR of ours removed from the merge queue, and `abandoned-drafts`
+# ready PR of ours removed from the merge queue, `red-heads` fixes a required
+# check failure on a ready PR of ours after its own review round was already
+# answered, and `abandoned-drafts`
 # carries a stalled draft this system started to completion. All are the
 # activity that *un*-silts the gate — indeed an abandoned draft is itself
 # occupying one of the very back-pressure slots the cap is counting, and a
-# conflicted or dequeued PR is one nothing can land to free a slot until it
+# conflicted, dequeued or red-headed PR is one nothing can land to free a slot
+# until it
 # is fixed. So when back-pressure trips we do not stand down if
-# any has work waiting; we restrict every repo's source list to those four.
+# any has work waiting; we restrict every repo's source list to those five.
 #
 # No new prompt machinery is needed for that, and deliberately so: the
 # Co-Ordinator is already told the runtime input's `sources` are authoritative
@@ -84,14 +87,18 @@ run_pending_decision_acts
 # The system still cannot open a new PR while the gate is full; it can only
 # finish what is already in it.
 #
-# "a conflicted or dequeued PR is one nothing can land to free a slot until
-# it is fixed" above claims those two already hold a slot requirement
+# "a conflicted, dequeued or red-headed PR is one nothing can land to free a
+# slot until it is fixed" above claims those three already hold a slot
+# requirement
 # 2.2's own count counts — but that count was taken before this cycle's
-# merge-conflict and dequeued candidates were gathered (they arrive only
+# merge-conflict, dequeued and red-heads candidates were gathered (they
+# arrive only
 # once ordered_repos_json's sources are populated, in step 3), and neither
 # gatherer's candidate rule reads `reviewDecision` at all
-# (scripts/gather-merge-conflicts.sh, scripts/gather-dequeued.sh) — so a
-# conflicted or dequeued PR that is not *also* `CHANGES_REQUESTED` passed
+# (scripts/gather-merge-conflicts.sh, scripts/gather-dequeued.sh,
+# scripts/gather-red-heads.sh) — so a
+# conflicted, dequeued or red-headed PR that is not *also*
+# `CHANGES_REQUESTED` passed
 # through 2.2's count exactly like an ordinary human-queue PR. For `dequeued`
 # it is not even a coincidence: a PR only reaches the merge queue after
 # approval, so its `reviewDecision` is `APPROVED` by construction. Fold in,
@@ -99,11 +106,12 @@ run_pending_decision_acts
 # held — does not already hold, so the trip decision made at this site
 # actually reflects every slot that source occupies, not just the ones that
 # happened to also be `CHANGES_REQUESTED`. `ordered_repos_json` already
-# carries this cycle's `merge_conflicts`/`dequeued` candidates (gathered
+# carries this cycle's `merge_conflicts`/`dequeued`/`red_heads` candidates
+# (gathered
 # above, in step 3) whether or not back-pressure ends up tripped, so this
 # runs unconditionally rather than only inside the `if` below.
 finishing_extra_prs_json="$(jq -c --argjson counted "$counted_prs_json" '
-    [.[] | . as $repo | (($repo.merge_conflicts // [])[], ($repo.dequeued // [])[]) | {slug: $repo.slug, number}]
+    [.[] | . as $repo | (($repo.merge_conflicts // [])[], ($repo.dequeued // [])[], ($repo.red_heads // [])[]) | {slug: $repo.slug, number}]
     | unique_by([.slug, .number])
     | map(select(.number as $n | ($counted[.slug] // []) | index($n) | not))
   ' <<<"$ordered_repos_json" 2>&1)" \
@@ -112,7 +120,7 @@ finishing_extra_count="$(jq 'length' <<<"$finishing_extra_prs_json" 2>/dev/null)
 [[ "$finishing_extra_count" =~ ^[0-9]+$ ]] || finishing_extra_count=0
 if (( finishing_extra_count > 0 )); then
   adjusted_open_count=$(( adjusted_open_count + finishing_extra_count ))
-  open_composition="$open_composition + $finishing_extra_count merge-conflict/dequeued PR(s) occupying a slot the pipeline-owed count above did not"
+  open_composition="$open_composition + $finishing_extra_count merge-conflict/dequeued/red-heads PR(s) occupying a slot the pipeline-owed count above did not"
   if (( adjusted_open_count >= max_open_agent_prs )); then
     backpressure_tripped=1
   fi
@@ -124,7 +132,7 @@ fi
 # is itself set — the two conditions merely share the one narrowing mechanism
 # 2.2a already provides.
 if (( backpressure_tripped )) || (( DRAINING )); then
-  finishing_waiting="$(jq '[.[].review_feedback[]?, .[].merge_conflicts[]?, .[].dequeued[]?, .[].abandoned_drafts[]?] | length' <<<"$ordered_repos_json")"
+  finishing_waiting="$(jq '[.[].review_feedback[]?, .[].merge_conflicts[]?, .[].dequeued[]?, .[].red_heads[]?, .[].abandoned_drafts[]?] | length' <<<"$ordered_repos_json")"
   if (( finishing_waiting == 0 )); then
     if (( DRAINING )); then
       # At-rest detection (requirement 2.9): this cycle's own gather already
@@ -167,7 +175,7 @@ if (( backpressure_tripped )) || (( DRAINING )); then
       exit 0
     fi
     log_event "stand-down" "$(jq -nc \
-      --arg r "back-pressure: $adjusted_open_count open agent PRs with a pipeline-side next action >= $max_open_agent_prs ($open_composition), and no review feedback, merge conflict, dequeued pull request, or abandoned draft is waiting to be finished" \
+      --arg r "back-pressure: $adjusted_open_count open agent PRs with a pipeline-side next action >= $max_open_agent_prs ($open_composition), and no review feedback, merge conflict, dequeued, or red-headed pull request, or abandoned draft is waiting to be finished" \
       '{reason: $r, cause: "back-pressure"}')"
     set_node_state_terminal idle-with-demand back-pressure
     exit 0
@@ -199,12 +207,12 @@ if (( backpressure_tripped )) || (( DRAINING )); then
   if (( DRAINING )); then
     drain_write_state "$state_dir" "$DRAIN_DISABLED_AT" "$(drain_remaining_count "$ordered_repos_json")" 0
     log_event "warning" "$(jq -nc \
-      --arg d "draining: restricted to finishing sources ($finishing_waiting PR(s) awaiting review-feedback, merge-conflict, dequeued, or abandoned-draft completion) — no new intake while draining" \
+      --arg d "draining: restricted to finishing sources ($finishing_waiting PR(s) awaiting review-feedback, merge-conflict, dequeued, red-heads, or abandoned-draft completion) — no new intake while draining" \
       '{detail: $d}')"
   fi
   if (( backpressure_tripped )); then
     log_event "warning" "$(jq -nc \
-      --arg d "back-pressure: $adjusted_open_count open agent PRs with a pipeline-side next action >= $max_open_agent_prs ($open_composition) — restricted to finishing sources ($finishing_waiting PR(s) awaiting review-feedback, merge-conflict, dequeued, or abandoned-draft completion)" \
+      --arg d "back-pressure: $adjusted_open_count open agent PRs with a pipeline-side next action >= $max_open_agent_prs ($open_composition) — restricted to finishing sources ($finishing_waiting PR(s) awaiting review-feedback, merge-conflict, dequeued, red-heads, or abandoned-draft completion)" \
       '{detail: $d}')"
   fi
 fi
@@ -217,7 +225,7 @@ fi
 # Co-Ordinator stage ---" below, which substitutes this same value into the
 # prompt). Computed here, ahead of the fingerprint, and hashed verbatim:
 # `ordered_repos_json`'s `sources` is *not* a substitute for it, because
-# back-pressure (requirement 2.2a) narrows that array's `sources` to the three
+# back-pressure (requirement 2.2a) narrows that array's `sources` to the five
 # finishing sources for a repo with work waiting, while this table — and the
 # prompt text the Co-Ordinator actually reads — still shows that repo's full
 # configured list regardless. Without hashing the table itself, a config edit

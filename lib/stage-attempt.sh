@@ -758,6 +758,11 @@ fallback_select_candidate() {  # <ordered-repos-json> <default-model> <refinemen
           "Diagnose and fix the merge-group checks failure that got this pull request dequeued, then push to the existing branch.";
           {branch: .branch, pr_url: .pr_url, pr_number: .pr_number, base: .base})];
 
+    def rh_cands: [.[] | select(lists("red-heads")) | .slug as $r | .default_branch as $db | (.red_heads // [])[]
+      | mk($r; $db; "red-heads"; .ref; .title; (.body // "");
+          "Diagnose and fix the required check failure(s) on this pull request'"'"'s current head, then push to the existing branch.";
+          {branch: .branch, pr_url: .pr_url, pr_number: .pr_number, base: .base})];
+
     def lr_cands: [.[] | select(lists("landing-refusals")) | .slug as $r | .default_branch as $db | (.landing_refusals // [])[]
       | mk($r; $db; "landing-refusals"; .ref; .title; (.body // "");
           "Answer every unreconciled comment above on the existing pull request — implementing what it asks or replying to contest it — and cite each one with its own <!-- agent-ops:reconciles comment=<id> --> line; leave the pull request ready.";
@@ -786,7 +791,7 @@ fallback_select_candidate() {  # <ordered-repos-json> <default-model> <refinemen
           "Resolve the finding per its own record above, following this repo'"'"'s standard code-quality handling.";
           {})];
 
-    [ sec_cands, issue_band("Urgent"), rf_cands, mc_cands, dq_cands, lr_cands, ad_cands, hv_cands,
+    [ sec_cands, issue_band("Urgent"), rf_cands, mc_cands, dq_cands, rh_cands, lr_cands, ad_cands, hv_cands,
       issue_band("High"), td_cands, issue_band("Medium"), issue_band("Low"), cq_cands ]
     | map(select(length > 0))
     | if length > 0 then (.[0] | sort_by(._rank) | .[0] | del(._rank)) else null end

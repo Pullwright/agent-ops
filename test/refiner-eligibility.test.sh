@@ -68,6 +68,9 @@ repos='[
    "merge_conflicts": [
      {"source": "merge-conflicts", "ref": "pr-1-conflict-abc", "title": "exempt by default"}
    ],
+   "red_heads": [
+     {"source": "red-heads", "ref": "pr-62-redhead-1a2b3c4d5e6f", "title": "opted in"}
+   ],
    "landing_refusals": [
      {"source": "landing-refusals", "ref": "pr-61-landing-refusal-4718691960", "title": "opted in"}
    ],
@@ -82,7 +85,7 @@ repos='[
    ]}
 ]'
 policy='{"issues": "preferred", "tech-debt": "required",
-         "landing-refusals": "required",
+         "landing-refusals": "required", "red-heads": "required",
          "project-review": "required", "implementation-plan": "required"}'
 refinements='{"o/r": {"6": {"ts": "2026-08-01T00:00:00Z", "comment_url": "https://x/6"}}}'
 blocked='[{"repo": "o/r", "item": "7"}]'
@@ -109,13 +112,18 @@ assert_eq "a merge conflict, exempt by default, is not a candidate" "no" \
 # forever instead of refining it.
 assert_eq "a landing-refusals item, opted into required, is a candidate" "yes" \
   "$(jq -r 'any(.[]; .source == "landing-refusals") | if . then "yes" else "no" end' <<<"$candidates")"
+# Requirement 3aa (issue #3048): identically, `red_heads` is a pre-fetched
+# band, `config.schema.json` carries a `refinement_policy.red-heads` key, and
+# a key the walk never reaches is a key that starves its own source.
+assert_eq "a red-heads item, opted into required, is a candidate" "yes" \
+  "$(jq -r 'any(.[]; .source == "red-heads") | if . then "yes" else "no" end' <<<"$candidates")"
 assert_eq "a tech-debt item, opted into required, is a candidate" "yes" \
   "$(jq -r 'any(.[]; .source == "tech-debt") | if . then "yes" else "no" end' <<<"$candidates")"
 assert_eq "a project-review item, opted into required, is a candidate" "yes" \
   "$(jq -r 'any(.[]; .source == "project-review") | if . then "yes" else "no" end' <<<"$candidates")"
 assert_eq "an implementation-plan item, opted into required, is a candidate" "yes" \
   "$(jq -r 'any(.[]; .source == "implementation-plan") | if . then "yes" else "no" end' <<<"$candidates")"
-assert_eq "exactly five candidates survive" "5" "$(jq 'length' <<<"$candidates")"
+assert_eq "exactly six candidates survive" "6" "$(jq 'length' <<<"$candidates")"
 assert_eq "the candidate carries the gatherer's own entry verbatim" "unrefined issue" \
   "$(jq -r '.[] | select(.item == "5") | .entry.title' <<<"$candidates")"
 
@@ -183,7 +191,7 @@ assert_eq "the oversized void fixture really is past MAX_ARG_STRLEN" "1" \
 candidates_big_void="$(refiner_candidate_items "$repos" "$policy" "$refinements" "$blocked" "$big_void" "$claimed")"
 assert_eq "a void extract past the argv cap still excludes the voided item" "no" \
   "$(jq -r 'any(.[]; .item == "8") | if . then "yes" else "no" end' <<<"$candidates_big_void")"
-assert_eq "  ... while every other candidate still comes through unaffected" "5" \
+assert_eq "  ... while every other candidate still comes through unaffected" "6" \
   "$(jq 'length' <<<"$candidates_big_void")"
 
 # project-review and implementation-plan are only reachable when the

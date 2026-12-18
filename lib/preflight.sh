@@ -48,9 +48,10 @@
 # Script creates that branch fresh, at the default branch's own head, as the
 # claim itself (see agent-cycle.sh's "Branch" step), so comparing it against
 # that same head the moment the claim is won would always read "identical"
-# and void every ordinary claim on its first tick. The five sources whose
+# and void every ordinary claim on its first tick. The six sources whose
 # branch and PR predate the claim — review-feedback, merge-conflicts,
-# dequeued, landing-refusals, abandoned-drafts, the ones whose branch this
+# dequeued, red-heads, landing-refusals, abandoned-drafts, the ones whose
+# branch this
 # cycle did not just create — are the only ones an ancestry check can mean
 # anything for, and
 # `preflight_existing_branch_source` is that gate.
@@ -98,11 +99,11 @@
 # `preflight_review_feedback_reason` likewise depends on `handoff_latest_
 # positions` (lib/handoff.sh), also sourced first.
 
-# The five sources whose branch (and PR) already existed before this cycle's
+# The six sources whose branch (and PR) already existed before this cycle's
 # claim — the Implementer prompt's own "the branch and the PR exist" sources.
 # Space-padded so a plain substring test (below) cannot mistake, say,
 # "merge-conflicts" for a source named "conflicts".
-PREFLIGHT_EXISTING_BRANCH_SOURCES=" review-feedback merge-conflicts dequeued landing-refusals abandoned-drafts "
+PREFLIGHT_EXISTING_BRANCH_SOURCES=" review-feedback merge-conflicts dequeued red-heads landing-refusals abandoned-drafts "
 
 # preflight_existing_branch_source SOURCE — true iff SOURCE's branch predates
 # the claim, the only shape `preflight_branch_merged_reason` can answer for.

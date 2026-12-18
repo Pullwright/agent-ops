@@ -165,6 +165,33 @@ _dequeued_state_reapply() {
     || printf '%s' "$band"
 }
 
+# _red_heads_state_reapply <band-json> <slug>
+# Mirrors `gather-red-heads.sh`'s own candidate test, the required-checks half:
+# a surviving entry is dropped once `gh pr checks --required --json
+# name,bucket`, re-read live against the pull request's *current* head,
+# reports every required check `pass` (or otherwise carries no `fail`/`cancel`
+# bucket) — the failure has been fixed, or a fresh push already changed the
+# head, since this cycle's own gather does not even run `gh pr checks` against
+# a PR whose head moved underneath it (the `ref` would already differ). A read
+# that cannot answer at all (no required checks, an unreachable `gh`) leaves
+# the entry as it arrived, the same unknown-decides-nothing direction every
+# other state-reapply function in this file takes.
+_red_heads_state_reapply() {
+  local band="$1" slug="${2:-}" gh_bin="${CANDIDATE_GATHER_GH:-gh}"
+  jq -e 'type == "array"' <<<"$band" >/dev/null 2>&1 || { printf '%s' "$band"; return 0; }
+  [[ "$(jq 'length' <<<"$band" 2>/dev/null)" != "0" ]] || { printf '%s' "$band"; return 0; }
+  local stale='[]' num checks
+  while IFS= read -r num; do
+    [[ -n "$num" ]] || continue
+    checks="$("$gh_bin" pr checks "$num" -R "$slug" --required --json name,bucket 2>/dev/null)" || continue
+    jq -e 'type == "array" and length > 0' <<<"$checks" >/dev/null 2>&1 || continue
+    jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' <<<"$checks" >/dev/null 2>&1 && continue
+    stale="$(jq -c --argjson n "$num" '. + [$n]' <<<"$stale" 2>/dev/null || printf '%s' "$stale")"
+  done < <(jq -r '.[].pr_number' <<<"$band" 2>/dev/null)
+  jq -c --argjson stale "$stale" '[.[] | select(.pr_number as $n | ($stale | index($n)) == null)]' <<<"$band" 2>/dev/null \
+    || printf '%s' "$band"
+}
+
 # _landing_refusals_state_reapply <band-json>
 # Mirrors `gather-landing-refusals.sh`'s own answered clause: a surviving
 # entry is dropped once `lib/reconciliation-gate.sh`'s own
@@ -239,7 +266,7 @@ claimed_json="[]"
 # Requirement 48 (agent-ops#1086, offset agent-ops#1106): of every repo
 # `repos_json` names, the one whose expensive per-repository sources
 # (findings, review-feedback, abandoned-drafts, merge-conflicts, dequeued,
-# landing-refusals, issues, tech-debt) this cycle actually reads fresh from
+# red-heads, landing-refusals, issues, tech-debt) this cycle actually reads fresh from
 # GitHub — every other one reuses the snapshot this same node captured the
 # last time its own turn came around (lib/expensive-gather-cache.sh). Picked
 # once, ahead of the per-repo loop below, from `repos_json` rather than
@@ -379,9 +406,10 @@ while IFS=$'\t' read -r _ slug default_branch; do
   # further down, which filters every one of these arrays in place, a second
   # time, once they do.
   #
-  # Requirement 48 (agent-ops#1086): the eight expensive bands below —
+  # Requirement 48 (agent-ops#1086): the nine expensive bands below —
   # findings, review-feedback, abandoned-drafts, merge-conflicts, dequeued,
-  # landing-refusals, issues (+ issues_excluded) and tech-debt — are read
+  # red-heads, landing-refusals, issues (+ issues_excluded) and tech-debt —
+  # are read
   # fresh from GitHub only for `expensive_gather_slug`, the one repository
   # this cycle picked for this node's turn (lib/expensive-gather-cache.sh).
   # Every other configured repository reuses the raw gather this same node
@@ -442,6 +470,12 @@ while IFS=$'\t' read -r _ slug default_branch; do
     dequeued_raw="$(gather_dequeued "$slug")"
     emit_first_seen "$slug" dequeued "$dequeued_raw"
     dequeued="$(exclude_claimed_items "$(exclude_claimed_prs "$dequeued_raw" "$claimed_pr_numbers_json")" "$claimed_item_refs_json")"
+  fi
+  red_heads="[]"; red_heads_raw="[]"
+  if jq -e 'any(.[]; . == "red-heads")' <<<"$sources" >/dev/null 2>&1; then
+    red_heads_raw="$(gather_red_heads "$slug")"
+    emit_first_seen "$slug" red-heads "$red_heads_raw"
+    red_heads="$(exclude_claimed_items "$(exclude_claimed_prs "$red_heads_raw" "$claimed_pr_numbers_json")" "$claimed_item_refs_json")"
   fi
   landing_refusals="[]"; landing_refusals_raw="[]"
   if jq -e 'any(.[]; . == "landing-refusals")' <<<"$sources" >/dev/null 2>&1; then
@@ -747,14 +781,14 @@ while IFS=$'\t' read -r _ slug default_branch; do
   # `set -e`, and `expensive_gather_cache_save` below now refuses that empty
   # input outright rather than writing a 0-byte cache (agent-ops#1107).
   expensive_gather_cache_docs="$(printf '%s\n' "$findings_raw" "$review_feedback_raw" \
-    "$abandoned_drafts_raw" "$merge_conflicts_raw" "$dequeued_raw" "$landing_refusals_raw" \
+    "$abandoned_drafts_raw" "$merge_conflicts_raw" "$dequeued_raw" "$red_heads_raw" "$landing_refusals_raw" \
     "$issues_raw" "$issues_excluded_raw" "$tech_debt_raw" "$tech_debt_excluded_raw")"
   expensive_gather_cache_save "$state_dir" "$slug" "$(jq -nc --arg at "$expensive_gather_as_of" \
-      'input as $f | input as $rf | input as $ad | input as $mc | input as $dq | input as $lr
+      'input as $f | input as $rf | input as $ad | input as $mc | input as $dq | input as $rh | input as $lr
        | input as $is | input as $ie | input as $td | input as $tde
        | {gathered_at: $at, findings_raw: $f, review_feedback_raw: $rf,
           abandoned_drafts_raw: $ad, merge_conflicts_raw: $mc, dequeued_raw: $dq,
-          landing_refusals_raw: $lr,
+          red_heads_raw: $rh, landing_refusals_raw: $lr,
           issues_raw: $is, issues_excluded_raw: $ie,
           tech_debt_raw: $td, tech_debt_excluded_raw: $tde}' <<<"$expensive_gather_cache_docs")" \
     || log_event "warning" "$(jq -nc --arg d "could not persist the expensive-gather cache for $slug — its next non-selected cycle will see empty bands, not this cycle's read" '{detail: $d}')"
@@ -777,6 +811,7 @@ while IFS=$'\t' read -r _ slug default_branch; do
   abandoned_drafts_raw="$(jq -c '.abandoned_drafts_raw // []' <<<"$expensive_gather_cache_json" 2>/dev/null || echo '[]')"
   merge_conflicts_raw="$(jq -c '.merge_conflicts_raw // []' <<<"$expensive_gather_cache_json" 2>/dev/null || echo '[]')"
   dequeued_raw="$(jq -c '.dequeued_raw // []' <<<"$expensive_gather_cache_json" 2>/dev/null || echo '[]')"
+  red_heads_raw="$(jq -c '.red_heads_raw // []' <<<"$expensive_gather_cache_json" 2>/dev/null || echo '[]')"
   landing_refusals_raw="$(jq -c '.landing_refusals_raw // []' <<<"$expensive_gather_cache_json" 2>/dev/null || echo '[]')"
   issues_raw="$(jq -c '.issues_raw // []' <<<"$expensive_gather_cache_json" 2>/dev/null || echo '[]')"
   issues_excluded_raw="$(jq -c '.issues_excluded_raw // null' <<<"$expensive_gather_cache_json" 2>/dev/null || echo 'null')"
@@ -784,15 +819,16 @@ while IFS=$'\t' read -r _ slug default_branch; do
   tech_debt_excluded_raw="$(jq -c '.tech_debt_excluded_raw // null' <<<"$expensive_gather_cache_json" 2>/dev/null || echo 'null')"
 
   # agent-ops#2916: the currency re-test the issues band alone had
-  # (`issue_state_reapply`, just below) extended to the four replayed bands
+  # (`issue_state_reapply`, just below) extended to the five replayed bands
   # keyed on `pr_number` plus `findings_raw`. `pr_band_state_reapply`
   # (lib/candidate-select.sh) re-applies this cycle's own `$state.open_prs`
   # sample at zero extra GitHub cost; `_merge_conflicts_state_reapply`/
-  # `_dequeued_state_reapply`/`_landing_refusals_state_reapply`/
+  # `_dequeued_state_reapply`/`_red_heads_state_reapply`/
+  # `_landing_refusals_state_reapply`/
   # `_findings_state_reapply` (above) each make one further, gated read per
   # band only when the open_prs pass leaves it non-empty. Gated on
   # `$state.ok` exactly like the issues band's own reapplication below: when
-  # the sample itself did not succeed, every one of these four bands is left
+  # the sample itself did not succeed, every one of these five bands is left
   # exactly as replayed — "unknown decides nothing" here too. `findings_raw`
   # has no `open_prs` equivalent, so its own reapplication runs unconditionally
   # (gated only on its own band being non-empty, inside the function itself).
@@ -801,9 +837,11 @@ while IFS=$'\t' read -r _ slug default_branch; do
     abandoned_drafts_raw="$(pr_band_state_reapply "$abandoned_drafts_raw" "$open_prs_json" "true")"
     merge_conflicts_raw="$(pr_band_state_reapply "$merge_conflicts_raw" "$open_prs_json" "false")"
     dequeued_raw="$(pr_band_state_reapply "$dequeued_raw" "$open_prs_json" "false")"
+    red_heads_raw="$(pr_band_state_reapply "$red_heads_raw" "$open_prs_json" "false")"
     landing_refusals_raw="$(pr_band_state_reapply "$landing_refusals_raw" "$open_prs_json" "false")"
     merge_conflicts_raw="$(_merge_conflicts_state_reapply "$merge_conflicts_raw" "$slug")"
     dequeued_raw="$(_dequeued_state_reapply "$dequeued_raw" "$slug")"
+    red_heads_raw="$(_red_heads_state_reapply "$red_heads_raw" "$slug")"
     landing_refusals_raw="$(_landing_refusals_state_reapply "$landing_refusals_raw")"
   fi
   findings_raw="$(_findings_state_reapply "$findings_raw" "$slug")"
@@ -824,6 +862,10 @@ while IFS=$'\t' read -r _ slug default_branch; do
   dequeued="[]"
   if jq -e 'any(.[]; . == "dequeued")' <<<"$sources" >/dev/null 2>&1; then
     dequeued="$(exclude_claimed_items "$(exclude_claimed_prs "$dequeued_raw" "$claimed_pr_numbers_json")" "$claimed_item_refs_json")"
+  fi
+  red_heads="[]"
+  if jq -e 'any(.[]; . == "red-heads")' <<<"$sources" >/dev/null 2>&1; then
+    red_heads="$(exclude_claimed_items "$(exclude_claimed_prs "$red_heads_raw" "$claimed_pr_numbers_json")" "$claimed_item_refs_json")"
   fi
   landing_refusals="[]"
   if jq -e 'any(.[]; . == "landing-refusals")' <<<"$sources" >/dev/null 2>&1; then
@@ -924,31 +966,32 @@ while IFS=$'\t' read -r _ slug default_branch; do
     report_directory_resolved="$(report_directory_most_recent "$slug" "$default_branch" "$report_directory" 2>/dev/null | cut -f2 || true)"
   fi
   # findings/review_feedback/abandoned_drafts/merge_conflicts/dequeued/
-  # landing_refusals/issues/tech_debt are the pre-fetched bands themselves —
-  # issue threads (component 3j/#118) and the open tech-debt band
-  # (requirement 3t/#310) included — each unbounded past this call and each
-  # tens of kilobytes alone; $sources is this repo's configured source list,
-  # bounded by config, and stays in argv (requirement 4g). The eight bands arrive on
-  # stdin, one document per line, bound positionally with `input as $name` in
-  # the order printed (TD-PPagop-26081406) — never in argv, where past
-  # MAX_ARG_STRLEN this build would silently drop the repo's whole entry.
+  # red_heads/landing_refusals/issues/tech_debt are the pre-fetched bands
+  # themselves — issue threads (component 3j/#118) and the open tech-debt
+  # band (requirement 3t/#310) included — each unbounded past this call and
+  # each tens of kilobytes alone; $sources is this repo's configured source
+  # list, bounded by config, and stays in argv (requirement 4g). The nine
+  # bands arrive on stdin, one document per line, bound positionally with
+  # `input as $name` in the order printed (TD-PPagop-26081406) — never in
+  # argv, where past MAX_ARG_STRLEN this build would silently drop the repo's
+  # whole entry.
   entry_docs="$(printf '%s\n' "$findings" "$review_feedback" "$abandoned_drafts" \
-    "$merge_conflicts" "$dequeued" "$landing_refusals" "$issues" "$tech_debt")"
+    "$merge_conflicts" "$dequeued" "$red_heads" "$landing_refusals" "$issues" "$tech_debt")"
   # `issues_excluded`/`tech_debt_excluded` ride in as their own --argjson, not
-  # on this stdin stream: unlike the eight bands above, each is bounded by its
+  # on this stdin stream: unlike the nine bands above, each is bounded by its
   # gatherer's own 100-item page (scripts/gather-issues.sh, scripts/gather-
   # tech-debt.sh) and each entry is a bare number and a short reason, tens of
   # bytes at most — nowhere near MAX_ARG_STRLEN.
   entry="$(jq -nc --arg slug "$slug" --arg db "$default_branch" --argjson sources "$sources" \
     --arg ipp "$implementation_plan_path" --arg rd "$report_directory" --arg rdr "$report_directory_resolved" \
     --argjson ie "$issues_excluded" --argjson tde "$tech_debt_excluded" \
-    'input as $findings | input as $rf | input as $ad | input as $mc | input as $dq | input as $lr
+    'input as $findings | input as $rf | input as $ad | input as $mc | input as $dq | input as $rh | input as $lr
      | input as $issues | input as $td
-     | {slug: $slug, default_branch: $db, sources: $sources, findings: $findings, review_feedback: $rf, abandoned_drafts: $ad, merge_conflicts: $mc, dequeued: $dq, landing_refusals: $lr, human_visibility: [], issues: $issues, issues_excluded: $ie, tech_debt: $td, tech_debt_excluded: $tde}
+     | {slug: $slug, default_branch: $db, sources: $sources, findings: $findings, review_feedback: $rf, abandoned_drafts: $ad, merge_conflicts: $mc, dequeued: $dq, red_heads: $rh, landing_refusals: $lr, human_visibility: [], issues: $issues, issues_excluded: $ie, tech_debt: $td, tech_debt_excluded: $tde}
      + (if $ipp == "" then {} else {implementation_plan_path: $ipp} end)
      + (if $rd == "" then {} else {report_directory: $rd} end)
      + (if $rdr == "" then {} else {report_directory_resolved: $rdr} end)' <<<"$entry_docs")"
-  # Requirement 48 (agent-ops#1086): whether the eight bands above came from
+  # Requirement 48 (agent-ops#1086): whether the nine bands above came from
   # this cycle's own read of $slug or from this node's cache of an earlier
   # cycle's — lib/coordinator-input.sh documents what a reader (the
   # Co-Ordinator, a human, the no-op fingerprint) may conclude from each.
@@ -1506,7 +1549,7 @@ if ! (( DRY_RUN )); then
           '{detail: ("act-on-void sweep (" + $r + "): " + (del(.repo) | tostring))}' \
           <<<"$sweep_action")" ;;
         # A candidate the sweep will never action on any cycle (an
-        # unrecognised `stage`, or a `-conflict-`/`-dequeued-`/
+        # unrecognised `stage`, or a `-conflict-`/`-dequeued-`/`-redhead-`/
         # `-landing-refusal-` shape). Nothing to log — it is neither a close
         # nor a fault — but it still counts towards `sweep_action_n` below,
         # which is the whole reason the sweep reports it at all (agent-ops#3047).
@@ -1529,7 +1572,7 @@ if ! (( DRY_RUN )); then
     # the sweep reports every candidate it considers, including the ones it
     # will never action (`ineligible`, handled above, which logs nothing).
     # A repo whose unretired residue is entirely such shapes — common, since
-    # requirement 34n only retires `-conflict-`/`-dequeued-` on liveness plus
+    # requirement 34n only retires `-conflict-`/`-dequeued-`/`-redhead-` on liveness plus
     # `void_retire_after_days` — is a healthy sweep with nothing to do, and
     # must not read as a stall on every cycle for weeks.
     if (( repo_candidates_n > 0 && sweep_action_n == 0 )); then
@@ -1646,22 +1689,25 @@ done < <(jq -rn --argjson v "$hv_void_repos_json" \
 #     register ids, alongside the one 34i already makes for that repo's
 #     blocked ones — the recorded subtraction above is what keeps that
 #     residue, and so this read, bounded;
-#   - liveness, for the five shapes the cycle already gathers as structured
-#     data each cycle (TD-PPagop-26081303, extended by TD-PPagop-26081409):
+#   - liveness, for the six shapes the cycle already gathers as structured
+#     data each cycle (TD-PPagop-26081303, extended by TD-PPagop-26081409 for
+#     `dequeued` and by issue #3048 for `red-heads`):
 #     a `dependabot-alert-<n>`/
 #     `code-scanning-alert-<n>`, either
 #     merge-conflicts shape (`pr-<n>-conflict-<head-sha>`, which requirement
 #     34k deliberately excludes from its own close, and
 #     `pr-<n>-superseded-<head-sha>`, which it closes — same gather, so the
 #     same test decides both), a `pr-<n>-dequeued-<head-sha>` (requirement 3z,
-#     excluded from 34k's close for the same reason as the conflict shape), or
+#     excluded from 34k's close for the same reason as the conflict shape), a
+#     `pr-<n>-redhead-<head-sha>` (requirement 3aa, excluded from 34k's close
+#     the same way, for the same reason), or
 #     a `failed-run-<…>` is
 #     actioned once its id is absent from this cycle's own gather for that
 #     source, and that gather succeeded (`void_liveness_actioned`,
 #     lib/void-liveness.sh) — read off the same tee files the repo loop
-#     already wrote for the first four, and one further
+#     already wrote for the first five, and one further
 #     `gather_workflow_basenames` call per repo with still-unretired
-#     `failed-run-` void ids for the fifth; and
+#     `failed-run-` void ids for the sixth; and
 #   - a merged pull request, for a project-review ref, or a checked task-list
 #     box, for an implementation-plan task id — the same on-demand readers
 #     34i already calls for the blocked set (`gather_review_status`,
@@ -1782,14 +1828,15 @@ if (( void_retire_after_days > 0 )); then
   done < <(jq -r 'to_entries[] | .key + "\t" + (.value | join(" "))' \
            <<<"$(work_gone_plan_ids "$void_json")" 2>/dev/null || true)
 
-  # The five liveness shapes (TD-PPagop-26081303, extended by TD-PPagop-26081409
-  # for `dequeued` and by agent-ops#646 for `human-visibility`): per repo,
+  # The six liveness shapes (TD-PPagop-26081303, extended by TD-PPagop-26081409
+  # for `dequeued`, by agent-ops#646 for `human-visibility`, and by issue #3048
+  # for `red-heads`): per repo,
   # whatever gather_findings/gather_merge_conflicts/
-  # gather_dequeued/gather_human_visibility_hygiene
+  # gather_dequeued/gather_red_heads/gather_human_visibility_hygiene
   # already wrote to the cycle dir during the repo loop — the `.ok` marker
   # (this cycle's own read of that source succeeded) and the ids it currently
   # yields — read straight off those tee files, so alert/
-  # merge-conflict/dequeued/human-visibility liveness costs no further `gh`
+  # merge-conflict/dequeued/red-heads/human-visibility liveness costs no further `gh`
   # call at all.
   # `failed-run` is the one exception: gather-source-state.sh's own `workflows`
   # digest names
@@ -1827,6 +1874,12 @@ if (( void_retire_after_days > 0 )); then
       vl_dq_ids="$(jq -c '[.[].ref]' "$cycle_dir/dequeued-$vl_safe.json" 2>/dev/null || echo '[]')"
     fi
 
+    vl_rh_ok=false; vl_rh_ids='[]'
+    if [[ -f "$cycle_dir/red-heads-$vl_safe.ok" ]]; then
+      vl_rh_ok=true
+      vl_rh_ids="$(jq -c '[.[].ref]' "$cycle_dir/red-heads-$vl_safe.json" 2>/dev/null || echo '[]')"
+    fi
+
     # The human-visibility gather's own tee (agent-ops#646). Its array is the
     # candidate objects, so the ids come from `.ref` exactly as the four
     # shapes above take theirs; the walk that writes it is widened, further
@@ -1862,11 +1915,13 @@ if (( void_retire_after_days > 0 )); then
       --argjson alert_ok "$vl_alert_ok" --argjson alert_ids "$vl_alert_ids" \
       --argjson mc_ok "$vl_mc_ok" --argjson mc_ids "$vl_mc_ids" \
       --argjson dq_ok "$vl_dq_ok" --argjson dq_ids "$vl_dq_ids" \
+      --argjson rh_ok "$vl_rh_ok" --argjson rh_ids "$vl_rh_ids" \
       --argjson hv_ok "$vl_hv_ok" --argjson hv_ids "$vl_hv_ids" \
       --argjson fr_ok "$vl_fr_ok" --argjson fr_ids "$vl_fr_ids" \
       '. + {($s): {alert: {ok: $alert_ok, ids: $alert_ids},
                    "merge-conflict": {ok: $mc_ok, ids: $mc_ids},
                    "dequeued": {ok: $dq_ok, ids: $dq_ids},
+                   "red-heads": {ok: $rh_ok, ids: $rh_ids},
                    "human-visibility": {ok: $hv_ok, ids: $hv_ids},
                    "failed-run": {ok: $fr_ok, ids: $fr_ids}}}' \
       <<<"$void_liveness_gather_json" 2>/dev/null || printf '%s' "$void_liveness_gather_json")" # TD-PPagop-26081407: passes test 2 -- falls back to the unchanged prior aggregate, not a fabricated empty

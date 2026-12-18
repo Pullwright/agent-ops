@@ -117,6 +117,18 @@ if [[ "$1 $2" == "api graphql" ]]; then
   jq -c "$jqfilter" "$d/mq-response.json" 2>/dev/null
   exit 0
 fi
+# `gh pr checks <n> -R <slug> --required --json bucket` — the `redhead`
+# shape's own live re-check (void_finishing_pr_reason). A fixture
+# `$d/checks-<n>.json`, rewritten between assertions, holds the array the
+# real `--required --json bucket` read would return. No fixture at all means
+# the read fails, exactly like a real unreachable/erroring `gh`.
+if [[ "$1" == "pr" && "$2" == "checks" ]]; then
+  n="$3"
+  f="$d/checks-$n.json"
+  [[ -f "$f" ]] || exit 1
+  cat "$f"
+  exit 0
+fi
 [[ "$1" == "api" ]] || exit 1
 if [[ "$2" == */contents/* ]]; then
   rest="${2#*/contents/}"
@@ -603,6 +615,8 @@ assert_eq "a superseded-bump id yields its PR number" \
   "205" "$(void_finishing_item_pr "pr-205-superseded-1a2b3c4d5e6f")"
 assert_eq "a dequeued id yields its PR number" \
   "205" "$(void_finishing_item_pr "pr-205-dequeued-1a2b3c4d5e6f")"
+assert_eq "a red-head id yields its PR number" \
+  "205" "$(void_finishing_item_pr "pr-205-redhead-1a2b3c4d5e6f")"
 assert_eq "an ordinary tech-debt id yields nothing" \
   "" "$(void_finishing_item_pr "TD26051201")"
 assert_eq "a bare issue number yields nothing" "" "$(void_finishing_item_pr "224")"
@@ -625,6 +639,8 @@ assert_eq "a superseded-bump id names its source" \
   "superseded" "$(void_finishing_item_shape "pr-205-superseded-1a2b3c4d5e6f")"
 assert_eq "a dequeued id names its source" \
   "dequeued" "$(void_finishing_item_shape "pr-205-dequeued-1a2b3c4d5e6f")"
+assert_eq "a red-head id names its source" \
+  "redhead" "$(void_finishing_item_shape "pr-205-redhead-1a2b3c4d5e6f")"
 assert_eq "an unrecognised middle word names no source" \
   "" "$(void_finishing_item_shape "pr-205-something-else")"
 assert_eq "the shape is read case-insensitively, as item ids are throughout" \
@@ -802,6 +818,42 @@ rm -f "$tmp_dir/mq-response.json"
 printf '{"state": "open", "head": {"sha": "333333333333aaaabbbbcccc"}}' >"$tmp_dir/pr-233.json"
 assert_eq "a dequeued item whose merge-queue probe cannot answer corroborates" \
   "0" "$(void_finishing_pr_reason "Poetic-Poems/poetic" "233" "pr-233-dequeued-333333333333"; echo $?)"
+
+# --- The `redhead` shape (issue #3048): mirrors `dequeued` — closes nothing,
+# re-derives its own claim live rather than trusting the entry's own
+# evidence. The test here is the head SHA embedded in the item's own id,
+# compared against the PR's *current* head, and — only when they still
+# match — a live `gh pr checks --required` read, re-read live.
+
+# #240: PR's current head still matches the item's embedded SHA, and the
+# required checks still report a failure — nothing has changed since the red
+# state this item names, so the void is refused.
+printf '{"state": "open", "head": {"sha": "444444444444aaaabbbbcccc"}}' >"$tmp_dir/pr-240.json"
+printf '[{"bucket": "fail"}]' >"$tmp_dir/checks-240.json"
+out="$(void_finishing_pr_reason "Poetic-Poems/poetic" "240" "pr-240-redhead-444444444444")"; rc=$?
+assert_eq "a red-head item whose PR is still at the same head with a failing check is refused" "1" "$rc"
+assert_contains "  ... on the check, same head, still failing" "still at the same head with a failing required check" "$out"
+
+# #240 again, same head, but now green since — a fix landed, so the void
+# corroborates even though the id was never updated.
+printf '[{"bucket": "pass"}]' >"$tmp_dir/checks-240.json"
+assert_eq "the same PR, now green at the same head, corroborates" \
+  "0" "$(void_finishing_pr_reason "Poetic-Poems/poetic" "240" "pr-240-redhead-444444444444"; echo $?)"
+
+# #241: PR's current head has moved past what the item names — a fix landed,
+# whether by this cycle or another — so the void corroborates regardless of
+# what the checks read; deliberately no checks-241.json fixture, proving the
+# head check alone decided it.
+printf '{"state": "open", "head": {"sha": "555555555555ddddeeeeffff"}}' >"$tmp_dir/pr-241.json"
+assert_eq "a red-head item whose PR's head has since moved corroborates without even asking the checks" \
+  "0" "$(void_finishing_pr_reason "Poetic-Poems/poetic" "241" "pr-241-redhead-444444444444"; echo $?)"
+
+# #242: same head as the item names, but the checks read cannot answer at all
+# (no checks-242.json fixture) — accepted, the same "ambiguous accepts"
+# asymmetry the dequeued shape's own probe failure gets above (#233).
+printf '{"state": "open", "head": {"sha": "666666666666aaaabbbbcccc"}}' >"$tmp_dir/pr-242.json"
+assert_eq "a red-head item whose required-checks read cannot answer corroborates" \
+  "0" "$(void_finishing_pr_reason "Poetic-Poems/poetic" "242" "pr-242-redhead-666666666666"; echo $?)"
 
 # `-superseded-` (TD-PPagop-26081304) is the shape requirement 34k *does*
 # close the pull request for, and the `-conflict-` shape's mergeability test
