@@ -272,6 +272,13 @@ STUB_GH_EDIT_STDERR="'the-label' not found"
 declare -A STUB_GH_API_MAP=()
 STUB_GH_COMMENT_OK=1
 declare -A STUB_GH_PR_LIST_BY_REPO=()
+# agent-ops#3004's own: `_pager_refresh_issue_evidence`'s `gh issue view
+# <n> -R <repo> --json title --jq .title` — distinguished from the
+# PR/issue-state `issue view <n> -R <repo>` lookup above (no `--json`) by
+# whether `--json` is present at all, since both share the same "$1 $2".
+# Empty by default, so every existing dedup-free test (STUB_GH_LIST_OPEN is
+# always "[]" / empty-by-label in this file) never reaches it.
+STUB_GH_VIEW_TITLE=""
 gh() {
   printf '%s\n' "$*" >> "$GH_CALLS_FILE"
   if [[ "$1" == "api" ]]; then
@@ -310,7 +317,9 @@ gh() {
     "issue comment") if (( STUB_GH_COMMENT_OK )); then return 0; else return 1; fi ;;
     "issue edit") if (( STUB_GH_EDIT_OK )); then return 0; else printf '%s\n' "$STUB_GH_EDIT_STDERR" >&2; return 1; fi ;;
     "pr view") gh_state_lookup "$STUB_GH_PR_STATE_MAP" "$3" ;;
-    "issue view") gh_state_lookup "$STUB_GH_ISSUE_STATE_MAP" "$3" ;;
+    "issue view")
+      if [[ " $* " == *" title "* ]]; then printf '%s' "$STUB_GH_VIEW_TITLE"
+      else gh_state_lookup "$STUB_GH_ISSUE_STATE_MAP" "$3"; fi ;;
     *) return 1 ;;
   esac
 }
@@ -1692,15 +1701,43 @@ assert_eq "  ... a repo at human is excluded despite the same refusal pattern" "
 assert_eq "  ... a repo with no landing-refused activity in the window never fires" "0" \
   "$(grep -c 'idle/repo' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_reduced_verdict_eq landing-never-armed "[]" "$lna_log"
+# agent-ops#3004: the verdict's own `repos` field names exactly the firing
+# repo(s), sorted — `_pager_evaluate_one`'s opt-in convention for folding a
+# repo-scoped invariant's firing repo(s) into its dedup item, so a later fire
+# naming a disjoint repo set never reuses this one's own tracking issue.
+assert_eq "  ... the verdict's own repos field names the one firing repo" \
+  '["o/r"]' "$(jq -c '.repos' <<<"$verdict")"
 
 : > "$GH_CALLS_FILE"
 PAGER_REMEDY_REPO="reader/repo"
+PAGER_REMEDY_REPO_SCOPE="o/r"  # agent-ops#3004: what pager_file would derive from the verdict's own `repos` field
 outcome="$(pager_remedy_landing_never_armed landing-never-armed "$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "the remedy reports what it filed" "1" "$(grep -c 'reader/repo#701' <<<"$outcome")"
 assert_eq "  ... labelled pw::type:tech-debt" "1" \
   "$(grep '^issue create' "$GH_CALLS_FILE" | grep -c 'pw::type:tech-debt')"
 assert_eq "  ... the histogram carries 'unknown', so the body names the #718 signature" "1" \
   "$(grep -c 'This is the #718 signature' "$WORKDIR/last-issue-body")"
+
+# agent-ops#3004: the remedy's own item reference folds in
+# PAGER_REMEDY_REPO_SCOPE exactly as pager_file's does, so a later fire
+# naming a different repo never dedups onto this repo's tech-debt issue.
+assert_eq "  ... the filed issue's own ref names the repo-scoped item" "1" \
+  "$(grep -cF 'ref: pager-reader:landing-never-armed:o/r' "$WORKDIR/last-issue-body")"
+
+# A dedup hit (the same repo scope, already open) refreshes the existing
+# issue's title/body to the newer evidence instead of leaving it stale.
+: > "$GH_CALLS_FILE"
+STUB_GH_LIST_BY_LABEL=(["pw::type:tech-debt"]='[{"number": 701,
+  "url": "https://github.com/reader/repo/issues/701",
+  "body": "ref: pager-reader:landing-never-armed:o/r", "stateReason": null}]')
+STUB_GH_VIEW_TITLE="Pager: landing-never-armed fired (an older evidence string)"
+outcome="$(pager_remedy_landing_never_armed landing-never-armed "$(jq -r '.evidence' <<<"$verdict")")"
+assert_eq "  ... a same-repo-scope dedup hit reuses the issue (no new create)" "0" \
+  "$(grep -c '^issue create' "$GH_CALLS_FILE")"
+assert_eq "  ... and refreshes its title to the current evidence" "1" \
+  "$(grep -cF "issue edit 701 -R reader/repo --title Pager: landing-never-armed fired ($(jq -r '.evidence' <<<"$verdict"))" "$GH_CALLS_FILE")"
+STUB_GH_LIST_BY_LABEL=()
+STUB_GH_VIEW_TITLE=""
 
 lna_log_armed="$WORKDIR/landing-never-armed-armed.jsonl"
 write_log "$lna_log_armed" \

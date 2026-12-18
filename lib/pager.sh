@@ -406,6 +406,27 @@ _pager_ensure_label_role() {
   return 0
 }
 
+# _pager_refresh_issue_evidence REPO NUMBER NEW_TITLE
+# A dedup hit in `_pager_create_issue` reuses an existing open issue without
+# revisiting anything about it — the header above already says so for its
+# PRIORITY band, and until this function existed the same was true of the
+# issue's own title/body: a fire whose evidence has materially changed (a
+# bigger repo set, a different refusal-class histogram) left the issue
+# showing whatever evidence first created it (agent-ops#3004). Best-effort,
+# like every other `gh` call in this file: a fetch or write that fails here
+# must not fail the fire it is only annotating.
+_pager_refresh_issue_evidence() {
+  local repo="$1" number="$2" new_title="$3" gh cur_title
+  gh="$(_pager_gh)"
+  cur_title="$("$gh" issue view "$number" -R "$repo" --json title --jq '.title' 2>/dev/null || true)"
+  [[ -n "$cur_title" && "$cur_title" != "$new_title" ]] || return 0
+  "$gh" issue edit "$number" -R "$repo" --title "$new_title" >/dev/null 2>&1 || true
+  "$gh" issue comment "$number" -R "$repo" --body "$(printf \
+    'Updated evidence as of %s:\n\n%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$new_title")" \
+    >/dev/null 2>&1 || true
+  return 0
+}
+
 # _pager_create_issue REPO ITEM LABEL TITLE BODY_FILE ASSIGNEE [ENSURE_ROLE] \
 #                      [PRIORITY]
 # Prints "<number>\t<url>"; prints nothing and returns 1 on failure. ASSIGNEE
@@ -416,7 +437,10 @@ _pager_ensure_label_role() {
 # codebase already uses. A search that fails is not "none": the page may
 # already be open, and filing on it would file it twice, so this window
 # files nothing and returns 1 — the caller falls to its webhook and logs no
-# `pager-fired`, and the candidate is evaluated again at the next window.
+# `pager-fired`, and the candidate is evaluated again at the next window. A
+# dedup hit still refreshes the existing issue's evidence via
+# `_pager_refresh_issue_evidence` above, so TITLE's own freshness is never
+# silently lost to the reuse.
 # ENSURE_ROLE, when given, is the lib/labels.sh catalogue role that owns
 # LABEL, ensured in REPO on the create path only (see
 # _pager_ensure_label_role); omitted, nothing is ensured and
@@ -441,6 +465,8 @@ _pager_create_issue() {
   local ISSUE_FILE_GH=("$(_pager_gh)") existing rc=0 result number
   existing="$(issue_find_by_body "$repo" "$item" "$item" open "$label" 200)" || rc=$?
   if (( rc == 0 )); then
+    number="${existing%%$'\t'*}"
+    _pager_refresh_issue_evidence "$repo" "$number" "$title"
     printf '%s' "$existing"
     return 0
   fi
@@ -530,7 +556,8 @@ _pager_close_issue() {
 
 # pager_file KEY REMEDY_CLASS REMEDY_ARG EVIDENCE FIRST_SEEN PAGER_REPO \
 #            LABEL ASSIGNEE WEBHOOK_URL LOG_FILE NODE CYCLE [NODES_JSON] \
-#            [NOTIFY_EVENTS_JSON] [NOTIFY_MIN_INTERVAL] [UNION_LOG_FILE]
+#            [NOTIFY_EVENTS_JSON] [NOTIFY_MIN_INTERVAL] [UNION_LOG_FILE] \
+#            [REPO_SCOPE]
 # Performs the remedy (pipeline-act) and/or files the pw::pager tracking
 # issue (config-lever, owner-only; pipeline-act files one too, unassigned,
 # recording what it did), then logs pager-fired — and, on the installation's
@@ -538,6 +565,21 @@ _pager_close_issue() {
 # filing logs nothing — the invariant stays "candidate" and the next window's
 # evaluation tries again, exactly as crash_loop_escalate's own
 # dedup-then-retry does.
+#
+# REPO_SCOPE, appended last (agent-ops#3004, the same append-only convention
+# VOID_RETIREMENT_STALL_HOURS already follows in _pager_evaluate_one's own
+# header), is a `+`-joined sorted list of the repo(s) this particular fire's
+# EVIDENCE names — EVAL_FN's own verdict `repos` field, threaded through by
+# `_pager_evaluate_one` below. Folded into the dedup item reference
+# (`pager:$key:$repo_scope` rather than the bare `pager:$key`) so a fire
+# naming a disjoint repo set opens its own tracking issue instead of reusing
+# whichever one the bare key already has open for an unrelated repo — the
+# cross-repo reuse agent-ops#3004 reported against `landing-never-armed`.
+# Empty (the default: an EVAL_FN that names no `repos`) leaves the item
+# exactly as before. Also exported to the remedy as PAGER_REMEDY_REPO_SCOPE,
+# the same documented-exception convention PAGER_REMEDY_REPO already uses, so
+# a repo-scoped pipeline-act remedy (`pager_remedy_landing_never_armed`) can
+# fold it into its own dedup item the same way.
 #
 # PAGER_REPO empty is not a failure and must not be treated as one: it is an
 # installation that has configured no repository to file into, which
@@ -553,14 +595,16 @@ pager_file() {
         pager_repo="$6" label="$7" assignee="$8" webhook_url="$9" log_file="${10}" \
         node="${11}" cycle="${12}" nodes_json="${13:-[]}" \
         notify_events_json="${14:-null}" notify_min_interval="${15:-600}" \
-        union_log_file="${16:-}"
+        union_log_file="${16:-}" repo_scope="${17:-}"
   local item="pager:$key" body_file remedy_note="" created number="" url="" fields logged=0
+  [[ -n "$repo_scope" ]] && item="pager:$key:$repo_scope"
   body_file="$(mktemp)"
   if [[ "$remedy_class" == "pipeline-act" && -n "$remedy_arg" ]]; then
     # Same unexported-variable handoff _pager_evaluate_one uses for EVAL_FN:
     # a remedy function is a plain bash function, called via command
     # substitution, so it sees these without needing `export`.
     PAGER_REMEDY_REPO="$pager_repo"
+    PAGER_REMEDY_REPO_SCOPE="$repo_scope"
     remedy_note="$("$remedy_arg" "$key" "$evidence" 2>/dev/null || true)"
   fi
   {
@@ -849,11 +893,20 @@ _pager_evaluate_one() {
       key_min_firing_minutes="${PAGER_MIN_FIRING_MINUTES_OVERRIDE[$key]:-}"
       [[ -n "$key_min_firing_minutes" ]] || key_min_firing_minutes="$min_firing_minutes"
       if (( age_min >= key_min_firing_minutes )); then
+        local repo_scope
         nodes_json="$(jq -c '.nodes // []' <<<"$verdict" 2>/dev/null)"
         [[ -n "$nodes_json" ]] || nodes_json='[]'
+        # agent-ops#3004: an EVAL_FN that names the repo(s) its evidence is
+        # scoped to (a `repos` array on its verdict, opt-in — see pager_file's
+        # own REPO_SCOPE paragraph) gets that set folded into the dedup item,
+        # so a fire naming a disjoint repo set never reuses another repo's
+        # open tracking issue. An EVAL_FN that names none (the default) gets
+        # the bare, unscoped key exactly as before.
+        repo_scope="$(jq -r '(.repos // []) | map(select(. != "")) | unique | sort | join("+")' \
+          <<<"$verdict" 2>/dev/null)"
         pager_file "$key" "$remedy_class" "$remedy_arg" "$evidence" "$first_seen" \
           "$pager_repo" "$label" "$assignee" "$webhook_url" "$log_file" "$node" "$cycle" "$nodes_json" \
-          "$notify_events_json" "$notify_min_interval" "$union_log_file"
+          "$notify_events_json" "$notify_min_interval" "$union_log_file" "$repo_scope"
       fi
       ;;
     candidate:false)
