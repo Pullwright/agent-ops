@@ -160,6 +160,34 @@ assert_eq "a reviewer hand-back is eligible like any other block" "threshold" "$
 assert_eq "and the entry carries the pull request it is about" \
   "https://github.com/o/r/pull/111" "$(eligible | jq -r '.[0].pr_url')"
 
+# --- usage-limit-expiring never reaches the Enabler on its own account -------
+# --- (agent-ops#2993) ---------------------------------------------------------
+#
+# A stage refused by the API before it ever ran, for a usage/quota limit,
+# carries `kind: "usage-limit-expiring"` and its own parsed `resume_at`
+# (`handle_stage_failure`, lib/stage-attempt.sh). Its condition clears itself
+# at that time with no human or Enabler judgement needed, so it must stay
+# ineligible even once it has sat long past the ordinary coordinator-cycle
+# threshold — escalating it would spend the one thing this item exists to
+# stop spending on exactly the condition it names.
+
+usage_limit_line='{"ts":"2026-07-22T09:00:00Z","cycle":"c0","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD1","detail":"implementer was refused by the API before it could run: api_error_429","kind":"usage-limit-expiring","resume_at":"2026-07-30T00:00:00Z"}'
+
+printf '%s\n' "$usage_limit_line" > "$log"
+coord_cycles 10 >> "$log"
+assert_eq "a usage-limit-expiring block stays ineligible well past the ordinary threshold" \
+  "" "$(reason_for TD1)"
+
+# Once its own resume_at has passed, lib/cycle-state.sh's BLOCKED_ITEMS_JQ
+# drops the block entirely (test/cycle-state.test.sh's own "usage-limit-
+# expiring" section covers that half directly) — so by the time this rule
+# runs the item is simply not blocked at all, not merely ineligible.
+usage_limit_expired_line='{"ts":"2026-07-22T09:00:00Z","cycle":"c0","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD2","detail":"implementer was refused by the API before it could run: api_error_429","kind":"usage-limit-expiring","resume_at":"2026-07-22T10:00:00Z"}'
+printf '%s\n' "$usage_limit_expired_line" > "$log"
+coord_cycles 10 >> "$log"
+assert_eq "an expired usage-limit-expiring block is not blocked, so it is not eligible either" \
+  "0" "$(eligible | jq 'length')"
+
 # --- The refinement threshold (requirement 35a, TD-PPagop-26072604) ---
 #
 # A block whose `kind` is `needs-refinement` ages on REFINEMENT_MIN instead of
