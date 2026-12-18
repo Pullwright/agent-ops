@@ -685,6 +685,27 @@
    not at that point in the cycle. Assert the negative too: called with no
    third argument and no global `blocked_json` set, no label removal call
    reaches `gh` at all.
+8h-ii. <a id="impl-ac-8h-ii"></a>**A usage-limit refusal's own block expires on a clock, with no
+   `unblocked` event and no Enabler engagement (requirement 34q).**
+   `test/cycle-state.test.sh`'s own section passes: `blocked_items` reports a
+   `kind: "usage-limit-expiring"` block whose `resume_at` is still in the
+   future, drops one whose `resume_at` has passed with no `unblocked` event
+   anywhere in the log, fails closed (keeps the block) when `resume_at` does
+   not parse, and leaves a block of any other `kind` (or none) untouched by
+   its own `resume_at` field. `test/enabler-eligibility.test.sh` passes the
+   other half: such a block stays ineligible after ten coordinator cycles —
+   well past the ordinary `threshold` boundary requirement 35a's own section
+   of that file asserts a *different* block crosses at three — and once its
+   `resume_at` has passed it is not merely ineligible but not blocked at all,
+   so it never reaches the eligibility rule to begin with.
+   `test/stage-attempt-usage-limit-block.test.sh` passes the producing half:
+   `handle_stage_failure` tags exactly this shape — and only this shape, never
+   a refusal of any other kind, and never a refusal the stage ran into
+   mid-run — with `kind`/`resume_at`, carrying the reset time on that field
+   rather than inside `detail` (the one requirement 2.7's crash-loop ladder
+   groups on), and the pull request comment it posts for the case names the
+   reset time and says plainly that no Enabler engagement is needed, in place
+   of the ordinary wording.
 8i. <a id="impl-ac-8i"></a>**A structured dependency is held and released without a model ever
    re-reading it (requirement 34j).** `test/dependency-gate.test.sh` passes:
    `dependency_refs` parses a same-repo `#195`, a cross-repo

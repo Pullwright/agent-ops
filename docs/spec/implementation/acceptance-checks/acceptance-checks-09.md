@@ -127,7 +127,11 @@
     suppress a *different* item's genuine refinement stamped in the same
     second, since the log is fleet-wide and `log_event`'s timestamps are
     whole-second, so the phantom set is matched on the whole
-    `{repo, item, ts}` triple rather than on `ts` alone.
+    `{repo, item, ts}` triple rather than on `ts` alone. A block carrying
+    `kind: "usage-limit-expiring"` (requirement 34q, agent-ops#2993) stays
+    ineligible however many coordinator cycles have logged a clean `stage-end`
+    since it — the same fixture past the ordinary `threshold` boundary of the
+    first assertion above, but excluded on this clause regardless.
 11a. <a id="impl-ac-11a"></a>**The fingerprint wakes a quiet fleet at the threshold, and lets it go
     quiet again (requirement 35b).** In `test/noop-skip.test.sh`, per the same
     discipline as the abandoned-drafts trap: an item entering the eligible set
