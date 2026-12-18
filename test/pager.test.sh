@@ -861,6 +861,16 @@ assert_eq "a repo-scoped fire files its own tracking issue" "1" \
   "$(grep -c '^issue create' "$GH_CALLS_FILE")"
 assert_eq "  ... with the firing repo folded into the dedup item reference" "1" \
   "$(grep -cF 'ref: pager:scoped:repo-a' "$STUB_GH_LAST_BODY_FILE")"
+# ... but the dedup *search* stays on the bare `pager:<key>` prefix, the full
+# reference staying the body-contains needle: GitHub's own issue search
+# matches nothing at all for a query carrying a second colon, so searching the
+# scoped reference whole would find no page ever and file a duplicate on every
+# re-fire (see `_pager_search_term`). Asserted on the query `gh` was actually
+# handed, since the stub answers every search alike.
+assert_eq "  ... searched on the bare key prefix, never the scoped reference" "1" \
+  "$(grep -cF -- '--search pager:scoped --limit' "$GH_CALLS_FILE")"
+assert_eq "  ... and never on the scoped reference, which GitHub cannot match" "0" \
+  "$(grep -cF -- '--search pager:scoped:repo-a' "$GH_CALLS_FILE")"
 
 # A disjoint repo set for the identical key must not dedup onto repo-a's
 # still-open issue (agent-ops#3004's own cross-repo reuse), even though the
@@ -916,6 +926,17 @@ assert_eq "an unchanged dedup hit edits nothing" "0" \
 assert_eq "  ... and comments nothing" "0" \
   "$(grep -c '^issue comment' "$GH_CALLS_FILE")"
 rm -f "$unchanged_body"
+
+# The search-term narrowing itself, directly: a bare reference is handed to
+# the search untouched, a scoped one loses only its repo-scope segment, and a
+# remedy's own `pager-reader:` prefix is narrowed the same way.
+assert_eq "a bare item reference is searched as it stands" "pager:scoped" \
+  "$(_pager_search_term 'pager:scoped')"
+assert_eq "  ... a repo-scoped one is searched on its bare key prefix" "pager:scoped" \
+  "$(_pager_search_term 'pager:scoped:repo-a+repo-b')"
+assert_eq "  ... and so is a remedy's own pager-reader reference" \
+  "pager-reader:landing-never-armed" \
+  "$(_pager_search_term 'pager-reader:landing-never-armed:o/r')"
 
 STUB_REPOS_JSON="[]"; STUB_GH_VIEW_TITLE=""; STUB_EVIDENCE="the sky is falling"
 

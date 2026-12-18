@@ -428,6 +428,26 @@ _pager_refresh_issue_evidence() {
   return 0
 }
 
+# _pager_search_term ITEM -> the `--search` query to find a page carrying
+# ITEM's own `ref:` footer. GitHub's issue search parses `<word>:<word>` as a
+# qualifier and, for an unrecognised one, simply drops it — which is why
+# `pager:<key>` has always behaved as a plain search for `<key>` — but a query
+# carrying a *second* colon (`pager:<key>:<repo-scope>`, agent-ops#3004's
+# repo-scoped reference) matches nothing at all, however many of its own
+# tokens a body in fact contains. Searched whole, a repo-scoped reference
+# therefore finds no page ever, and every re-fire files a duplicate. So the
+# search is narrowed only to the bare `<prefix>:<key>` the colon grammar
+# tolerates, and the full reference stays the *verify* needle —
+# `issue_find_by_body`'s own SEARCH/NEEDLE split (lib/issue-file.sh), which
+# exists for exactly this: the search is an index hint, the needle is the
+# answer.
+_pager_search_term() {
+  local item="$1" rest
+  [[ "$item" == *:*:* ]] || { printf '%s' "$item"; return 0; }
+  rest="${item#*:}"
+  printf '%s:%s' "${item%%:*}" "${rest%%:*}"
+}
+
 # _pager_create_issue REPO ITEM LABEL TITLE BODY_FILE ASSIGNEE [ENSURE_ROLE] \
 #                      [PRIORITY]
 # Prints "<number>\t<url>"; prints nothing and returns 1 on failure. ASSIGNEE
@@ -464,7 +484,7 @@ _pager_create_issue() {
   local repo="$1" item="$2" label="$3" title="$4" body_file="$5" assignee="${6:-}" \
         ensure_role="${7:-}" priority="${8:-}"
   local ISSUE_FILE_GH=("$(_pager_gh)") existing rc=0 result number
-  existing="$(issue_find_by_body "$repo" "$item" "$item" open "$label" 200)" || rc=$?
+  existing="$(issue_find_by_body "$repo" "$(_pager_search_term "$item")" "$item" open "$label" 200)" || rc=$?
   if (( rc == 0 )); then
     number="${existing%%$'\t'*}"
     _pager_refresh_issue_evidence "$repo" "$number" "$title"
@@ -500,7 +520,8 @@ _pager_create_decision_log_issue() {
   local repo="$1" item="$2" label="$3" title="$4" body_file="$5" reason_key="${6:-}"
   local gh existing raw url number
   gh="$(_pager_gh)"
-  existing="$("$gh" issue list -R "$repo" --label "$label" --state all --search "$item" --limit 200 \
+  existing="$("$gh" issue list -R "$repo" --label "$label" --state all \
+                --search "$(_pager_search_term "$item")" --limit 200 \
                 --json number,url,body 2>/dev/null \
               | jq -r --arg it "$item" --arg rk "$reason_key" \
                   'map(select(((.body // "") | contains($it))

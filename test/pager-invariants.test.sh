@@ -1734,6 +1734,11 @@ STUB_GH_VIEW_TITLE="Pager: landing-never-armed fired (an older evidence string)"
 outcome="$(pager_remedy_landing_never_armed landing-never-armed "$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... a same-repo-scope dedup hit reuses the issue (no new create)" "0" \
   "$(grep -c '^issue create' "$GH_CALLS_FILE")"
+# ... found by a search narrowed to the bare `pager-reader:<key>` prefix, the
+# full reference staying the body-contains needle: a query carrying a second
+# colon matches nothing on GitHub at all (`_pager_search_term`, lib/pager.sh).
+assert_eq "  ... searched on the bare key prefix, never the scoped reference" "1" \
+  "$(grep -cF -- '--search pager-reader:landing-never-armed --limit' "$GH_CALLS_FILE")"
 assert_eq "  ... and refreshes its title to the current evidence" "1" \
   "$(grep -cF "issue edit 701 -R reader/repo --title Pager: landing-never-armed fired ($(jq -r '.evidence' <<<"$verdict"))" "$GH_CALLS_FILE")"
 STUB_GH_LIST_BY_LABEL=()

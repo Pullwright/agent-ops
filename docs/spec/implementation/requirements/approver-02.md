@@ -131,6 +131,18 @@
     stays on the bare reference, which a scoped page's footer contains, so a
     page of either shape is found when the key clears.
 
+    Only the *needle* is the full reference: every dedup search is narrowed
+    to the bare `<prefix>:<key>` by `_pager_search_term`, because GitHub's
+    own issue search parses `<word>:<word>` as a qualifier and drops an
+    unrecognised one — which is why `pager:<key>` has always behaved as a
+    plain search for `<key>` — while a query carrying a *second* colon
+    matches nothing at all, however many of its own tokens a body in fact
+    contains. A scoped reference searched whole would therefore find no page
+    ever and file a duplicate on every fire, so the search stays the index
+    hint `issue_find_by_body`'s SEARCH/NEEDLE split (requirement 36a's own
+    primitive, `lib/issue-file.sh`) intends and the body-contains needle
+    stays the answer.
+
     A dedup hit — the page for this key and repo scope is already open —
     refreshes that page rather than leaving it showing whichever evidence
     first created it (agent-ops#3004's second half): the current title is
