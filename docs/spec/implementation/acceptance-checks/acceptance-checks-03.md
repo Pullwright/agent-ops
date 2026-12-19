@@ -155,7 +155,7 @@
    ordinary refusal, rather than erroring, when the recommendations file
    cannot be fetched at all. Assert the finishing sources are not caught by it: an item
    `pr-<n>-abandoned-…`, `pr-<n>-review-…`, `pr-<n>-conflict-…`,
-   `pr-<n>-superseded-…` or `pr-<n>-dequeued-…`
+   `pr-<n>-superseded-…`, `pr-<n>-dequeued-…` or `pr-<n>-redhead-…`
    citing pull request `<n>` in the entry's own repo is
    corroborated by fetching that PR's own live state, while the same item
    citing a *different* pull request is still refused by the ordinary
@@ -197,6 +197,16 @@
    head has moved past the SHA the id names (asserted without the probe
    answering at all, so the head check alone decides it), and when the probe
    cannot answer — the same asymmetry `-conflict-`'s `null` mergeable gets.
+   For `-redhead-` (requirement 3aa, issue #3048), which 34k likewise closes
+   nothing for, assert the identical two-part live re-check, substituting a
+   live `gh pr checks --required` read for the merge-queue probe: an open PR
+   still at the head SHA the item's own id embeds whose required checks still
+   report a `fail`/`cancel` bucket is refused naming the check rather than the
+   diff; the same PR corroborates once the checks read green, once its
+   current head has moved past the SHA the id names (asserted without the
+   checks read even being attempted, so the head check alone decides it), and
+   when the checks read cannot answer — the same asymmetry `-dequeued-`'s own
+   probe failure gets.
    For `-superseded-` (requirement 3s, TD-PPagop-26081304), an
    open PR is corroborated only when **both**, re-derived live, hold: assert
    all four combinations — `user.login` is `dependabot[bot]` and
@@ -761,7 +771,9 @@
    register id, and is excluded before the action cap, so it neither spends a
    slot nor appears in the deferred count; a `pr-<n>-dequeued-<head-sha>` void
    (requirement 3z, TD-PPagop-26081409) is left alone on the same terms, with
-   no `gh` call made, so assert that shape too; their sibling shape
+   no `gh` call made, so assert that shape too; a `pr-<n>-redhead-<head-sha>`
+   void (requirement 3aa, issue #3048) is left alone on the identical terms,
+   so assert that shape too; their sibling shape
    `pr-<n>-superseded-<head-sha>` (TD-PPagop-26081304) carries no such
    exclusion and closes through the ordinary pull-request branch, so assert
    it *does* make the `gh` call and is reported `closed`; a void carrying no

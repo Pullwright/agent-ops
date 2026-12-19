@@ -46,8 +46,9 @@
   things follow, and both are load-bearing rather than decorative. The header
   shows `data <age> · GitHub <age>`, and past 12 minutes the second turns
   amber and raises its own banner — a reader can now see which half of the
-  page is old. And the cadence has a test (`test/publish-dashboard.test.sh`,
-  driven through `LAUNCHER_PUBLISH_CMD` so it costs no API call) asserting
+  page is old. And the cadence has a test
+  (`test/publish-dashboard-launcher-ticks.test.sh`, driven through
+  `LAUNCHER_PUBLISH_CMD` so it costs no API call) asserting
   that a cold window fetches exactly once, a warm one not at all, and an aged
   stamp is refetched on the next tick. A behaviour whose failure mode is
   *looking healthy* cannot be left to a careful reading of the script.

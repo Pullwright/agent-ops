@@ -212,7 +212,7 @@ with the Reviewer's own.
       (`dump_stage_output`), so a caller capturing this function's output
       would read that transcript as the outcome and route a posted
       re-review into the dismissal fallback below. The result is one of
-      three values, read off `run_approver_stage`'s own `approver_stage_
+      five values, read off `run_approver_stage`'s own `approver_stage_
       posted` (agent-ops#988) rather than merely whether it reached a
       verdict at all: `posted` once a real GitHub review write was attempted
       and succeeded — a pull request this re-review approves is picked up
@@ -227,8 +227,70 @@ with the Reviewer's own.
       cycle indefinitely (the gap this requirement's own predecessor left
       open until agent-ops#988: before it, this case read as `posted`
       merely because a verdict was reached, so it neither dismissed nor
-      bounded, and the sweep re-engaged unboundedly); and `unavailable` when
-      no verdict was reached at all.
+      bounded, and the sweep re-engaged unboundedly); and three `unavailable-
+      *` values (agent-ops#3019) when no verdict was reached at all, told
+      apart by *why*: `unavailable-clone` when the clone, fetch or checkout
+      of the pull request's own branch failed, before `run_approver_stage`
+      is ever called; `unavailable-no-engage` when `run_approver_stage` was
+      called but never launched a model at all (the stage disabled at this
+      level, the kill switch, the credential or login absent, the refuse
+      streak unreadable, no model resolved for the tier, no open lane, a
+      project-settings refusal) or launched one that ended without being
+      killed and left nothing usable (a runner that exited non-zero on its
+      own, an unparseable result, a token re-mint failure); and
+      `unavailable-killed` when `run_model_stage` actually started the model
+      process for this recovery engagement and it was killed mid-run — a
+      rate limit, the backstop, the watchdog, or a lane mismatch. Told apart
+      by a sentinel: `_approver_restale_review` sets `stage_kill_reason` to a
+      value nothing else produces immediately before the one call that can
+      change it (`run_model_stage`, reached from inside `run_approver_stage`,
+      resets it to `""` the instant it is invoked), so a value still equal to
+      that sentinel once `run_approver_stage` returns proves the model
+      process was never launched at all, and any other value (other than the
+      `no-open-lane` `run_model_stage` itself returns before launching one)
+      proves it was launched and then killed. The three-way split replaced a
+      single undiagnosable `unavailable` that left #3019's own ten-plus
+      hours of identical `approver-unreviewed-engaged` results with no way
+      to tell "the recovery mechanism itself cannot run right now" apart
+      from "the engagement started and was cut off mid-run" — every existing
+      reader of this global already matches `posted`/`unposted` exactly and
+      falls through on anything else, so the split changes no caller's
+      behaviour by itself.
+
+      Every `unavailable-*` outcome — `unavailable-clone`, `unavailable-no-
+      engage`, and `unavailable-killed` alike — is logged as its own
+      `approver-restale-unavailable` event (`pr_url`, `repo`, `mode`,
+      `result`, `detail`); an `unavailable-killed` outcome additionally
+      carries `kill_reason` and, when known, `provider`, and — for a
+      `rate-limit` kill, computed once at the moment of the kill via
+      `limit_decide_structured` against the kill's own refusal — `resume_at`.
+      That `resume_at` gives the recovery path its own backoff, distinct
+      from the sweep's ordinary cycle-to-cycle cadence
+      (agent-ops#3019 acceptance criterion 2): before either trigger calls
+      `_approver_restale_review` again for the same pull request number,
+      `approver_restale_standdown_resume_at` reads the fleet's union log for
+      the most recent such event still carrying a `resume_at` in the future,
+      and the sweep skips the engagement and logs why instead of retrying
+      straight into a stand-down it already knows is still in force. Keyed
+      on the pull request's own number, qualified by its repo slug — shared
+      by both triggers, rather than the stale trigger's own `review_id` or
+      the unreviewed trigger's own head — because a rate-limit refusal is a
+      fact about the account, not about which review or commit was being
+      judged when it landed, so a push or a fresh review in the meantime
+      does not make a still-future `resume_at` any less true; the short
+      window this covers (hours, from the refusal's own estimate) makes the
+      occasional one-engagement-late imprecision of that choice cheaper than
+      the loop it replaces. The repo slug still qualifies the key because
+      `_approver_restale_sweep_repo` runs this same union log against every
+      configured repo in turn (`lib/standdown.sh`), and those repos' pull
+      request numbers overlap — a bare number alone would let a stand-down
+      recorded for one repo's PR suppress recovery for an unrelated PR of
+      the same number in another. This memory is the recovery path's own,
+      read from the kill's own refusal rather than from
+      `fleet_limit_resume_at_for`'s fleet-wide stand-down record: nothing on
+      the ordinary `run_approver_stage` call path
+      (`lib/coordinator-phase.sh`) feeds that record a rate limit it hits, so
+      there is no fleet-wide record for this sweep to read instead.
 
       An `unposted` outcome is bounded rather than retried every cycle:
       `approver_restale_unposted_prior_engagement` reads the fleet's union
@@ -270,11 +332,9 @@ with the Reviewer's own.
       standing review after a human acts gets its own escalation rather than
       colliding with the old one's.
 
-    A genuine re-review that reports `unavailable` — the clone or branch
-    checkout failed, or `run_approver_stage` bailed out before engaging at
-    all (the stage disabled at this level, the credential absent, the
-    refuse streak unreadable, no model resolved) — falls back to
-    `_approver_restale_dismiss`: a self-dismissal of the Approver's own
+    A genuine re-review that reports any of the three `unavailable-*` values
+    above — whichever of the three distinct reasons produced it — falls back
+    to `_approver_restale_dismiss`: a self-dismissal of the Approver's own
     stale review via `PUT .../reviews/{id}/dismissals`
     (`approver_dismiss_review`, `lib/approver.sh`), which needs no
     permission beyond what posting a review already grants, since both write
@@ -335,8 +395,11 @@ with the Reviewer's own.
     and re-judging the same head would spend a full engagement to reach the
     same verdict; the review write's own `approver_post_or_warn` retry (PR
     #1101) owns a refused post, and a write that still never lands is
-    exactly what the escalation below exists for — while an `unavailable`
-    one is retried next cycle. Both reached-a-verdict outcomes bind here
+    exactly what the escalation below exists for — while any of the three
+    `unavailable-*` outcomes is retried next cycle, unless agent-ops#3019's
+    own standdown memory (above) is still honouring an `unavailable-killed`
+    rate-limit kill's own `resume_at`, in which case the engagement is
+    skipped instead. Both reached-a-verdict outcomes bind here
     even though the stale trigger above treats them differently: splitting
     `unposted` out of `posted` sharpened that trigger's own bound, and must
     not loosen this one, where the distinction buys nothing and a fresh

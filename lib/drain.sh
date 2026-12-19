@@ -10,11 +10,12 @@
 # R2a, docs/spec/review/requirements.md).
 #
 # "At rest" (2.2a's own finishing set, applied unconditionally rather than
-# only when back-pressure trips): every repo's four finishing bands —
-# `review_feedback`, `merge_conflicts`, `dequeued`, `abandoned_drafts` — are
+# only when back-pressure trips): every repo's five finishing bands —
+# `review_feedback`, `merge_conflicts`, `dequeued`, `red_heads`,
+# `abandoned_drafts` — are
 # empty, *and* no live claim (requirement 17a) names a finishing-source ref.
-# `landing_refusals` (requirement 53) is deliberately not a fifth: whether
-# this source should share the other four's back-pressure/drain/claim/
+# `landing_refusals` (requirement 53) is deliberately not a sixth: whether
+# this source should share the other five's back-pressure/drain/claim/
 # void-guard treatment is a separate policy question issue #979's own refined
 # scope did not ask for, tracked as its own deferred item (issue #1481).
 # The second half exists because a claim can be taken moments before its PR
@@ -31,15 +32,16 @@
 # documents what it needs rather than fetching it itself.
 
 # A finishing-source claim ref, per requirement 17a: `pr-<n>-review-…`,
-# `pr-<n>-conflict-…`, `pr-<n>-dequeued-…`, `pr-<n>-abandoned-…`.
-_drain_finishing_ref_pattern='^pr-[0-9]+-(review|conflict|dequeued|abandoned)-'
+# `pr-<n>-conflict-…`, `pr-<n>-dequeued-…`, `pr-<n>-redhead-…`,
+# `pr-<n>-abandoned-…`.
+_drain_finishing_ref_pattern='^pr-[0-9]+-(review|conflict|dequeued|redhead|abandoned)-'
 
 # drain_live_finishing_claims REPOS_JSON
 # Every live claim, across every repo named in REPOS_JSON (an `.[].slug`
 # array — the same shape ordered_repos_json/all_repos_json already carry),
 # whose `item` names a finishing-source ref. One `lib/claim.sh claims` call
 # per repo — the same per-repo listing the Script already pays for elsewhere
-# in the cycle (requirement 3o) — filtered down to the four finishing kinds.
+# in the cycle (requirement 3o) — filtered down to the five finishing kinds.
 # `lib/claim.sh` is a standalone script, not sourced (#771's own split keeps
 # claim-taking out of the long-lived cycle process), so this shells out to it
 # exactly as every other claim-listing call site does; `CLAIM_GH` passes
@@ -60,7 +62,7 @@ drain_live_finishing_claims() {
 
 # drain_remaining_count REPOS_JSON
 # How many finishing-source items a drain is still waiting on: the larger of
-# (a) the four finishing bands' combined length in REPOS_JSON and (b) the
+# (a) the five finishing bands' combined length in REPOS_JSON and (b) the
 # live finishing-claim count above. Not a sum — the common case is a claim
 # whose PR this same cycle's gather already counted in (a), and adding both
 # would double it — so this is a floor on how much work remains, not an exact
@@ -69,7 +71,7 @@ drain_live_finishing_claims() {
 # (zero) band count in that case.
 drain_remaining_count() {
   local repos_json="${1:-[]}" band_count claim_count
-  band_count="$(jq '[.[].review_feedback[]?, .[].merge_conflicts[]?, .[].dequeued[]?, .[].abandoned_drafts[]?] | length' \
+  band_count="$(jq '[.[].review_feedback[]?, .[].merge_conflicts[]?, .[].dequeued[]?, .[].red_heads[]?, .[].abandoned_drafts[]?] | length' \
     <<<"$repos_json" 2>/dev/null)"
   [[ "$band_count" =~ ^[0-9]+$ ]] || band_count=0
   claim_count="$(jq 'length' <<<"$(drain_live_finishing_claims "$repos_json")" 2>/dev/null)"

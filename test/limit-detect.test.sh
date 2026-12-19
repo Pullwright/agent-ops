@@ -216,6 +216,101 @@ else
   failures=$(( failures + 1 ))
 fi
 
+# --- limit_narrow_to_phrase: confines limit_decide's scan to the matched ---
+#     phrase's own line(s) (agent-ops#3023) ---------------------------------
+noisy_dir="$(mktemp -d)"
+# Shaped after the actual incident: an unrelated ISO-8601 timestamp (a
+# "last failed" note quoted from elsewhere) sits well before the limit
+# phrase itself, which here states no reset time of its own.
+printf 'node-health: last failed 2026-11-27T22:57:58Z\nsome other diagnostic line\nrate limit hit, please retry\n' \
+  > "$noisy_dir/out"
+: > "$noisy_dir/out.stderr"
+
+narrowed="$(limit_narrow_to_phrase "$noisy_dir/out" "$noisy_dir/out.stderr")"
+assert_eq "limit_narrow_to_phrase drops the unrelated timestamp line" "" \
+  "$(grep -F '2026-11-27' <<<"$narrowed" || true)"
+assert_match "limit_narrow_to_phrase keeps the line carrying the limit phrase" \
+  'rate limit' "$narrowed"
+
+# The actual regression: feeding limit_decide the *narrowed* text (what the
+# fix does) rather than the whole blob (what agent-ops#3023 found) must
+# never produce the stale, already-past resume_at a whole-blob scan would.
+IFS=$'\t' read -r narrow_resume narrow_class narrow_reset_known < <(limit_decide "$narrowed" 3)
+assert_eq "narrowed limit_decide class is still 'other' for this phrasing" "other" "$narrow_class"
+assert_eq "narrowed limit_decide reset_known is false (no reset clause in this phrasing)" "false" "$narrow_reset_known"
+if [[ -n "$narrow_resume" ]]; then
+  narrow_resume_epoch="$(date -d "$narrow_resume" +%s 2>/dev/null || echo 0)"
+  now_epoch="$(date +%s)"
+  assert_true "narrowed limit_decide's resume_at is in the future, not the unrelated 2026-11-27 timestamp" \
+    bash -c "(( $narrow_resume_epoch > $now_epoch ))"
+else
+  printf 'FAIL - limit_decide produced no resume_at for the narrowed noisy fixture\n'
+  failures=$(( failures + 1 ))
+fi
+# Demonstrate the bug this guards against: scanning the *whole* blob (the
+# pre-fix behaviour) picks up the unrelated timestamp as if it were the
+# message's own reset time, and that timestamp is already in the past.
+whole_blob="$(cat "$noisy_dir/out" "$noisy_dir/out.stderr")"
+IFS=$'\t' read -r whole_resume _ _ < <(limit_decide "$whole_blob" 3)
+assert_eq "unnarrowed limit_decide reproduces the bug: resume_at is the unrelated timestamp" \
+  "2026-11-27T22:57:58Z" "$whole_resume"
+
+# --- limit_sanitize_resume_at: the sanity assertion at the write point -----
+sane_ts="2026-11-28T08:38:15Z"
+sane_future="2026-11-28T12:00:00Z"
+sane_out="$(limit_sanitize_resume_at "$sane_future" "$sane_ts" 3)"
+sane_rc=$?
+assert_eq "a resume_at strictly after ts passes through unchanged" "$sane_future" "$sane_out"
+assert_eq "a sane resume_at reports success" "0" "$sane_rc"
+
+# The exact incident this issue cites: resume_at ~9h40m before its own ts.
+insane_ts="2026-11-28T08:38:15Z"
+insane_resume="2026-11-27T22:57:58Z"
+insane_out="$(limit_sanitize_resume_at "$insane_resume" "$insane_ts" 3)"
+insane_rc=$?
+assert_eq "an insane resume_at (before its own ts) is rejected, not 0" "1" "$insane_rc"
+if [[ -n "$insane_out" ]]; then
+  insane_out_epoch="$(date -d "$insane_out" +%s 2>/dev/null || echo 0)"
+  insane_ts_epoch="$(date -d "$insane_ts" +%s 2>/dev/null || echo 0)"
+  assert_true "the replacement resume_at is strictly after the event's own ts" \
+    bash -c "(( $insane_out_epoch > $insane_ts_epoch ))"
+else
+  printf 'FAIL - limit_sanitize_resume_at produced no replacement resume_at\n'
+  failures=$(( failures + 1 ))
+fi
+
+equal_out="$(limit_sanitize_resume_at "$insane_ts" "$insane_ts" 3)"
+equal_rc=$?
+assert_eq "a resume_at equal to (not strictly after) ts is also rejected" "1" "$equal_rc"
+assert_match "the equal case's replacement is still a well-formed timestamp" \
+  '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$equal_out"
+
+unparseable_out="$(limit_sanitize_resume_at "not a date" "$insane_ts" 3)"
+unparseable_rc=$?
+assert_eq "an unparseable resume_at is rejected (exit 1), not a crash" "1" "$unparseable_rc"
+assert_match "an unparseable resume_at still produces a replacement timestamp" \
+  '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$unparseable_out"
+
+# `limit_cooldown_default` is schema-typed `number` (`exclusiveMinimum: 0`), so
+# a fractional cooldown is valid configuration and bash arithmetic cannot
+# evaluate it. The replacement must still be a real timestamp strictly after
+# ts: printing nothing here would have the caller assign an *empty* resume_at
+# and log the event with one, failing every downstream `resume_at > now`
+# comparison exactly as the stale value this function rejects does.
+for fractional_hours in 0.5 1.5 0 ""; do
+  fractional_out="$(limit_sanitize_resume_at "$insane_resume" "$insane_ts" "$fractional_hours")"
+  fractional_rc=$?
+  assert_eq "a cooldown of ${fractional_hours:-<empty>} still rejects the stale resume_at" \
+    "1" "$fractional_rc"
+  assert_match "a cooldown of ${fractional_hours:-<empty>} still yields a well-formed replacement" \
+    '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$fractional_out"
+  fractional_out_epoch="$(date -u -d "$fractional_out" +%s 2>/dev/null || echo 0)"
+  assert_true "a cooldown of ${fractional_hours:-<empty>} yields a replacement strictly after ts" \
+    bash -c "(( $fractional_out_epoch > $(date -u -d "$insane_ts" +%s) ))"
+done
+
+rm -rf "$noisy_dir"
+
 # --- limit_union_record: the reduction the stand-down and dashboard share --
 # Time-ordered, most-recent-wins, over both limit events.
 union_hits="$(printf '%s\n' \
@@ -593,6 +688,9 @@ strict_probe="$(bash -euo pipefail -c '
   limit_decide_structured "{}" 3 >/dev/null
   limit_decide_structured "not json at all" 3 >/dev/null || true
   limit_probe_verdict "" "" >/dev/null
+  limit_narrow_to_phrase /nonexistent /also-nonexistent >/dev/null
+  limit_sanitize_resume_at "not a date" "also not a date" 3 >/dev/null || true
+  limit_sanitize_resume_at "not a date" "also not a date" 0.5 >/dev/null || true
   echo STRICT_MODE_SURVIVED
 ' 2>&1)"
 assert_eq "every limit-detect helper survives set -e -o pipefail with a non-matching input" \
