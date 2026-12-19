@@ -281,6 +281,27 @@ lr_pick="$(fallback_select_candidate "$lr_repos" "m")"
 assert_eq "landing-refusals outranks tech-debt in the mechanical walk" "landing-refusals" "$(jq -r '.source' <<<"$lr_pick")"
 assert_eq "…and names the entry's own ref" "pr-61-landing-refusal-4718691960" "$(jq -r '.item' <<<"$lr_pick")"
 
+# --- rh_cands: requirement 3aa (issue #3048) is a gathered band like any ---
+# --- other, so the mechanical last resort has to be able to reach it — a ---
+# --- band left out of this walk is one nothing picks on the very cycle ---
+# --- every repository's own engagement said no. -----------------------------
+rh_repos='[{"slug":"acme/widgets","default_branch":"main",
+  "sources":["security","issues:urgent","review-feedback","merge-conflicts","dequeued","red-heads","landing-refusals","human-visibility","abandoned-drafts","issues:high","tech-debt","issues:medium","issues:low","code-quality"],
+  "findings":[],"review_feedback":[],"merge_conflicts":[],"dequeued":[],
+  "red_heads":[{"source":"red-heads","ref":"pr-62-redhead-1a2b3c4d5e6f","pr_number":62,"pr_url":"https://x/pull/62","title":"fix(cache): drop the stale key","branch":"agent/3048","base":"main","head_sha":"1a2b3c4d5e6f","red_since":"2026-12-05T01:23:45Z","failing_checks":[{"name":"Build and test","link":"https://x/runs/1"}],"body":"red head body"}],
+  "landing_refusals":[],"abandoned_drafts":[],"human_visibility":[],"issues":[],
+  "tech_debt":[{"source":"tech-debt","ref":"TD1","id":"TD1","title":"fix TD1","filed":"2026-08-01","url":"https://x/TD1.md","body":"TD1 body"}]}]'
+rh_pick="$(fallback_select_candidate "$rh_repos" "m")"
+assert_eq "red-heads outranks tech-debt in the mechanical walk" "red-heads" "$(jq -r '.source' <<<"$rh_pick")"
+assert_eq "…and names the entry's own ref" "pr-62-redhead-1a2b3c4d5e6f" "$(jq -r '.item' <<<"$rh_pick")"
+assert_eq "…and carries branch/pr_url/pr_number/base, exactly like a dequeued candidate's" \
+  "agent/3048 https://x/pull/62 62 main" \
+  "$(jq -r '[.branch, .pr_url, (.pr_number|tostring), .base] | join(" ")' <<<"$rh_pick")"
+# Requirement 3x: a repo that does not list the token cannot have the band
+# reached into, the same gate every other arm is held to.
+assert_eq "a repo whose sources omit red-heads falls through to tech-debt" "tech-debt" \
+  "$(jq -r '.source' <<<"$(fallback_select_candidate "$(jq -c '.[0].sources -= ["red-heads"]' <<<"$rh_repos")" "m")")"
+
 # --- mc_cands carries the gathered entry's own `base`, mirroring dq_cands ---
 # --- (agent-ops#1806): without it, requirement 31e's rebase-only capture ---
 # --- never has a base ref to compare against and never fires. --------------

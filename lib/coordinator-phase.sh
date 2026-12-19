@@ -404,12 +404,14 @@ for (( ci = 0; ci < n_cand; ci++ )); do
   pr_claim_lost=0
   c_pr_key=""
   if [[ "$c_source" == "review-feedback" || "$c_source" == "abandoned-drafts" \
-        || "$c_source" == "dequeued" || "$c_source" == "landing-refusals" \
+        || "$c_source" == "dequeued" || "$c_source" == "red-heads" \
+        || "$c_source" == "landing-refusals" \
         || ( "$c_source" == "merge-conflicts" && "$c_takeover" != "true" ) ]]; then
     # No new branch to create — the PR already exists (a human's review round for
     # review-feedback, this system's own stalled draft for abandoned-drafts, a
     # ready-but-conflicted PR of ours for merge-conflicts, a checks-failure-
-    # dequeued PR of ours for dequeued, a PR gate 4 keeps refusing to arm over
+    # dequeued PR of ours for dequeued, a red-headed PR of ours for red-heads, a
+    # PR gate 4 keeps refusing to arm over
     # an unreconciled comment for landing-refusals). The lock is a
     # create-only registry file keyed on the item ref, not a branch create that
     # would 422 against the branch already there.
@@ -595,7 +597,7 @@ selected_default_branch="$(jq -r '.default_branch // "main"' <<<"$work_order_jso
 # deterministically, rather than left to the Co-Ordinator to copy: the same
 # reasoning `pr_label`'s own header comment already gives — a mechanical field
 # needs no model judgement, and a claimed_json path (review-feedback,
-# merge-conflicts, dequeued, landing-refusals, abandoned-drafts) never passes
+# merge-conflicts, dequeued, red-heads, landing-refusals, abandoned-drafts) never passes
 # through the Co-Ordinator at all, so this is the one point every path
 # converges on before either stage prompt is assembled.
 selected_preview_json="$(preview_config_for_repo "$DEFAULTED_CONFIG" "$selected_repo")"
@@ -838,9 +840,9 @@ premerge_rebase_only_capture
 # --- 6c. Implementer stage-start merge check (requirement 31f, agent-ops#1062) ---
 # Requirement 31d's read gave the Reviewer a cheap, advisory look at whether
 # its own subject had already merged before an engagement was spent on it
-# (escalation #922) — but the Implementer's own five finishing sources
+# (escalation #922) — but the Implementer's own six finishing sources
 # (`preflight_existing_branch_source`: review-feedback, merge-conflicts,
-# dequeued, landing-refusals, abandoned-drafts, less a `merge-conflicts`
+# dequeued, red-heads, landing-refusals, abandoned-drafts, less a `merge-conflicts`
 # takeover, whose `pr_url` names Dependabot's own pull request rather than a
 # subject this stage can retire) hand it a work order whose `pr_url` can be
 # just as stale, and nothing asked GitHub about it before paying for the

@@ -69,6 +69,11 @@ sections:
 - **Pager** — every `pager-fired` and `pager-cleared` transition in the
   window, and every currently-open `pw::pager` issue. Each open page is owed a
   triage verdict from you (see below).
+- **Stuck pager evaluations** — every node whose own peer-view fetch has not
+  succeeded since `last_ok_ts`, named with that timestamp and how long it has
+  not advanced. A named node has no say in firing or clearing its own pager
+  invariants while stuck, so it is contributing nothing to the pager.
+  `_none_` is the healthy reading.
 - **Currently frozen providers** — every provider whose account is standing
   down on a usage limit *right now*, not every limit the window saw, with the
   reset time and whether the provider stated it or this system guessed. A

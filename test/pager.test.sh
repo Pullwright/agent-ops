@@ -64,12 +64,25 @@ STUB_GH_CLOSE_MODE="success"
 # precedent, never a plain variable, which would vanish with the subshell.
 STUB_GH_LAST_BODY_FILE="$WORKDIR/gh-last-body"
 : > "$STUB_GH_LAST_BODY_FILE"
+# agent-ops#3004: `_pager_refresh_issue_evidence`'s own `gh issue view
+# --json title --jq .title` on a dedup hit. Empty by default (unset by
+# every test that does not care about it) so the refresh is a no-op and
+# every pre-existing dedup test keeps seeing no "issue edit"/"issue comment"
+# calls at all.
+STUB_GH_VIEW_TITLE=""
 gh() {
   printf '%s\n' "$*" >> "$GH_CALLS_FILE"
   case "$1 $2" in
     "issue list")
       if [[ " $* " == *" all "* ]]; then printf '%s' "$STUB_GH_LIST_ALL"
       else printf '%s' "$STUB_GH_LIST_OPEN"; fi
+      return 0 ;;
+    "issue view")
+      printf '%s' "$STUB_GH_VIEW_TITLE"
+      return 0 ;;
+    "issue edit")
+      return 0 ;;
+    "issue comment")
       return 0 ;;
     "issue create")
       # Capture the --body-file's own content, the way a real create would
@@ -138,9 +151,10 @@ remedy_calls() { wc -l < "$REMEDY_CALLS_FILE" | tr -d ' '; }
 
 STUB_FIRING="true"
 STUB_EVIDENCE="the sky is falling"
+STUB_REPOS_JSON="[]"  # agent-ops#3004: an EVAL_FN's own opt-in repo-scope field
 stub_eval() {
   if [[ "$STUB_FIRING" == "true" ]]; then
-    jq -nc --arg e "$STUB_EVIDENCE" '{firing: true, evidence: $e}'
+    jq -nc --arg e "$STUB_EVIDENCE" --argjson r "$STUB_REPOS_JSON" '{firing: true, evidence: $e, repos: $r}'
   else
     printf '{"firing":false}'
   fi
@@ -190,6 +204,8 @@ assert_eq "registered keys, in registration order" "k1 k2" "$(pager_registered_k
 pager_register k1 stub_eval owner-only "changed my mind"
 assert_eq "re-registering a key replaces it rather than duplicating" "k1 k2" "$(pager_registered_keys | tr '\n' ' ' | sed 's/ $//')"
 assert_eq "  ... and the new registration wins" "owner-only" "${PAGER_REMEDY_CLASS[k1]}"
+assert_eq "pager_direct_keys names pager-eval-frozen, which never goes through pager_register" \
+  "pager-eval-frozen" "$(pager_direct_keys | tr '\n' ' ' | sed 's/ $//')"
 
 # A fifth, optional argument (agent-ops#1282) — MIN_FIRING_MINUTES_OVERRIDE,
 # `node-stale`'s own per-key filing-hysteresis override — records against the
@@ -662,6 +678,267 @@ pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
   "" ""
 assert_eq "an empty PEERS_STALE (every call site before #2266) behaves exactly as omitted" \
   "1" "$(count_events "$union_log2" pager-candidate peerstale)"
+
+# --- a frozen peers view: pager-eval-frozen catches it directly (agent-ops#2918) -
+# Special-cased inside the same peer-view-stale early return above, never
+# through pager_register/PAGER_KEYS (the branch that skips that loop
+# entirely): catches `peers_last_ok_ts` frozen past 2x
+# node_stale_after_minutes, rather than leaving it to node-stale to notice,
+# up to ~15h later, that the node behind the frozen marker has gone fully
+# dark for publication too.
+
+PAGER_EVAL_FN=(); PAGER_REMEDY_CLASS=(); PAGER_REMEDY_ARG=(); PAGER_KEYS=()
+union_log="$WORKDIR/frozen.jsonl"; : > "$union_log"
+: > "$GH_CALLS_FILE"; : > "$REMEDY_CALLS_FILE"
+STUB_GH_CREATE_FAIL=""; STUB_GH_LIST_OPEN="[]"; STUB_GH_LIST_ALL="[]"
+
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log" "$union_log" '[]' n1 c1 \
+  "" "10" "" "" "" "" "" "" "" "" "" "" "" "" \
+  "true" "2000-01-01T00:00:00Z"
+assert_eq "tick 1: last_ok_ts frozen past 2x node_stale_after_minutes logs a pager-candidate for pager-eval-frozen" \
+  "1" "$(count_events "$union_log" pager-candidate pager-eval-frozen)"
+assert_eq "  ... not yet fired" "0" "$(count_events "$union_log" pager-fired pager-eval-frozen)"
+assert_eq "  ... and the ordinary skip is still logged too" "1" \
+  "$(count_events "$union_log" pager-evaluation-skipped)"
+assert_eq "  ... the remedy never ran — this key bypasses PAGER_KEYS/pager_register entirely" \
+  "0" "$(remedy_calls)"
+
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log" "$union_log" '[]' n1 c1 \
+  "" "10" "" "" "" "" "" "" "" "" "" "" "" "" \
+  "true" "2000-01-01T00:00:00Z"
+assert_eq "tick 2 (hysteresis 0, still frozen): exactly one pager-fired for pager-eval-frozen" \
+  "1" "$(count_events "$union_log" pager-fired pager-eval-frozen)"
+assert_eq "  ... filed owner-only, assigned to the given assignee" "1" \
+  "$(grep '^issue create' "$GH_CALLS_FILE" | grep -c -- '--assignee the-owner')"
+assert_eq "  ... the remedy still never ran" "0" "$(remedy_calls)"
+
+STUB_GH_LIST_OPEN="$(jq -nc --arg u "$STUB_GH_CREATE_URL" \
+  '[{number: 601, url: $u, body: "ref: pager:pager-eval-frozen", stateReason: null}]')"
+
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log" "$union_log" '[]' n1 c1
+assert_eq "once the peers view is fresh again (PEERS_STALE omitted), pager-eval-frozen closes" \
+  "1" "$(count_events "$union_log" pager-cleared pager-eval-frozen)"
+assert_eq "  ... the tracking issue got a close call" "1" \
+  "$(grep -c '^issue close' "$GH_CALLS_FILE")"
+
+# --- a candidate that recovers before firing resets to clear, not fired -----
+# Mirrors _pager_evaluate_one's own candidate:false reset: a candidate the
+# peers view recovers out of before MIN_FIRING_MINUTES elapses must not
+# linger as the key's latest event, or a later, unrelated freeze would
+# inherit its stale first_seen and fire immediately off it.
+union_log3="$WORKDIR/frozen-recovers.jsonl"; : > "$union_log3"
+: > "$GH_CALLS_FILE"; : > "$REMEDY_CALLS_FILE"
+STUB_GH_CREATE_FAIL=""; STUB_GH_LIST_OPEN="[]"; STUB_GH_LIST_ALL="[]"
+
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 999999 "$union_log3" "$union_log3" '[]' n1 c1 \
+  "" "10" "" "" "" "" "" "" "" "" "" "" "" "" \
+  "true" "2000-01-01T00:00:00Z"
+assert_eq "candidate logged, held below its own (very high) firing threshold" \
+  "1" "$(count_events "$union_log3" pager-candidate pager-eval-frozen)"
+assert_eq "  ... not fired" "0" "$(count_events "$union_log3" pager-fired pager-eval-frozen)"
+
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log3" "$union_log3" '[]' n1 c1
+assert_eq "peers fresh again before firing: the candidate resets to clear, not fired" \
+  "1" "$(count_events "$union_log3" pager-candidate-cleared pager-eval-frozen)"
+assert_eq "  ... never filed" "0" "$(count_events "$union_log3" pager-fired pager-eval-frozen)"
+assert_eq "  ... no issue created" "0" "$(grep -c '^issue create' "$GH_CALLS_FILE")"
+
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log3" "$union_log3" '[]' n1 c1 \
+  "" "10" "" "" "" "" "" "" "" "" "" "" "" "" \
+  "true" "2000-01-01T00:00:00Z"
+assert_eq "a later, unrelated freeze starts its own fresh candidate rather than reusing the old first_seen" \
+  "2" "$(count_events "$union_log3" pager-candidate pager-eval-frozen)"
+assert_eq "  ... and does not fire immediately off the stale first_seen" \
+  "0" "$(count_events "$union_log3" pager-fired pager-eval-frozen)"
+
+# The existing peer-view-stale block above (no threshold passed) must stay a
+# true no-op for this key too: an empty/omitted node_stale_after_minutes
+# makes no transition at all, only the ordinary skip.
+union_log2="$WORKDIR/frozen-no-threshold.jsonl"; : > "$union_log2"
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log2" "$union_log2" '[]' n1 c1 \
+  "" "" "" "" "" "" "" "" "" "" "" "" "" "" \
+  "true" "2000-01-01T00:00:00Z"
+assert_eq "no node_stale_after_minutes: pager-eval-frozen makes no transition at all" \
+  "0" "$(count_events "$union_log2" pager-candidate pager-eval-frozen)"
+assert_eq "  ... and exactly one pager-evaluation-skipped, same as before this guard existed" \
+  "1" "$(count_events "$union_log2" pager-evaluation-skipped)"
+
+# --- a healthy peer must not close a different node's own frozen page ------
+# (agent-ops#2924 review) — `pager-eval-frozen`'s key carries no node
+# dimension of its own, even though the fact it tracks (this node's own
+# peers marker having frozen) is node-local, so the ordinary-path close has
+# to check which node produced the key's own last transition before closing
+# or clearing it. Without that check, any node whose own peers view is
+# fresh reads a *different*, still-frozen node's own `pager-fired` out of
+# the shared union and closes it as if its own recovery cleared the fact —
+# suppressing the owner-only alert for the rest of that other node's freeze
+# (agent-ops#2918).
+union_log4="$WORKDIR/frozen-cross-node.jsonl"; : > "$union_log4"
+: > "$GH_CALLS_FILE"; : > "$REMEDY_CALLS_FILE"
+STUB_GH_CREATE_FAIL=""; STUB_GH_LIST_OPEN="[]"; STUB_GH_LIST_ALL="[]"
+
+# n1 freezes: candidate, then fired.
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log4" "$union_log4" '[]' n1 c1 \
+  "" "10" "" "" "" "" "" "" "" "" "" "" "" "" \
+  "true" "2000-01-01T00:00:00Z"
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log4" "$union_log4" '[]' n1 c1 \
+  "" "10" "" "" "" "" "" "" "" "" "" "" "" "" \
+  "true" "2000-01-01T00:00:00Z"
+assert_eq "n1 freezes and fires pager-eval-frozen" \
+  "1" "$(count_events "$union_log4" pager-fired pager-eval-frozen)"
+
+STUB_GH_LIST_OPEN="$(jq -nc --arg u "$STUB_GH_CREATE_URL" \
+  '[{number: 601, url: $u, body: "ref: pager:pager-eval-frozen", stateReason: null}]')"
+
+# n2's own peers view is fresh — it takes the ordinary path and reads n1's
+# fired event out of the shared union.
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log4" "$union_log4" '[]' n2 c1
+assert_eq "a healthy peer (n2) reaching the ordinary path does not close n1's own page" \
+  "0" "$(count_events "$union_log4" pager-cleared pager-eval-frozen)"
+assert_eq "  ... nor does it call gh issue close" \
+  "0" "$(grep -c '^issue close' "$GH_CALLS_FILE")"
+assert_eq "  ... the key is still fired" \
+  "fired" "$(pager_state_for pager-eval-frozen < "$union_log4")"
+
+# n1 itself recovers: its own ordinary path now closes its own page.
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log4" "$union_log4" '[]' n1 c1
+assert_eq "n1's own recovery closes its own page" \
+  "1" "$(count_events "$union_log4" pager-cleared pager-eval-frozen)"
+assert_eq "  ... and does call gh issue close" \
+  "1" "$(grep -c '^issue close' "$GH_CALLS_FILE")"
+
+# Same cross-node check at the candidate stage: a healthy peer must not
+# cancel another node's own accumulating candidate either.
+union_log5="$WORKDIR/frozen-cross-node-candidate.jsonl"; : > "$union_log5"
+: > "$GH_CALLS_FILE"; : > "$REMEDY_CALLS_FILE"
+STUB_GH_CREATE_FAIL=""; STUB_GH_LIST_OPEN="[]"; STUB_GH_LIST_ALL="[]"
+
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 999999 "$union_log5" "$union_log5" '[]' n1 c1 \
+  "" "10" "" "" "" "" "" "" "" "" "" "" "" "" \
+  "true" "2000-01-01T00:00:00Z"
+assert_eq "n1 begins a candidate, held below its own (very high) firing threshold" \
+  "1" "$(count_events "$union_log5" pager-candidate pager-eval-frozen)"
+
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log5" "$union_log5" '[]' n2 c1
+assert_eq "a healthy peer (n2) must not clear n1's own accumulating candidate" \
+  "0" "$(count_events "$union_log5" pager-candidate-cleared pager-eval-frozen)"
+assert_eq "  ... the key is still a candidate" \
+  "candidate" "$(pager_state_for pager-eval-frozen < "$union_log5")"
+
+# --- agent-ops#3004: a repo-scoped invariant's dedup item folds in the ------
+# repo(s) its own evidence names, so a fire naming a disjoint repo set opens
+# its own tracking issue rather than reusing whichever one the bare key
+# already has open for an unrelated repo. Modelled here via `stub_eval`'s own
+# `STUB_REPOS_JSON` (a verdict `repos` field, the opt-in `_pager_evaluate_one`
+# reads) rather than `pager_eval_landing_never_armed` itself — test/
+# pager-invariants.test.sh covers that function's own `repos` field; this
+# file's job is the generic plumbing any repo-scoped EVAL_FN gets for free.
+PAGER_EVAL_FN=(); PAGER_REMEDY_CLASS=(); PAGER_REMEDY_ARG=(); PAGER_KEYS=()
+pager_register scoped stub_eval owner-only "decide this"
+
+union_log_scoped_a="$WORKDIR/scoped-a.jsonl"; : > "$union_log_scoped_a"
+: > "$GH_CALLS_FILE"; : > "$STUB_GH_LAST_BODY_FILE"
+STUB_FIRING="true"; STUB_REPOS_JSON='["repo-a"]'; STUB_EVIDENCE="repo-a is broken"
+STUB_GH_LIST_OPEN="[]"; STUB_GH_LIST_ALL="[]"; STUB_GH_VIEW_TITLE=""
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log_scoped_a" "$union_log_scoped_a" '[]' n1 c1
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log_scoped_a" "$union_log_scoped_a" '[]' n1 c1
+assert_eq "a repo-scoped fire files its own tracking issue" "1" \
+  "$(grep -c '^issue create' "$GH_CALLS_FILE")"
+assert_eq "  ... with the firing repo folded into the dedup item reference" "1" \
+  "$(grep -cF 'ref: pager:scoped:repo-a' "$STUB_GH_LAST_BODY_FILE")"
+# ... but the dedup *search* stays on the bare `pager:<key>` prefix, the full
+# reference staying the body-contains needle: GitHub's own issue search
+# matches nothing at all for a query carrying a second colon, so searching the
+# scoped reference whole would find no page ever and file a duplicate on every
+# re-fire (see `_pager_search_term`). Asserted on the query `gh` was actually
+# handed, since the stub answers every search alike.
+assert_eq "  ... searched on the bare key prefix, never the scoped reference" "1" \
+  "$(grep -cF -- '--search pager:scoped --limit' "$GH_CALLS_FILE")"
+assert_eq "  ... and never on the scoped reference, which GitHub cannot match" "0" \
+  "$(grep -cF -- '--search pager:scoped:repo-a' "$GH_CALLS_FILE")"
+
+# A disjoint repo set for the identical key must not dedup onto repo-a's
+# still-open issue (agent-ops#3004's own cross-repo reuse), even though the
+# fake GitHub it searches still carries that issue open.
+union_log_scoped_b="$WORKDIR/scoped-b.jsonl"; : > "$union_log_scoped_b"
+: > "$GH_CALLS_FILE"
+STUB_REPOS_JSON='["repo-b"]'; STUB_EVIDENCE="repo-b is broken"
+STUB_GH_LIST_OPEN="$(jq -nc '[{number: 501, url: "https://github.com/o/r/issues/501",
+                               body: "ref: pager:scoped:repo-a", stateReason: null}]')"
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log_scoped_b" "$union_log_scoped_b" '[]' n1 c1
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log_scoped_b" "$union_log_scoped_b" '[]' n1 c1
+assert_eq "a disjoint repo set opens its own tracking issue rather than reusing repo-a's" \
+  "1" "$(grep -c '^issue create' "$GH_CALLS_FILE")"
+
+# The *same* repo set, by contrast, dedups onto the already-open issue — and
+# that dedup hit refreshes the issue's own title/body to the newer evidence
+# (agent-ops#3004's scope item 3), rather than leaving it showing whichever
+# evidence first created it.
+union_log_scoped_c="$WORKDIR/scoped-c.jsonl"; : > "$union_log_scoped_c"
+: > "$GH_CALLS_FILE"
+STUB_REPOS_JSON='["repo-a"]'; STUB_EVIDENCE="repo-a is broken worse now"
+STUB_GH_LIST_OPEN="$(jq -nc '[{number: 501, url: "https://github.com/o/r/issues/501",
+                               body: "ref: pager:scoped:repo-a", stateReason: null}]')"
+STUB_GH_VIEW_TITLE="Pager: scoped (repo-a is broken)"
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log_scoped_c" "$union_log_scoped_c" '[]' n1 c1
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "the-owner" "" 0 "$union_log_scoped_c" "$union_log_scoped_c" '[]' n1 c1
+assert_eq "the same repo set reuses the existing issue instead of filing a new one" \
+  "0" "$(grep -c '^issue create' "$GH_CALLS_FILE")"
+assert_eq "  ... and its title is refreshed to the newer evidence" "1" \
+  "$(grep -cF 'issue edit 501 -R o/r --title Pager: scoped (repo-a is broken worse now)' "$GH_CALLS_FILE")"
+assert_eq "  ... with a comment noting the update" "1" \
+  "$(grep -cF 'issue comment 501 -R o/r --body Updated evidence' "$GH_CALLS_FILE")"
+
+# ... and a dedup hit whose evidence has *not* changed refreshes nothing —
+# the refresh is keyed on the title actually differing, never unconditional.
+# Exercised directly against `_pager_create_issue` rather than through the
+# full state machine: a key already `fired` never re-calls `pager_file` for
+# an unchanged verdict (the `fired:true` no-op above the switch), so routing
+# this particular case through `pager_evaluate` would pass for the wrong
+# reason.
+: > "$GH_CALLS_FILE"
+STUB_GH_VIEW_TITLE="Pager: scoped (repo-a is broken worse now)"
+unchanged_body="$WORKDIR/unchanged-body"; : > "$unchanged_body"
+_pager_create_issue "o/r" "pager:scoped:repo-a" "pw::pager" \
+  "Pager: scoped (repo-a is broken worse now)" "$unchanged_body" "the-owner" \
+  >/dev/null
+assert_eq "an unchanged dedup hit edits nothing" "0" \
+  "$(grep -c '^issue edit' "$GH_CALLS_FILE")"
+assert_eq "  ... and comments nothing" "0" \
+  "$(grep -c '^issue comment' "$GH_CALLS_FILE")"
+rm -f "$unchanged_body"
+
+# The search-term narrowing itself, directly: a bare reference is handed to
+# the search untouched, a scoped one loses only its repo-scope segment, and a
+# remedy's own `pager-reader:` prefix is narrowed the same way.
+assert_eq "a bare item reference is searched as it stands" "pager:scoped" \
+  "$(_pager_search_term 'pager:scoped')"
+assert_eq "  ... a repo-scoped one is searched on its bare key prefix" "pager:scoped" \
+  "$(_pager_search_term 'pager:scoped:repo-a+repo-b')"
+assert_eq "  ... and so is a remedy's own pager-reader reference" \
+  "pager-reader:landing-never-armed" \
+  "$(_pager_search_term 'pager-reader:landing-never-armed:o/r')"
+
+STUB_REPOS_JSON="[]"; STUB_GH_VIEW_TITLE=""; STUB_EVIDENCE="the sky is falling"
 
 # --- the notify guard leaves the exit status alone ----------------------------
 # This file sources lib/pager.sh without lib/notify.sh, so `notify_post` is

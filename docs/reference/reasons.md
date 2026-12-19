@@ -376,6 +376,20 @@ A pull request older than `approver_unreviewed_engage_after_hours` carries no st
 - **Is a fault?** Yes. A pull request fell outside the sweep meant to catch exactly this.
 - **What to do:** Handled automatically by `pager_remedy_pr_unreviewed`.
 
+### `void-extract-nearing-arg-max-cap`
+
+The void extract's own `warning` (naming the 131072-byte MAX_ARG_STRLEN cap, as either "approaching" or "exceeded" depending on the extract's actual size) appeared in the trailing 24h, even after that cycle's own retirement ran (requirement 34n) — the same shape of fault behind the 2026-08-12 fleet-wide livelock.
+
+- **Is a fault?** Maybe. First confirm `retire_void_items`'s callers (`lib/candidate-gather.sh`) are still supplying a complete `ACTIONED_JSON` — `test/void-retire-wiring.test.sh` guards the known ways this has regressed before.
+- **What to do:** If the wiring is sound, decide between lowering `void_retire_after_days` (shortens how long a retired-but-still-referenced id stays covered by dedup against being re-voided) and raising this warning's own byte safety margin (only changes when the warning fires, not retention) — the page's own evidence carries the matched warning's byte/entry counts.
+
+### `void-retirement-stalled`
+
+No `void-retired` event has been logged fleet-wide for `pager_void_retirement_stall_hours` despite `void-extract-nearing-arg-max-cap` (above) being active in the same trailing 24h — the act-on-void sweep (requirement 34k, `scripts/close-void-github-items.sh`) has gone quiet while the symptom it exists to relieve is still visible, distinct from merely losing the accrual race.
+
+- **Is a fault?** Yes, usually. A working sweep still produces `void-retired` events periodically even while losing ground; a sustained silence from it says the sweep itself has stopped.
+- **What to do:** Check this cycle's own `void-close-sweep.err` log and the per-repo "received N candidate(s) but produced zero actions" `warning` that `lib/candidate-gather.sh` logs when the sweep is handed candidates but takes no action, then `close-void-github-items.sh` directly.
+
 ## Landing refusal classes
 
 `_LANDING_REFUSAL_CLASSES` (`lib/landing.sh`) is the closed set of values

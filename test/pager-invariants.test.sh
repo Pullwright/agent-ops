@@ -272,6 +272,13 @@ STUB_GH_EDIT_STDERR="'the-label' not found"
 declare -A STUB_GH_API_MAP=()
 STUB_GH_COMMENT_OK=1
 declare -A STUB_GH_PR_LIST_BY_REPO=()
+# agent-ops#3004's own: `_pager_refresh_issue_evidence`'s `gh issue view
+# <n> -R <repo> --json title --jq .title` — distinguished from the
+# PR/issue-state `issue view <n> -R <repo>` lookup above (no `--json`) by
+# whether `--json` is present at all, since both share the same "$1 $2".
+# Empty by default, so every existing dedup-free test (STUB_GH_LIST_OPEN is
+# always "[]" / empty-by-label in this file) never reaches it.
+STUB_GH_VIEW_TITLE=""
 gh() {
   printf '%s\n' "$*" >> "$GH_CALLS_FILE"
   if [[ "$1" == "api" ]]; then
@@ -310,7 +317,9 @@ gh() {
     "issue comment") if (( STUB_GH_COMMENT_OK )); then return 0; else return 1; fi ;;
     "issue edit") if (( STUB_GH_EDIT_OK )); then return 0; else printf '%s\n' "$STUB_GH_EDIT_STDERR" >&2; return 1; fi ;;
     "pr view") gh_state_lookup "$STUB_GH_PR_STATE_MAP" "$3" ;;
-    "issue view") gh_state_lookup "$STUB_GH_ISSUE_STATE_MAP" "$3" ;;
+    "issue view")
+      if [[ " $* " == *" title "* ]]; then printf '%s' "$STUB_GH_VIEW_TITLE"
+      else gh_state_lookup "$STUB_GH_ISSUE_STATE_MAP" "$3"; fi ;;
     *) return 1 ;;
   esac
 }
@@ -595,6 +604,38 @@ assert_eq "  ... issue #7 (retired key) was closed" "1" "$(grep -c '^issue close
 assert_eq "  ... issue #8 (live key, own item still open) was left alone" "0" "$(grep -c '^issue close 8 ' "$GH_CALLS_FILE")"
 assert_eq "  ... issue #9 (live key, own item concluded) was closed" "1" "$(grep -c '^issue close 9 ' "$GH_CALLS_FILE")"
 
+# --- page-outlived-item: a directly-driven key is exempt (agent-ops#2918) --
+#
+# `pager-eval-frozen` is never in PAGER_KEYS — it is driven directly from
+# inside pager_evaluate's own peer-view-stale branch
+# (_pager_evaluate_frozen_guard, lib/pager.sh), never through
+# pager_register — so without pager_direct_keys' own exemption its page
+# would read exactly like #7's genuinely orphaned one above and be retired
+# within one evaluation pass of ever being filed (the defect found in
+# review on PR #2924). Page #10 carries no item footer at all — the real
+# shape pager_file leaves an owner-only page in, since the evidence it
+# files is prose about a frozen timestamp, not a PR or issue link — so a
+# regression here would show up as an orphaned-key retirement, never an
+# item-concluded one.
+: > "$GH_CALLS_FILE"
+STUB_GH_LIST_BY_LABEL=(
+  [enabler-escalation]="[]"
+  [pw::pager]="$(jq -nc \
+    --arg b10 'Pager: pager-eval-frozen fired.
+
+---
+Filed automatically by lib/pager.sh (issue #1278).
+ref: pager:pager-eval-frozen' \
+    '[{number:10,url:"https://github.com/o/r/issues/10",body:$b10}]')"
+)
+
+verdict="$(pager_eval_page_outlived_item "" "")"
+assert_eq "a directly-driven key's own open page: does not fire" "false" "$(jq -r '.firing' <<<"$verdict")"
+
+outcome="$(pager_remedy_page_outlived_item page-outlived-item "irrelevant, re-derived live")"
+assert_eq "the remedy leaves the directly-driven key's page alone" "closed 0 outlived page(s)" "$outcome"
+assert_eq "  ... issue #10 was not closed" "0" "$(grep -c '^issue close 10 ' "$GH_CALLS_FILE")"
+
 # --- firing-missed (agent-ops#1282) ---------------------------------------------
 
 cycle_ev() {  # cycle_ev TS NODE CYCLE EVENT [EXTRA_JSON]
@@ -850,13 +891,18 @@ assert_eq "no configured threshold: never fires" "false" \
   "$(jq -r '.firing' <<<"$(pager_eval_updater_stuck "$us_nodes" /dev/null)")"
 PAGER_EVAL_UPDATER_STUCK_AFTER_MINUTES=20
 
-# --- review-pipeline-failing (agent-ops#1282) ------------------------------------
-# Every fixture run below carries the shape review-cycle.sh actually writes:
-# its `cleanup()` EXIT trap logs `review-end` on *every* run whatever
-# happened, and both ordinary `review-attempt-failed` sites `return 0`, so a
-# failed run's own `review-end` still reports `exit_code: 0`. A reader that
-# reduced over raw events and reset on that would reset on the very run that
-# just failed; these fixtures are what prove it does not.
+# --- review-pipeline-failing (agent-ops#1282, agent-ops#3035) ---------------------
+# Every fixture run below carries the shape review-cycle.sh actually writes
+# for the `project-reviewer` stage: its `cleanup()` EXIT trap logs
+# `review-end` on *every* run whatever happened, and both ordinary
+# `review-attempt-failed` sites `return 0`, so a failed run's own
+# `review-end` still reports `exit_code: 0`. A reader that reduced over raw
+# events and reset on that would reset on the very run that just failed;
+# these fixtures are what prove it does not. Each `review-stage-end`/
+# `review-attempt-failed` pair also carries the fine-grained `cycle` id
+# ("<review id>:<repo>" in production) the invariant now joins on instead of
+# the bare `review` id, so one repository's own failure can never be read as
+# another's.
 
 review_ev() {  # review_ev TS NODE REVIEW EVENT [EXTRA_JSON]
   jq -nc --arg ts "$1" --arg n "$2" --arg r "$3" --arg e "$4" --argjson extra "${5:-{\}}" \
@@ -864,29 +910,33 @@ review_ev() {  # review_ev TS NODE REVIEW EVENT [EXTRA_JSON]
 }
 rv_log="$WORKDIR/review-log.jsonl"
 write_log "$rv_log" \
-  "$(review_ev 2026-09-09T09:00:00Z n1 r1 review-stage-end '{"rc":1}')" \
-  "$(review_ev 2026-09-09T09:01:00Z n1 r1 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:00:00Z n1 r1 review-stage-end '{"stage":"project-reviewer","cycle":"r1","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:01:00Z n1 r1 review-attempt-failed '{"stage":"project-reviewer","cycle":"r1","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:02:00Z n1 r1 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:10:00Z n1 r2 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:10:00Z n1 r2 review-stage-end '{"stage":"project-reviewer","cycle":"r2","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:11:00Z n1 r2 review-attempt-failed '{"stage":"project-reviewer","cycle":"r2","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:12:00Z n1 r2 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:20:00Z n1 r3 review-stage-end '{"rc":124}')" \
-  "$(review_ev 2026-09-09T09:21:00Z n1 r3 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:20:00Z n1 r3 review-stage-end '{"stage":"project-reviewer","cycle":"r3","exit_code":124}')" \
+  "$(review_ev 2026-09-09T09:21:00Z n1 r3 review-attempt-failed '{"stage":"project-reviewer","cycle":"r3","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:22:00Z n1 r3 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T08:00:00Z n2 s1 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T08:00:00Z n2 s1 review-stage-end '{"stage":"project-reviewer","cycle":"s1","exit_code":1}')" \
+  "$(review_ev 2026-09-09T08:01:00Z n2 s1 review-attempt-failed '{"stage":"project-reviewer","cycle":"s1","stage_failure":true}')" \
   "$(review_ev 2026-09-09T08:02:00Z n2 s1 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T08:30:00Z n2 s2 review-stage-end '{"rc":0}')" \
+  "$(review_ev 2026-09-09T08:30:00Z n2 s2 review-stage-end '{"stage":"project-reviewer","cycle":"s2","exit_code":0}')" \
   "$(review_ev 2026-09-09T08:32:00Z n2 s2 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:00:00Z n2 s3 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:00:00Z n2 s3 review-stage-end '{"stage":"project-reviewer","cycle":"s3","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:01:00Z n2 s3 review-attempt-failed '{"stage":"project-reviewer","cycle":"s3","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:02:00Z n2 s3 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:30:00Z n2 s4 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:30:00Z n2 s4 review-stage-end '{"stage":"project-reviewer","cycle":"s4","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:31:00Z n2 s4 review-attempt-failed '{"stage":"project-reviewer","cycle":"s4","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:32:00Z n2 s4 review-end '{"exit_code":0}')"
 PAGER_EVAL_REVIEW_UNION_LOG_FILE="$rv_log"
 verdict="$(pager_eval_review_pipeline_failing "" "")"
 assert_eq "three failed runs, each ending review-end exit_code 0, still fire" "true" \
   "$(jq -r '.firing' <<<"$verdict")"
 assert_eq "  ... names exactly the node with the streak" "n1" "$(jq -r '.nodes | join(",")' <<<"$verdict")"
-assert_eq "  ... the evidence counts runs, not the events within them" "1" \
-  "$(grep -c 'n1 (3 runs)' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+assert_eq "  ... the evidence counts attempts, not the events within them" "1" \
+  "$(grep -c 'n1 (3 attempts)' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... a run that completed a review resets: n2's own 2-run tail does not fire" "0" \
   "$(jq -r '.nodes | index("n2") != null' <<<"$verdict" | grep -c true)"
 assert_eq "  ... names agent-ops#996's own project-reviewer verdict, the per-node reading this is the alarm for" "1" \
@@ -903,16 +953,65 @@ assert_reduced_verdict_eq review-pipeline-failing "" /dev/null
 # guessed at here (R19's own heartbeat verdict is what answers it positively).
 rv_log_idle="$WORKDIR/review-log-idle.jsonl"
 write_log "$rv_log_idle" \
-  "$(review_ev 2026-09-09T09:00:00Z n1 r1 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:00:00Z n1 r1 review-stage-end '{"stage":"project-reviewer","cycle":"r1","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:01:00Z n1 r1 review-attempt-failed '{"stage":"project-reviewer","cycle":"r1","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:02:00Z n1 r1 review-end '{"exit_code":0}')" \
   "$(review_ev 2026-09-09T09:10:00Z n1 r2 review-stand-down '{"cause":"peer-pipeline-busy"}')" \
   "$(review_ev 2026-09-09T09:12:00Z n1 r2 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:20:00Z n1 r3 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:20:00Z n1 r3 review-stage-end '{"stage":"project-reviewer","cycle":"r3","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:21:00Z n1 r3 review-attempt-failed '{"stage":"project-reviewer","cycle":"r3","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:22:00Z n1 r3 review-end '{"exit_code":0}')" \
-  "$(review_ev 2026-09-09T09:30:00Z n1 r4 review-attempt-failed)" \
+  "$(review_ev 2026-09-09T09:30:00Z n1 r4 review-stage-end '{"stage":"project-reviewer","cycle":"r4","exit_code":1}')" \
+  "$(review_ev 2026-09-09T09:31:00Z n1 r4 review-attempt-failed '{"stage":"project-reviewer","cycle":"r4","stage_failure":true}')" \
   "$(review_ev 2026-09-09T09:32:00Z n1 r4 review-end '{"exit_code":0}')"
 PAGER_EVAL_REVIEW_UNION_LOG_FILE="$rv_log_idle"
 assert_eq "a stood-down run between failures neither resets nor counts" "true" \
+  "$(jq -r '.firing' <<<"$(pager_eval_review_pipeline_failing "" "")")"
+
+# agent-ops#3035/#3090: reproducing cycle 20261203T034101Z-poetic-1-3625328's
+# own two `project-reviewer` attempts — Poetic-Poems/poetic-fiddle's own
+# `review-stage-end` (`exit_code: 0`) at 04:20:30Z and Pullwright/agent-ops's
+# rate-limit kill at 04:42:44Z — on top of the pre-existing streak of 2 the
+# real #3031 page's own history carried into that run. Both attempts share one
+# `review` id, so grouping by that id (the defect this invariant carried
+# before #3035) read the whole run as failed, extended the streak to 3 and
+# fired — which is what kept #3031 open eight days after the pipeline had
+# recovered. Joined on the fine-grained `cycle` instead, poetic-fiddle's own
+# success resets the streak to 0 and the agent-ops attempt leaves it at 1,
+# below the threshold: the page clears with no usage-limit exclusion needed
+# (agent-ops#3095).
+rv_log_mixed="$WORKDIR/review-log-mixed.jsonl"
+write_log "$rv_log_mixed" \
+  "$(review_ev 2026-12-03T04:00:00Z poetic-1 p1 review-stage-end '{"stage":"project-reviewer","cycle":"p1","exit_code":1}')" \
+  "$(review_ev 2026-12-03T04:00:05Z poetic-1 p1 review-attempt-failed '{"stage":"project-reviewer","cycle":"p1","stage_failure":true}')" \
+  "$(review_ev 2026-12-03T04:10:00Z poetic-1 p2 review-stage-end '{"stage":"project-reviewer","cycle":"p2","exit_code":1}')" \
+  "$(review_ev 2026-12-03T04:10:05Z poetic-1 p2 review-attempt-failed '{"stage":"project-reviewer","cycle":"p2","stage_failure":true}')" \
+  "$(review_ev 2026-12-03T04:20:30Z poetic-1 20261203T034101Z-poetic-1-3625328 review-stage-end \
+      '{"stage":"project-reviewer","cycle":"20261203T034101Z-poetic-1-3625328:poetic-fiddle","exit_code":0}')" \
+  "$(review_ev 2026-12-03T04:42:44Z poetic-1 20261203T034101Z-poetic-1-3625328 review-stage-end \
+      '{"stage":"project-reviewer","cycle":"20261203T034101Z-poetic-1-3625328:agent-ops","exit_code":1,"kill_reason":"rate-limit"}')" \
+  "$(review_ev 2026-12-03T04:42:45Z poetic-1 20261203T034101Z-poetic-1-3625328 review-attempt-failed \
+      '{"stage":"project-reviewer","cycle":"20261203T034101Z-poetic-1-3625328:agent-ops","stage_failure":true}')"
+PAGER_EVAL_REVIEW_UNION_LOG_FILE="$rv_log_mixed"
+assert_eq "a repo's own success resets the streak even when another repo in the same run failed" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_review_pipeline_failing "" "")")"
+
+# A usage-limit kill counts toward the streak like any other failed attempt,
+# exactly as lib/stage-health.sh's `stage_health_verdicts` counts it for the
+# per-node verdict (agent-ops#996) this invariant is the fleet-vantage reader
+# of — the two readers agree because neither excludes it. Whether such a kill
+# should count at all is agent-ops#3095; this fixture pins today's answer so
+# that question is settled deliberately rather than drifted into.
+rv_log_rate_limited="$WORKDIR/review-log-rate-limited.jsonl"
+write_log "$rv_log_rate_limited" \
+  "$(review_ev 2026-12-03T04:00:00Z n3 g1 review-stage-end '{"stage":"project-reviewer","cycle":"g1:a","exit_code":1,"kill_reason":"rate-limit"}')" \
+  "$(review_ev 2026-12-03T04:00:05Z n3 g1 review-attempt-failed '{"stage":"project-reviewer","cycle":"g1:a","stage_failure":true}')" \
+  "$(review_ev 2026-12-03T04:10:00Z n3 g2 review-stage-end '{"stage":"project-reviewer","cycle":"g2:a","exit_code":1,"kill_reason":"rate-limit"}')" \
+  "$(review_ev 2026-12-03T04:10:05Z n3 g2 review-attempt-failed '{"stage":"project-reviewer","cycle":"g2:a","stage_failure":true}')" \
+  "$(review_ev 2026-12-03T04:30:00Z n3 g3 review-stage-end '{"stage":"project-reviewer","cycle":"g3:a","exit_code":1,"kill_reason":"rate-limit"}')" \
+  "$(review_ev 2026-12-03T04:30:05Z n3 g3 review-attempt-failed '{"stage":"project-reviewer","cycle":"g3:a","stage_failure":true}')"
+PAGER_EVAL_REVIEW_UNION_LOG_FILE="$rv_log_rate_limited"
+assert_eq "three rate-limit kills in a row still fire, the same reading stage_health_verdicts gives" "true" \
   "$(jq -r '.firing' <<<"$(pager_eval_review_pipeline_failing "" "")")"
 
 PAGER_EVAL_REVIEW_UNION_LOG_FILE=""
@@ -1602,15 +1701,48 @@ assert_eq "  ... a repo at human is excluded despite the same refusal pattern" "
 assert_eq "  ... a repo with no landing-refused activity in the window never fires" "0" \
   "$(grep -c 'idle/repo' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_reduced_verdict_eq landing-never-armed "[]" "$lna_log"
+# agent-ops#3004: the verdict's own `repos` field names exactly the firing
+# repo(s), sorted — `_pager_evaluate_one`'s opt-in convention for folding a
+# repo-scoped invariant's firing repo(s) into its dedup item, so a later fire
+# naming a disjoint repo set never reuses this one's own tracking issue.
+assert_eq "  ... the verdict's own repos field names the one firing repo" \
+  '["o/r"]' "$(jq -c '.repos' <<<"$verdict")"
 
 : > "$GH_CALLS_FILE"
 PAGER_REMEDY_REPO="reader/repo"
+PAGER_REMEDY_REPO_SCOPE="o/r"  # agent-ops#3004: what pager_file would derive from the verdict's own `repos` field
 outcome="$(pager_remedy_landing_never_armed landing-never-armed "$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "the remedy reports what it filed" "1" "$(grep -c 'reader/repo#701' <<<"$outcome")"
 assert_eq "  ... labelled pw::type:tech-debt" "1" \
   "$(grep '^issue create' "$GH_CALLS_FILE" | grep -c 'pw::type:tech-debt')"
 assert_eq "  ... the histogram carries 'unknown', so the body names the #718 signature" "1" \
   "$(grep -c 'This is the #718 signature' "$WORKDIR/last-issue-body")"
+
+# agent-ops#3004: the remedy's own item reference folds in
+# PAGER_REMEDY_REPO_SCOPE exactly as pager_file's does, so a later fire
+# naming a different repo never dedups onto this repo's tech-debt issue.
+assert_eq "  ... the filed issue's own ref names the repo-scoped item" "1" \
+  "$(grep -cF 'ref: pager-reader:landing-never-armed:o/r' "$WORKDIR/last-issue-body")"
+
+# A dedup hit (the same repo scope, already open) refreshes the existing
+# issue's title/body to the newer evidence instead of leaving it stale.
+: > "$GH_CALLS_FILE"
+STUB_GH_LIST_BY_LABEL=(["pw::type:tech-debt"]='[{"number": 701,
+  "url": "https://github.com/reader/repo/issues/701",
+  "body": "ref: pager-reader:landing-never-armed:o/r", "stateReason": null}]')
+STUB_GH_VIEW_TITLE="Pager: landing-never-armed fired (an older evidence string)"
+outcome="$(pager_remedy_landing_never_armed landing-never-armed "$(jq -r '.evidence' <<<"$verdict")")"
+assert_eq "  ... a same-repo-scope dedup hit reuses the issue (no new create)" "0" \
+  "$(grep -c '^issue create' "$GH_CALLS_FILE")"
+# ... found by a search narrowed to the bare `pager-reader:<key>` prefix, the
+# full reference staying the body-contains needle: a query carrying a second
+# colon matches nothing on GitHub at all (`_pager_search_term`, lib/pager.sh).
+assert_eq "  ... searched on the bare key prefix, never the scoped reference" "1" \
+  "$(grep -cF -- '--search pager-reader:landing-never-armed --limit' "$GH_CALLS_FILE")"
+assert_eq "  ... and refreshes its title to the current evidence" "1" \
+  "$(grep -cF "issue edit 701 -R reader/repo --title Pager: landing-never-armed fired ($(jq -r '.evidence' <<<"$verdict"))" "$GH_CALLS_FILE")"
+STUB_GH_LIST_BY_LABEL=()
+STUB_GH_VIEW_TITLE=""
 
 lna_log_armed="$WORKDIR/landing-never-armed-armed.jsonl"
 write_log "$lna_log_armed" \
@@ -1830,12 +1962,15 @@ PAGER_REMEDY_NODE="n1"
 PAGER_REMEDY_CYCLE="c9"
 outcome="$(pager_remedy_pr_unreviewed pr-unreviewed "irrelevant, re-derived live")"
 assert_eq "the remedy enqueues exactly the one candidate" \
-  "enqueued 1 ready pull request(s) into requirement 46's own retry/escalate memory (approver-unreviewed-engaged, result: unavailable)" \
+  "enqueued 1 ready pull request(s) into requirement 46's own retry/escalate memory (approver-unreviewed-engaged, result: unavailable-no-engage)" \
   "$outcome"
 assert_eq "  ... logging a fresh approver-unreviewed-engaged event for #10" "1" \
   "$(grep -c '\"pr_url\":\"https://github.com/o/r/pull/10\"' "$pager_remedy_pr")"
-assert_eq "  ... result unavailable, never claiming a real review was posted" "1" \
-  "$(grep -c '\"result\":\"unavailable\"' "$pager_remedy_pr")"
+# agent-ops#3019: this framework can never attempt a real engagement (no
+# clone, no model credential), so it is always unavailable-no-engage, never
+# the unavailable-killed a model process that actually started could be.
+assert_eq "  ... result unavailable-no-engage, never claiming a real review was posted" "1" \
+  "$(grep -c '\"result\":\"unavailable-no-engage\"' "$pager_remedy_pr")"
 
 # issue #1366: an empty cutoff here disables the *entire* pr-unreviewed
 # invariant just as silently. _pager_pr_unreviewed_candidates's own upstream
@@ -1905,6 +2040,137 @@ assert_eq "a fractional engage cutoff (1.5h) still fires for the same stale cand
   "true" "$(jq -r '.firing' <<<"$verdict")"
 assert_eq "  ... naming #10" "1" "$(grep -c 'o/r#10' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS=2
+
+# --- void-extract-nearing-arg-max-cap (agent-ops#1641, agent-ops#1647) -----
+
+voidcap_log="$WORKDIR/void-extract-nearing-arg-max-cap.jsonl"
+write_log "$voidcap_log" \
+  "$(jq -nc --arg ts "$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning",
+     detail: "void extract is 102907 bytes across 135 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items"}')"
+verdict="$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_log")"
+assert_eq "a void-extract warning within the trailing 24h: fires" "true" "$(jq -r '.firing' <<<"$verdict")"
+assert_eq "  ... evidence is the warning's own detail verbatim" \
+  "void extract is 102907 bytes across 135 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items" \
+  "$(jq -r '.evidence' <<<"$verdict")"
+assert_eq "  ... nodes names the node that logged it, for the dashboard's node-card badge" \
+  '["n1"]' "$(jq -c '.nodes' <<<"$verdict")"
+assert_reduced_verdict_eq void-extract-nearing-arg-max-cap "[]" "$voidcap_log"
+
+voidcap_old_log="$WORKDIR/void-extract-nearing-arg-max-cap-old.jsonl"
+write_log "$voidcap_old_log" \
+  "$(jq -nc --arg ts "$(date -u -d '30 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c0", event: "warning",
+     detail: "void extract is 103000 bytes across 136 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items"}')"
+assert_eq "a void-extract warning past the trailing 24h window: does not fire (self-clears)" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_old_log")")"
+
+voidcap_other_log="$WORKDIR/void-extract-nearing-arg-max-cap-other.jsonl"
+write_log "$voidcap_other_log" \
+  "$(jq -nc --arg ts "$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning", detail: "an unrelated warning"}')"
+assert_eq "an unrelated warning never fires this invariant" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_other_log")")"
+
+voidcap_empty_log="$WORKDIR/void-extract-nearing-arg-max-cap-empty.jsonl"
+: > "$voidcap_empty_log"
+assert_eq "no warnings at all: never fires" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_empty_log")")"
+
+# agent-ops#3089: the warning escalates from "approaching" to "exceeded"
+# once the extract is actually past the 131072-byte cap, not merely nearing
+# it — the invariant above must still match (and still fire on) that wording.
+voidcap_exceeded_log="$WORKDIR/void-extract-nearing-arg-max-cap-exceeded.jsonl"
+write_log "$voidcap_exceeded_log" \
+  "$(jq -nc --arg ts "$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning",
+     detail: "void extract is 144213 bytes across 160 entries after retirement — exceeded the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items"}')"
+verdict="$(pager_eval_void_extract_nearing_arg_max_cap "[]" "$voidcap_exceeded_log")"
+assert_eq "a void-extract warning past the cap itself (not just nearing it): still fires" \
+  "true" "$(jq -r '.firing' <<<"$verdict")"
+assert_eq "  ... evidence reports the escalated \"exceeded\" wording verbatim" \
+  "void extract is 144213 bytes across 160 entries after retirement — exceeded the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days and whether requirements 34k/34l are actioning items" \
+  "$(jq -r '.evidence' <<<"$verdict")"
+
+# --- void-retirement-stalled (agent-ops#3047) -------------------------------
+#
+# The size invariant above watches the symptom alone; this one watches the
+# mechanism (void-retired events) *while* the symptom is visible, so every
+# fixture here carries a recent size warning too — exactly the shape #3047's
+# own incident had (the warning kept firing unchanged while void-retired fell
+# silent for roughly eight weeks). Spanning timestamps days apart, rather
+# than a single tick's state, is deliberate: the fact this invariant reads is
+# a trailing-window silence, which a single-moment fixture cannot exercise
+# (the Refiner's own pitfall, agent-ops#3047's refinement comment).
+
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS=48
+
+voidstall_log="$WORKDIR/void-retirement-stalled.jsonl"
+write_log "$voidstall_log" \
+  "$(jq -nc --arg ts "$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning",
+     detail: "void extract is 120000 bytes across 140 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days"}')" \
+  "$(jq -nc --arg ts "$(date -u -d '100 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, repo: "o/r", item: "42", event: "void-retired"}')"
+verdict="$(pager_eval_void_retirement_stalled "[]" "$voidstall_log")"
+assert_eq "a recent size warning with the last void-retired 100h old (> 48h stall): fires" \
+  "true" "$(jq -r '.firing' <<<"$verdict")"
+assert_eq "  ... evidence names the stall threshold and the size warning's own detail" \
+  "1" "$(grep -c 'pager_void_retirement_stall_hours' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+assert_eq "  ... nodes names the node that logged the size warning" \
+  '["n1"]' "$(jq -c '.nodes' <<<"$verdict")"
+assert_reduced_verdict_eq void-retirement-stalled "[]" "$voidstall_log"
+
+voidstall_never_log="$WORKDIR/void-retirement-stalled-never.jsonl"
+write_log "$voidstall_never_log" \
+  "$(jq -nc --arg ts "$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning",
+     detail: "void extract is 120000 bytes across 140 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days"}')"
+verdict="$(pager_eval_void_retirement_stalled "[]" "$voidstall_never_log")"
+assert_eq "a recent size warning with no void-retired event ever logged: fires" \
+  "true" "$(jq -r '.firing' <<<"$verdict")"
+assert_eq "  ... evidence says so explicitly" \
+  "1" "$(grep -c 'ever been logged' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+
+voidstall_healthy_log="$WORKDIR/void-retirement-stalled-healthy.jsonl"
+write_log "$voidstall_healthy_log" \
+  "$(jq -nc --arg ts "$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, node: "n1", cycle: "c1", event: "warning",
+     detail: "void extract is 120000 bytes across 140 entries after retirement — approaching the 131072-byte MAX_ARG_STRLEN cap; check void_retire_after_days"}')" \
+  "$(jq -nc --arg ts "$(date -u -d '10 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, repo: "o/r", item: "42", event: "void-retired"}')"
+assert_eq "a recent size warning with a recent void-retired (< 48h): does not fire — retirement is keeping up" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_healthy_log")")"
+
+voidstall_nowarning_log="$WORKDIR/void-retirement-stalled-nowarning.jsonl"
+write_log "$voidstall_nowarning_log" \
+  "$(jq -nc --arg ts "$(date -u -d '100 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '
+    {ts: $ts, repo: "o/r", item: "42", event: "void-retired"}')"
+assert_eq "no size warning at all, even with a stale void-retired: never fires — nothing to watch" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_nowarning_log")")"
+
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS=""
+assert_eq "an unconfigured stall threshold: never fires, even on the stalled fixture above" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_log")")"
+
+# `0` and a non-numeric value are the other two spellings of "not configured"
+# the invariant's own header and `config.schema.json` both promise, and they
+# take different code paths from the empty one above: `0` passes the numeric
+# shape test and is rejected by the `> 0` comparison after it, while a
+# non-numeric value is rejected by the shape test itself. Pinned separately
+# because an installation that has deliberately switched this invariant off
+# with `pager_void_retirement_stall_hours: 0` must not be paged by it, and
+# because `0` is the one value the arithmetic below it could otherwise read
+# as "a threshold of no hours at all", which every stalled fixture would
+# exceed.
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS=0
+assert_eq "a stall threshold of 0: never fires — that is how an operator switches this invariant off" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_log")")"
+
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS="forty-eight"
+assert_eq "a non-numeric stall threshold: never fires" \
+  "false" "$(jq -r '.firing' <<<"$(pager_eval_void_retirement_stalled "[]" "$voidstall_log")")"
+PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS=""
 
 printf '\n'
 if (( failures )); then
