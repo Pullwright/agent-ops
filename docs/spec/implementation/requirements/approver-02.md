@@ -19,7 +19,10 @@
     source time which invariants exist. EVAL_FN is a pure function, `EVAL_FN
     FLEET_NODES_JSON UNION_LOG_FILE`, printing one line — `{firing,
     evidence}`, plus an optional `nodes` array the dashboard's own node-card
-    badge reads — with one documented exception (`page-outlived-item`,
+    badge reads and an optional `repos` array naming the repositories this
+    firing's own evidence is scoped to (agent-ops#3004, folded into the
+    dedup item reference below) — with one documented exception
+    (`page-outlived-item`,
     below) that reads GitHub directly rather than a replicated fact, since
     an issue's own terminal state is not something any heartbeat carries.
     UNION_LOG_FILE is the union reduced to the event types the key's
@@ -88,7 +91,8 @@
 
     `pager_file`/`pager_close` are the filing and auto-close primitives.
     Every firing invariant that reaches the hysteresis threshold gets one
-    issue per key, in `pager_repo` (empty falls back to `crash_loop_repo`;
+    issue per key — one per key *and* firing repo set, for an invariant whose
+    verdict names `repos` (below) — in `pager_repo` (empty falls back to `crash_loop_repo`;
     both empty disables filing — invariants still evaluate and `pager_file`
     still logs `pager-fired`, with `issue_number`/`issue_url` null, so the
     transition still reaches the dashboard and the key can still return to
@@ -106,6 +110,51 @@
     requirement 36a's backtick-delimited token, these bodies carrying a
     `ref: <item>` footer of their own rather than an `` Item: `<item>` ``
     one.
+
+    An invariant whose verdict names `repos` has that set folded into the
+    reference — `pager:<key>:<repo>[+<repo>…]`, the repositories deduplicated,
+    sorted and `+`-joined by `_pager_evaluate_one`, which also hands it to a
+    `pipeline-act` remedy as `PAGER_REMEDY_REPO_SCOPE` (the same documented-
+    exception convention `PAGER_REMEDY_REPO` uses) so a remedy filing an
+    issue of its own keys it the same way (`pager_remedy_landing_never_armed`'s
+    `pager-reader:<key>:<repo-scope>`). A fire naming a disjoint repo set
+    therefore opens its own page rather than reusing the one the bare key
+    already has open for an unrelated repository's occurrence — agent-ops#3004,
+    where an open `landing-never-armed` page showed one repository's 19
+    `arm-failed` refusals while the `pager-fired` event logged against that
+    same issue two days later carried another repository's 84, almost all
+    `dequeued-actionable`. An invariant naming no `repos` (every other one
+    shipped) keys on the bare reference, and `_pager_page_key`'s own
+    `[A-Za-z0-9-]+` class stops at the separating colon, so a scoped
+    reference still yields the key `page-outlived-item` matches against the
+    registry rather than reading as orphaned. `pager_close`'s own search
+    stays on the bare reference, which a scoped page's footer contains, so a
+    page of either shape is found when the key clears.
+
+    Only the *needle* is the full reference: every dedup search is narrowed
+    to the bare `<prefix>:<key>` by `_pager_search_term`, because GitHub's
+    own issue search parses `<word>:<word>` as a qualifier and drops an
+    unrecognised one — which is why `pager:<key>` has always behaved as a
+    plain search for `<key>` — while a query carrying a *second* colon
+    matches nothing at all, however many of its own tokens a body in fact
+    contains. A scoped reference searched whole would therefore find no page
+    ever and file a duplicate on every fire, so the search stays the index
+    hint `issue_find_by_body`'s SEARCH/NEEDLE split (requirement 36a's own
+    primitive, `lib/issue-file.sh`) intends and the body-contains needle
+    stays the answer.
+
+    A dedup hit — the page for this key and repo scope is already open —
+    refreshes that page rather than leaving it showing whichever evidence
+    first created it (agent-ops#3004's second half): the current title is
+    read back and, where this firing's own `Pager: <key> (<evidence>)`
+    differs from it, edited to it with a comment naming the newer evidence
+    posted alongside (`_pager_refresh_issue_evidence`, for every invariant
+    reusing the primitive, not `landing-never-armed` alone). An unchanged
+    title refreshes nothing, and the whole refresh is best-effort on the same
+    terms as every other `gh` call here: a read or write that fails must not
+    fail the fire it is only annotating. Neither the hit nor the refresh
+    revisits the existing issue's own `Priority:` band (requirement 1's own
+    shared guide sets it once, at filing).
 
     The label is *ensured* in `pager_repo` on the create path, and only
     there, exactly as `create_escalation_issue` does it (requirement 6a's
@@ -183,15 +232,21 @@
       carrying `enabler_escalation_label` or `pw::pager` in `pager_repo` is
       outlived for either of two independent reasons, checked in this order.
       First, the page's own `ref: pager:<key>` footer line (`pager_file`'s
-      own format, `lib/pager.sh`) names an invariant key absent from the
-      current registry (`pager_registered_keys`) — a key renamed or retired
-      out from under an open page, which the framework's own key-equality
-      clear logic can never match with a `pager-cleared` event again
-      (agent-ops#2575: `fit-ladder-pinned` was renamed to
-      `coordinator-fit-ladder-pinned`, leaving #2372 permanently
-      un-clearable). This check runs first and, when it matches, retires the
-      page on that basis alone, without also running the item-concluded
-      check below — the two are independent reasons a page can be outlived.
+      own format, `lib/pager.sh`) names an invariant key absent from both
+      the current registry (`pager_registered_keys`) and the directly-driven
+      list (`pager_direct_keys`) — a key renamed or retired out from under
+      an open page, which the framework's own key-equality clear logic can
+      never match with a `pager-cleared` event again (agent-ops#2575:
+      `fit-ladder-pinned` was renamed to `coordinator-fit-ladder-pinned`,
+      leaving #2372 permanently un-clearable). `pager_direct_keys` names the
+      keys `pager_evaluate` files directly from inside one of its own
+      branches rather than through `pager_register`/`PAGER_KEYS` —
+      `pager-eval-frozen` (agent-ops#2918) — which can never sit in
+      `pager_registered_keys` by construction and would otherwise read as
+      orphaned the moment its own page is filed. This check runs first and,
+      when it matches, retires the page on that basis alone, without also
+      running the item-concluded check below — the two are independent
+      reasons a page can be outlived.
       Only a page carrying a `ref: pager:` line can match it at all; an
       Enabler escalation page's own footer names an item, not an invariant
       key, and never matches. Otherwise, links a PR or issue that has
@@ -403,34 +458,50 @@
       age from the union log the way `firing-missed` has to for a fact that
       is never published at all.
     - **`review-pipeline-failing`** (owner-only). Fires when any node's
-      streak of failed review *runs* (`review-log.jsonl`, fleet-replicated
-      like `log.jsonl` — `scripts/state-sync.sh` does not exclude it)
-      reaches 3 with no completed review between. A run — grouped by the
-      `review` id `review-cycle.sh`'s own `log_event` stamps on every line —
-      rather than a bare event, because `review-end` is written by that
-      script's `cleanup()` EXIT trap on *every* run whatever happened, and
-      both of its ordinary `review-attempt-failed` sites return success, so
-      a run that just failed still reports `review-end` with `exit_code: 0`;
-      a reader resetting on that would reset on the very run it was counting
-      and could never reach 3 at one repository per run. So, per run: any
-      `review-attempt-failed` increments; none, plus a `review-stage-end`,
-      resets; neither — a stand-down, a skip, nothing due — leaves the streak
-      untouched, since such a run carries no information about the pipeline's
-      health in either direction. That last case is the indistinguishability
-      agent-ops#996 names, refused here rather than guessed at. 3 is not schema-backed,
-      mirroring `lib/stage-health.sh`'s own un-schema-backed `THRESHOLD`
-      default for the identical reason it states: this class has not yet
-      seen a real incident to tune the number against. (`stage_health_
-      verdicts` itself counts non-zero `stage-end` events and never counts
-      `attempt-failed` toward its streak — the threshold is shared, the
-      reduction is this invariant's own, because the two pipelines record
-      a failed attempt differently.) **This invariant is the fleet-vantage
-      reader of the same fact `docs/spec/review/requirements.md` R19 publishes
-      per node as `review_stage_health` (agent-ops#996): R19 states the
-      verdict where a human or the dashboard can read it, this invariant
-      reduces the fleet's replicated `review-log.jsonl` union and files a
-      page when nobody is reading** — the two are complementary rather than
-      redundant, and its evidence names the verdict it is the alarm for.
+      streak of failed `project-reviewer` attempts (`review-log.jsonl`,
+      fleet-replicated like `log.jsonl` — `scripts/state-sync.sh` does not
+      exclude it) reaches 3 with no successful attempt between. An attempt
+      is joined on the fine-grained `cycle` field ("`<review id>:<repo>`")
+      `review-cycle.sh` stamps on every `review-stage-end`/
+      `review-attempt-failed` it writes for the `project-reviewer` stage —
+      never the bare `review` id every event on the stream also carries,
+      which can cover several repositories in one while-loop invocation:
+      grouping by the bare id instead (agent-ops#3035) marked an entire
+      multi-repo run failed the moment any one repository in it failed,
+      discarding that another repository's own `review-stage-end` in the
+      same run genuinely succeeded, and kept issue #3031 open long after
+      the pipeline had recovered. `lib/stage-health.sh`'s own
+      `stage_health_verdicts` already performs this per-repo join for the
+      node-local, per-node verdict agent-ops#996 publishes; this invariant
+      mirrors the same join fleet-wide rather than depending on that reader
+      directly, since it takes one node's own stream, never the fleet
+      union. So, per `cycle`: a `review-stage-end` whose own `exit_code` is
+      non-zero, or whose cycle has a matching `review-attempt-failed`
+      (`stage_failure: true`), increments the streak; a `review-stage-end`
+      with neither resets it; no `review-stage-end` at all for the stage — a
+      stand-down, a skip, nothing due, or a failure outside the
+      `project-reviewer` stage such as a clone that never reached it —
+      leaves the streak untouched, since it carries no information about the
+      pipeline's health in either direction. That last case is the
+      indistinguishability agent-ops#996 names, refused here rather than
+      guessed at. A usage-limit kill (`kill_reason: "rate-limit"`) counts
+      toward the streak like any other failed attempt, exactly as
+      `stage_health_verdicts` counts it for the per-node verdict: the two
+      readers agree because neither excludes it. Whether such a kill should
+      count — and if not, where the `limit-hit`/`limit-cleared` window
+      delimiting a stand-down would come from, given that `review-cycle.sh`
+      writes those events to `log.jsonl` and never to this stream (R16's
+      first shared exception) — is agent-ops#3095. 3 is not schema-backed, mirroring
+      `lib/stage-health.sh`'s own un-schema-backed `THRESHOLD` default for
+      the identical reason it states: this class has not yet seen a real
+      incident to tune the number against. **This invariant is the
+      fleet-vantage reader of the same fact `docs/spec/review/requirements.md`
+      R19 publishes per node as `review_stage_health` (agent-ops#996): R19
+      states the verdict where a human or the dashboard can read it, this
+      invariant reduces the fleet's replicated `review-log.jsonl` union and
+      files a page when nobody is reading** — the two are complementary
+      rather than redundant, and its evidence names the verdict it is the
+      alarm for.
     - **`dashboard-unreadable`** (owner-only). Fires when a row's
       `dashboard_fetch: {seconds, parsed}` field — a fact no node can
       observe about itself — names a fetch slower than
@@ -727,7 +798,11 @@
       files a `pw::type:tech-debt` issue against this pipeline's own
       repository (the reader, `lib/landing.sh`, lives here, never in a
       target repo), naming the histogram and, on the same condition as the
-      evidence, the #718 diagnosis, on `verdict-unanimous`'s own terms.
+      evidence, the #718 diagnosis, on `verdict-unanimous`'s own terms. This
+      is the one invariant whose verdict names `repos` — exactly the
+      repositories the evidence above names, sorted — so both its page and
+      that remedy's own tech-debt issue key on the repo-scoped item reference
+      rather than the bare key (agent-ops#3004).
     - **`landing-refused-unknown`** (pipeline-act). Fires when
       `landing-refused` events of class `unknown` (`lib/landing.sh`'s own
       `unknown:<reason>` vocabulary — the fail-closed answer
@@ -777,9 +852,12 @@
       exactly the silent skip this invariant is built to notice from outside
       the sweep that skipped. The pipeline-act remedy logs the identical
       `approver-unreviewed-engaged` event requirement 46's own sweep would
-      (`result: "unavailable"`, truthful — this framework has no clone or
-      model credential with which to post a real review itself, the
-      host-independence this issue's own compatibility note requires) for
+      (`result: "unavailable-no-engage"`, truthful — this framework has no
+      clone or model credential with which to even attempt a real
+      engagement, let alone post a review, the host-independence this
+      issue's own compatibility note requires; it is never the
+      `unavailable-killed` requirement 46's own three-way split reserves for
+      a model process that actually started) for
       every candidate found. Logging it is the "enqueue" half of the issue's
       own remedy text: it starts the escalate clock
       `_approver_restale_sweep_repo` reads
@@ -882,6 +960,70 @@
     rules being the thing most likely wrong), never in a target repo. No new
     configuration: the invariant reads `fleet_nodes_json` alone, declared
     with no event types, on `verdict-unanimous`'s own terms.
+
+    Issue #1641's own audit of `retire_void_items`'s wiring (requirement 34n)
+    found no gap, only an accrual-vs-retirement-rate problem that
+    `lib/candidate-gather.sh`'s own `warning` already surfaces once the void
+    extract passes 100,000 of the 131,072-byte `MAX_ARG_STRLEN` cap — the
+    same shape of fault behind the 2026-08-12 fleet-wide livelock, but until
+    now readable only by a human sampling log lines. Issue #1647 adds the
+    dedicated invariant: **`void-extract-nearing-arg-max-cap`**
+    (owner-only). Fires when that `warning`'s own `detail` (containing
+    "the 131072-byte MAX_ARG_STRLEN cap", under either the "approaching" or
+    "exceeded" wording the warning escalates between as the extract's size
+    changes) appears anywhere in the trailing 24h, evidence the matched
+    `detail` verbatim — it already names the byte/entry counts. A single
+    occurrence is enough to fire, rather than waiting for a second one, on
+    the same reasoning
+    `pr-unreviewed` and `gather-claimed-degraded` apply to their own
+    deterministic signatures; the trailing window, not "ever", is what lets
+    it clear on its own once retirement catches the extract back up, since
+    the warning logs only while the condition holds and there is no later
+    event to read as "cleared". Owner-only because the remaining choice —
+    lowering `void_retire_after_days` versus raising the warning's own byte
+    safety margin — is a judgement call between two options with different
+    operator-visible effects, not one this pipeline can make for itself. No
+    new configuration: the invariant reads the union log alone.
+
+    Issue #3047 found the gap `void-extract-nearing-arg-max-cap` itself
+    cannot close: the act-on-void sweep's last `void-object-closed`/
+    `void-retired` event went roughly eight weeks stale while every
+    component kept reporting success (the sweep script's own exit code,
+    discarded by the caller's `|| true` — `lib/candidate-gather.sh`'s own
+    act-on-void block), and the size warning alone cannot distinguish a
+    sweep that is merely losing the accrual race from one that has stopped
+    producing events at all. Issue #3047 adds the companion invariant:
+    **`void-retirement-stalled`** (owner-only). Fires when
+    `void-extract-nearing-arg-max-cap`'s own matched `warning` is present
+    within its identical trailing 24h window, *and* no `void-retired` event
+    has been logged fleet-wide for `pager_void_retirement_stall_hours`
+    (default 48; `0`, or unset, disables it) — a configured threshold rather
+    than a positional parameter of `pager_register_builtin_invariants`,
+    following the same PAGER_EVAL_* documented-exception convention
+    requirement 51's own idle-with-demand/work-order-repaired-rate/
+    escalation-burst thresholds already use, since the fact it evaluates is
+    a trailing-window threshold `pager_evaluate`'s own two EVAL_FN arguments
+    cannot derive. No void-retired event ever logged counts as stalled the
+    same as one merely too old, so a fleet whose extract is already large
+    from its very first cycle is not exempted for lack of history to compare
+    against. Evidence names the threshold and the matched size warning's own
+    detail, plus the age of the last `void-retired` event (or that none has
+    ever been logged); `nodes` names the node that logged the matched size
+    warning. The same issue adds a `warning` logged by the act-on-void
+    sweep's own call site (`lib/candidate-gather.sh`) when it is handed one
+    or more candidates for a repo but the sweep produces no output at all for
+    it — the exact shape a crash or an exit-code
+    swallow leaves behind, named with the candidate count so a reader can
+    judge severity without re-deriving it; an audit of this file's other
+    per-repo sweep call sites found none sharing the same
+    candidates-in/actions-out shape to extend the convention to. The test is
+    the sweep's own output, not the events the call site logs, and it rests on
+    requirement 34k reporting every candidate it will never action as an
+    `ineligible` action rather than skipping it in silence: a repo whose
+    unretired residue is entirely such shapes is a healthy sweep with nothing
+    to do — the ordinary steady state, for as long as requirement 34n has not
+    retired them — and a warning that fired there too would fire in exactly
+    the case this one exists to distinguish a stall from.
 
     `docs/spec/dashboard/publisher.md`'s "The Publisher" section documents the
     evaluation site and the `WITH_GITHUB`-not-merely-`FULL` gate; its own

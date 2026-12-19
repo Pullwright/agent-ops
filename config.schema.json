@@ -225,7 +225,7 @@
       },
       "x-docs": {
         "readme": [
-          "Array of `{\"slug\": \"...\", \"sources\": [...]}`. `sources` is that repo's work sources in priority order (`security`, `issues:urgent`, `review-feedback`, `merge-conflicts`, `dequeued`, `landing-refusals`, `human-visibility`, `abandoned-drafts`, `failed-runs`, `issues:high`, `tech-debt`, `issues:medium`, `implementation-plan`, `project-review`, `issues:low`, `code-quality`).",
+          "Array of `{\"slug\": \"...\", \"sources\": [...]}`. `sources` is that repo's work sources in priority order (`security`, `issues:urgent`, `review-feedback`, `merge-conflicts`, `dequeued`, `red-heads`, `landing-refusals`, `human-visibility`, `abandoned-drafts`, `failed-runs`, `issues:high`, `tech-debt`, `issues:medium`, `implementation-plan`, `project-review`, `issues:low`, `code-quality`).",
           {
             "list": [
               "`security` (open Dependabot + security code-scanning alerts) is always first, and any security-related item is prioritised ahead of all non-security work.",
@@ -233,9 +233,10 @@
               "`review-feedback` (agent PRs where you asked for changes we haven't answered yet) comes third and also outranks the repo walk — finishing beats starting, and a stuck PR otherwise occupies a back-pressure slot forever.",
               "`merge-conflicts` (agent PRs otherwise ready for review or merge but conflicting with their base) comes fourth for the same reason — a rebase-and-resolve unblocks a PR you are waiting to land, and nothing else on it can proceed until it merges cleanly.",
               "`dequeued` (agent PRs GitHub's merge queue removed over a merge-group checks failure without merging) comes fifth, alongside `merge-conflicts`: a real defect in the pull request itself, of the same \"finishing beats starting\" kind, just surfaced by the queue's speculative merge rather than by git.",
-              "`landing-refusals` (agent PRs the Script's own landing gate keeps declining to arm over an unreconciled human comment) comes sixth, immediately after `dequeued`: a human veto sitting unanswered on an otherwise-ready pull request is the same \"finishing beats starting\" gap, just raised by the pipeline's own arming step rather than by GitHub.",
-              "`human-visibility` (an agent PR the sweep could not confirm a human was actually asked to review, or nudge, after `human_nudge_idle_hours` idle) comes seventh: finished work invisible to the human whose merge everything waits on is the same \"finishing beats starting\" gap.",
-              "`abandoned-drafts` (draft PRs this system raised and then left untouched past `abandoned_draft_after_hours`) comes eighth for the same reason — finishing a stalled draft of ours turns a slot silted with a dead draft into a PR you can merge.",
+              "`red-heads` (agent PRs whose own head checks have gone red after their last review round was already answered) comes sixth, immediately after `dequeued`: the identical kind of real defect, just surfaced by the pipeline noticing a required check fail rather than by the merge queue's speculative merge.",
+              "`landing-refusals` (agent PRs the Script's own landing gate keeps declining to arm over an unreconciled human comment) comes seventh, immediately after `red-heads`: a human veto sitting unanswered on an otherwise-ready pull request is the same \"finishing beats starting\" gap, just raised by the pipeline's own arming step rather than by GitHub.",
+              "`human-visibility` (an agent PR the sweep could not confirm a human was actually asked to review, or nudge, after `human_nudge_idle_hours` idle) comes eighth: finished work invisible to the human whose merge everything waits on is the same \"finishing beats starting\" gap.",
+              "`abandoned-drafts` (draft PRs this system raised and then left untouched past `abandoned_draft_after_hours`) comes ninth for the same reason — finishing a stalled draft of ours turns a slot silted with a dead draft into a PR you can merge.",
               "`project-review` (the latest repository review's recommendations that aren't already tech-debt or issues) sits just above `issues:low` and `code-quality` (non-security code-scanning findings), which are last."
             ]
           },
@@ -263,7 +264,7 @@
           "Each of them is set by editing `config.json`, like every other key here — see [Configuration](#configuration) for how that edit reaches a fleet already running."
         ],
         "spec": [
-          "Work-source lists per repo as in the table above (`security`, `issues:urgent`, `review-feedback`, `merge-conflicts`, `dequeued`, `landing-refusals`, `human-visibility`, `abandoned-drafts`, `failed-runs`, `issues:high`, `tech-debt`, `issues:medium`, `implementation-plan`, `project-review`, `issues:low`, `code-quality`); structure the config so a repo or source can be added without code changes.",
+          "Work-source lists per repo as in the table above (`security`, `issues:urgent`, `review-feedback`, `merge-conflicts`, `dequeued`, `red-heads`, `landing-refusals`, `human-visibility`, `abandoned-drafts`, `failed-runs`, `issues:high`, `tech-debt`, `issues:medium`, `implementation-plan`, `project-review`, `issues:low`, `code-quality`); structure the config so a repo or source can be added without code changes.",
           "The `issues:<band>` tokens are the one source that appears more than once — the same `issues` source at four ranks (requirement 15e). A repo that lists none of them has the issues source off; one that lists a subset sees only issues in those bands.",
           "A repo entry may also carry `implementation_plan_path` — the path, relative to that repo's root, of its plan document; required whenever `sources` lists `implementation-plan` (requirement 3k), since that source has no path of its own outside this config. This installation's own poetic-fiddle entry uses `docs/IMPLEMENTATION-PLAN.md`, a worked example rather than a value to copy.",
           "A repo entry may also carry `nice` — an optional integer from `-19` to `19` (absent means `0`). Inspired by Linux `nice`. Each repo's default-branch staleness age is multiplied by `2^(-nice/3)` (each three steps of `nice` is a 2x change in attention), so a negative value buys the repo earlier attention and a positive one later. It biases the walk but never starves a repo — the global tiers still outrank the walk, and a repo that alone has qualifying work is selected regardless of its `nice`. The Script refuses to start a cycle if `nice` is not an integer in that range.",
@@ -514,7 +515,7 @@
       "x-docs": {
         "readme": "The Approver's model for adjudicating a pull request the Approver has refused twice in a row — the rarest and most expensive tier, re-entered every round while that two-refusal streak holds, until an approval resets it; the escalation issue a refusal raises stays deduplicated to one per pull request rather than one per round. Leave it empty to fall back to `approver_model_complex`.",
         "spec": "Adjudication engagements, triggered by a refuse streak of two rather than by complexity (requirement 8c). Empty falls back to `approver_model_complex`.",
-        "value": "`claude-fable-5`"
+        "value": "`claude-opus-5`"
       }
     },
     "approver_restale_escalate_after_hours": {
@@ -562,7 +563,7 @@
       "x-docs": {
         "readme": "The Enabler's model for its narrower bounded pass — the `adjudicate-first`/`decide-tactical` adjudication or decide pass over one item alone, see [Blocked items and the Enabler](../guides/operating/diagnose-by-symptom.md#an-item-is-blocked-or-void). Leave it empty to run that pass on `enabler_model` itself.",
         "spec": "The Enabler's critical tier (requirement 36d, D18 §6): both `run_enabler_adjudication` (`adjudicate-first`) and `run_enabler_decide` (`decide-tactical`) run at this model rather than `enabler_model` — the Enabler's own first appearance of a second tier, on the same empty-falls-back pattern `approver_model_critical` uses for the Approver's own adjudication. Empty falls back to `enabler_model`.",
-        "value": "`claude-fable-5`"
+        "value": "`claude-opus-5`"
       }
     },
     "enabler_assignee": {
@@ -755,7 +756,7 @@
       }
     },
     "refinement_policy": {
-      "description": "Per-source policy for whether an item must be marked `refined` (or carry a spec the Refiner wrote) before the Co-Ordinator may select it: `required` — never select an unrefined item from this source; `preferred` — rank a refined item ahead of an otherwise-equal unrefined one, but the Co-Ordinator may still select an unrefined item on its own judgement; `exempt` — the source already carries its own specification (a merge conflict, a review comment, a security finding) and the dimension does not apply. A source absent from this object is `exempt`. The Refiner's own candidate gathering reaches every source the Script pre-fetches as structured data for the Co-Ordinator — `issues`, `security`, `code-quality`, `review-feedback`, `merge-conflicts`, `dequeued`, `landing-refusals`, `abandoned-drafts`, `tech-debt` — plus `project-review` and `implementation-plan`, read only into a Refiner-only copy of the repos array and only where that repo's `sources` lists the source and this policy for it is not itself `exempt`. A source resolved to `required` needs `refiner_model` set — otherwise nothing ever refines its items and they wait forever — and `scripts/doctor.sh`/`agent-cycle.sh` refuse a configuration where one is `required` with `refiner_model` empty, or where `failed-runs` (the one source with no candidate array at all) is `required` regardless of `refiner_model` (requirement 1c; agent-ops#822, agent-ops#1003). Where `refiner_model` is set but `refiner_max_per_engagement` is `0`, a `required` source's items instead wait unlabelled until the cap is raised — `scripts/doctor.sh`/`agent-cycle.sh` warn about this every cycle it holds, rather than refuse to start, since it is an operator's deliberate, temporary pause of a stage that still exists.",
+      "description": "Per-source policy for whether an item must be marked `refined` (or carry a spec the Refiner wrote) before the Co-Ordinator may select it: `required` — never select an unrefined item from this source; `preferred` — rank a refined item ahead of an otherwise-equal unrefined one, but the Co-Ordinator may still select an unrefined item on its own judgement; `exempt` — the source already carries its own specification (a merge conflict, a review comment, a security finding) and the dimension does not apply. A source absent from this object is `exempt`. The Refiner's own candidate gathering reaches every source the Script pre-fetches as structured data for the Co-Ordinator — `issues`, `security`, `code-quality`, `review-feedback`, `merge-conflicts`, `dequeued`, `red-heads`, `landing-refusals`, `abandoned-drafts`, `tech-debt` — plus `project-review` and `implementation-plan`, read only into a Refiner-only copy of the repos array and only where that repo's `sources` lists the source and this policy for it is not itself `exempt`. A source resolved to `required` needs `refiner_model` set — otherwise nothing ever refines its items and they wait forever — and `scripts/doctor.sh`/`agent-cycle.sh` refuse a configuration where one is `required` with `refiner_model` empty, or where `failed-runs` (the one source with no candidate array at all) is `required` regardless of `refiner_model` (requirement 1c; agent-ops#822, agent-ops#1003). Where `refiner_model` is set but `refiner_max_per_engagement` is `0`, a `required` source's items instead wait unlabelled until the cap is raised — `scripts/doctor.sh`/`agent-cycle.sh` warn about this every cycle it holds, rather than refuse to start, since it is an operator's deliberate, temporary pause of a stage that still exists.",
       "type": "object",
       "additionalProperties": false,
       "default": {
@@ -773,6 +774,9 @@
           "$ref": "#/$defs/refinementPolicyValue"
         },
         "dequeued": {
+          "$ref": "#/$defs/refinementPolicyValue"
+        },
+        "red-heads": {
           "$ref": "#/$defs/refinementPolicyValue"
         },
         "landing-refusals": {
@@ -801,8 +805,8 @@
         }
       },
       "x-docs": {
-        "readme": "Per source: `required` (never select unrefined), `preferred` (rank refined items first, but an unrefined one may still be picked), or `exempt` (no refinement dimension — the default for every source not listed). Shipped default: `issues` and `tech-debt` both `preferred` — the two sources whose items can otherwise carry a specification the Co-Ordinator composed itself rather than one already written elsewhere (a merge conflict, a review comment, a security finding). See [Refined items and the Refiner](../guides/operating/configure.md#work-source-controls). Every source the Refiner's own candidate gathering reads — `issues`, `security`, `code-quality`, `review-feedback`, `abandoned-drafts`, `merge-conflicts`, `dequeued`, `landing-refusals`, `tech-debt`, `project-review` and `implementation-plan` — reaches an engagement; the latter two are read only for a repo whose `sources` lists them and whose policy for them is not itself `exempt`. A `required` source is refused at startup with `refiner_model` empty, and `failed-runs` is refused whenever it is `required` regardless of `refiner_model` — it has no candidate array for the Refiner to ever reach (requirement 1c). `refiner_max_per_engagement: 0` with `refiner_model` set only warns, every cycle, rather than refusing: it is a deliberate pause of a stage that still exists, so a `required` source's items simply wait, unlabelled, until the cap is raised.",
-        "spec": "Per-source refinement policy (requirement 39a (The Refiner)): `required`, `preferred` or `exempt`, read by the Co-Ordinator alongside `refinements` (requirement 3h) to decide whether an unrefined item may be ranked at all. A source absent from this object is `exempt`. Shipped default: `issues` and `tech-debt` both `preferred` — of every source this key can name, these two are the ones whose items can otherwise reach an Implementer carrying a specification `coordinator_model` composed itself rather than one already written elsewhere, so the invariant of requirement 1c names them explicitly rather than leaving the object's absence do it implicitly. Bounded by what requirement 39 (The Refiner)'s candidate gathering reads — the `findings`, `review_feedback`, `abandoned_drafts`, `merge_conflicts`, `dequeued`, `landing_refusals`, `issues` and `tech_debt` arrays every repo's `ordered_repos_json` entry carries, plus `project_review` and `implementation_plan`, read only into the Refiner-only copy of the repos array (`refiner_repos_json`, requirement 3y) and only where `refiner_model` is set — with no Refiner to launch, neither is read at all — and the repo's own `sources` lists the source and its policy for it is not itself `exempt`. `failed-runs` is the one source with no array at all, so a policy set for it shapes selection only — it is refused at startup whenever `required`, regardless of `refiner_model` or `refiner_max_per_engagement` (`config_required_failed_runs_source`). Every other source resolved to `required` is refused at startup with `refiner_model` empty (`config_required_refinement_sources_without_refiner`) but only warned about, every cycle, with `refiner_model` set and `refiner_max_per_engagement: 0` (`config_refinement_sources_paused_by_cap`) — the cap is a deliberate, temporary pause rather than a configuration nobody could ever satisfy, so its items simply wait, unlabelled, until the cap is raised (requirement 1c; agent-ops#924's decision on TD-PPagop-26082704/agent-ops#1003).",
+        "readme": "Per source: `required` (never select unrefined), `preferred` (rank refined items first, but an unrefined one may still be picked), or `exempt` (no refinement dimension — the default for every source not listed). Shipped default: `issues` and `tech-debt` both `preferred` — the two sources whose items can otherwise carry a specification the Co-Ordinator composed itself rather than one already written elsewhere (a merge conflict, a review comment, a security finding). See [Refined items and the Refiner](../guides/operating/configure.md#work-source-controls). Every source the Refiner's own candidate gathering reads — `issues`, `security`, `code-quality`, `review-feedback`, `abandoned-drafts`, `merge-conflicts`, `dequeued`, `red-heads`, `landing-refusals`, `tech-debt`, `project-review` and `implementation-plan` — reaches an engagement; the latter two are read only for a repo whose `sources` lists them and whose policy for them is not itself `exempt`. A `required` source is refused at startup with `refiner_model` empty, and `failed-runs` is refused whenever it is `required` regardless of `refiner_model` — it has no candidate array for the Refiner to ever reach (requirement 1c). `refiner_max_per_engagement: 0` with `refiner_model` set only warns, every cycle, rather than refusing: it is a deliberate pause of a stage that still exists, so a `required` source's items simply wait, unlabelled, until the cap is raised.",
+        "spec": "Per-source refinement policy (requirement 39a (The Refiner)): `required`, `preferred` or `exempt`, read by the Co-Ordinator alongside `refinements` (requirement 3h) to decide whether an unrefined item may be ranked at all. A source absent from this object is `exempt`. Shipped default: `issues` and `tech-debt` both `preferred` — of every source this key can name, these two are the ones whose items can otherwise reach an Implementer carrying a specification `coordinator_model` composed itself rather than one already written elsewhere, so the invariant of requirement 1c names them explicitly rather than leaving the object's absence do it implicitly. Bounded by what requirement 39 (The Refiner)'s candidate gathering reads — the `findings`, `review_feedback`, `abandoned_drafts`, `merge_conflicts`, `dequeued`, `red_heads`, `landing_refusals`, `issues` and `tech_debt` arrays every repo's `ordered_repos_json` entry carries, plus `project_review` and `implementation_plan`, read only into the Refiner-only copy of the repos array (`refiner_repos_json`, requirement 3y) and only where `refiner_model` is set — with no Refiner to launch, neither is read at all — and the repo's own `sources` lists the source and its policy for it is not itself `exempt`. `failed-runs` is the one source with no array at all, so a policy set for it shapes selection only — it is refused at startup whenever `required`, regardless of `refiner_model` or `refiner_max_per_engagement` (`config_required_failed_runs_source`). Every other source resolved to `required` is refused at startup with `refiner_model` empty (`config_required_refinement_sources_without_refiner`) but only warned about, every cycle, with `refiner_model` set and `refiner_max_per_engagement: 0` (`config_refinement_sources_paused_by_cap`) — the cap is a deliberate, temporary pause rather than a configuration nobody could ever satisfy, so its items simply wait, unlabelled, until the cap is raised (requirement 1c; agent-ops#924's decision on TD-PPagop-26082704/agent-ops#1003).",
         "value": "`{\"issues\": \"required\", \"tech-debt\": \"required\"}`"
       }
     },
@@ -1330,6 +1334,19 @@
         }
       }
     },
+    "pager_void_retirement_stall_hours": {
+      "description": "Hours lib/pager-invariants.sh's `void-retirement-stalled` invariant (agent-ops#3047) tolerates no `void-retired` event being logged fleet-wide while the void extract's own size warning (`void-extract-nearing-arg-max-cap`) is active in the same trailing 24h, before firing — distinct from that size invariant, which watches the symptom alone and cannot tell a retirement sweep merely losing the accrual race from one that has stopped dead. 0 (or an unset/non-numeric value) disables this invariant.",
+      "type": "number",
+      "minimum": 0,
+      "default": 48,
+      "x-docs": {
+        "readme": "Hours. How long the void extract's own size warning may stay active fleet-wide with no `void-retired` event logged at all before the dashboard's `void-retirement-stalled` pager invariant fires — distinct from the size-only `void-extract-nearing-arg-max-cap` invariant, which this cannot tell apart from a sweep merely losing the accrual race. `0` disables this invariant.",
+        "spec": "`void-retirement-stalled`'s own threshold (agent-ops#3047): the hours, within the void extract's own size warning's trailing 24h window, that may pass fleet-wide with no `void-retired` event logged before this invariant fires. `0` disables it.",
+        "value": {
+          "spec": "48 h"
+        }
+      }
+    },
     "monitor_model": {
       "$ref": "#/$defs/modelIdOrEmptyOrSet",
       "description": "The Pipeline Monitor's model — one headless invocation per monitor run, reading a digest the Script prepared and returning a report plus its findings. Empty disables the pipeline, which is how every release before this key behaved.",
@@ -1381,6 +1398,16 @@
       "x-docs": {
         "readme": "How many Monitor reports must restate the same finding key before the Script turns it into a `pager: add invariant <key>` tech-debt issue and marks the key `promoted`, so the model stops re-reporting it. `0` disables promotion.",
         "spec": "The repeat count promotion (M13a) is measured against. A finding key restated across this many reports is filed once as a `pager: add invariant <key>` issue and logged as `monitor-promoted`; the key retires from the digest altogether once the invariant it names actually exists (M13b). `0` disables promotion outright."
+      }
+    },
+    "monitor_stuck_pager_eval_after_hours": {
+      "description": "How long a node's own `pager-evaluation-skipped`/`peer-view-stale` run (agent-ops#2266) may hold on an identical `last_ok_ts` before the digest's own \"Stuck pager evaluations\" section names it (agent-ops#3032) — a node silently contributing nothing to the pager for this long, with no page of its own, is exactly the \"pipeline stays green while quietly doing nothing\" failure mode this system is built to budget against. Independent of agent-ops#2924's own `pager-eval-frozen` invariant, which already pages directly once the same staleness crosses 2x `node_stale_after_minutes` (usually well under an hour): that path needs `node_stale_after_minutes` set and the node still reaching `pager_evaluate` at all, while this is the digest's own, unconditional read of the same union-log fact.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "default": 24,
+      "x-docs": {
+        "readme": "Hours a node's own `pager-evaluation-skipped`/`peer-view-stale` run may hold on an identical `last_ok_ts` before the Monitor digest's \"Stuck pager evaluations\" section names it.",
+        "spec": "The threshold `monitor_digest_stuck_evaluations` (M6) measures a node's own, un-advancing `last_ok_ts` against: a node whose latest windowed `pager-evaluation-skipped`/`peer-view-stale` event is still at least this many hours stale is named in the digest, by node, with its `last_ok_ts` and how long it has not advanced."
       }
     },
     "timeout_coordinator": {
@@ -2706,6 +2733,7 @@
         "review-feedback",
         "merge-conflicts",
         "dequeued",
+        "red-heads",
         "landing-refusals",
         "human-visibility",
         "abandoned-drafts",

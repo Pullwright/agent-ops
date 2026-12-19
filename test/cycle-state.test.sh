@@ -1594,7 +1594,7 @@ assert_eq "the function itself does not special-case an issue-shaped ref" \
 
 decision_band_list="$(sed -n 's/^for decision_band in \(.*\); do$/\1/p' "$SCRIPT_DIR/lib/eligibility.sh")"
 assert_eq "every pre-fetched band but issues reaches exclude_decision_pending_items" \
-  "findings review_feedback abandoned_drafts merge_conflicts dequeued landing_refusals human_visibility tech_debt" \
+  "findings review_feedback abandoned_drafts merge_conflicts dequeued red_heads landing_refusals human_visibility tech_debt" \
   "$decision_band_list"
 
 # --- exclude_blocked_or_void_issues: void is dropped unconditionally ----------
@@ -1717,7 +1717,7 @@ assert_eq "an empty repo array — a cycle engaging nothing — keeps only fleet
 # narrower pass through exclude_blocked_or_void_issues.
 band_list="$(sed -n 's/^for eligibility_band in \(.*\); do$/\1/p' "$SCRIPT_DIR/lib/eligibility.sh")"
 assert_eq "every pre-fetched band but issues reaches exclude_blocked_or_void_items" \
-  "findings review_feedback abandoned_drafts merge_conflicts dequeued landing_refusals human_visibility tech_debt" \
+  "findings review_feedback abandoned_drafts merge_conflicts dequeued red_heads landing_refusals human_visibility tech_debt" \
   "$band_list"
 
 # --- coord_repo_input itself: no `void` key, and a trimmed `blocked` --------

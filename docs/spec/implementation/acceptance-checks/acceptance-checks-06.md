@@ -77,14 +77,17 @@
     `heartbeat_age_s` exceeds 2× the configured threshold; `updater-stuck`
     fires only on a live row reporting `updater.status: "stuck"` past 2×
     the configured threshold, never a stale row's; `review-pipeline-failing`
-    fires on a per-node streak of 3 or more failed review runs *each of
-    which ends in a `review-end` reporting `exit_code: 0`* — the shape
-    `review-cycle.sh` actually writes, and the one a reader reducing over
-    raw events would silence itself on — resets on a run that completed a
-    review, is left untouched by a stood-down run between two failures, and
-    its evidence names agent-ops#996's own `project-reviewer` verdict — the
-    per-node reading this invariant is the fleet-vantage alarm for — and
-    counts runs rather than events;
+    fires on a per-node streak of 3 or more failed `project-reviewer`
+    attempts, joined on the per-repository `cycle` id rather than the bare
+    `review` id so one repository's own `review-stage-end` success resets
+    the streak even when another repository in the same multi-repo run
+    failed, and a usage-limit kill (`kill_reason: "rate-limit"`) counting
+    toward it like any other failed attempt, the same reading
+    `stage_health_verdicts` gives (agent-ops#3095) — resets on an attempt
+    that completed a review, is left untouched by a stood-down run between two
+    failures, and its evidence names agent-ops#996's own `project-reviewer`
+    verdict — the per-node reading this invariant is the fleet-vantage
+    alarm for — and counts attempts rather than events;
     `dashboard-unreadable` fires
     on a row whose `dashboard_fetch` names a slow fetch or a failed parse,
     never on a row carrying no probe result at all. Each of the five also
@@ -204,8 +207,8 @@
     one younger than the cutoff, on one whose `reviewDecision` already names
     a standing decision, or on one already carrying any of the three
     disqualifying union-log events; its remedy logs a fresh
-    `approver-unreviewed-engaged` event (`result: "unavailable"`) for every
-    candidate found, re-deriving the candidate set live rather than parsing
+    `approver-unreviewed-engaged` event (`result: "unavailable-no-engage"`)
+    for every candidate found, re-deriving the candidate set live rather than parsing
     the evidence string, and reports how many it enqueued.
 
     The same file also drives agent-ops#2277's `gather-claimed-degraded`
@@ -239,11 +242,59 @@
     comparison (`assert_reduced_verdict_eq`) covers this key too, alongside
     `verdict-unanimous`'s own.
 
+    The same file also drives agent-ops#1641/#1647/#3089's
+    `void-extract-nearing-arg-max-cap` invariant: it fires on a `warning`
+    event whose `detail` contains the void extract's own text naming "the
+    131072-byte MAX_ARG_STRLEN cap", under either the "approaching" or
+    "exceeded" wording the warning escalates between as the extract's size
+    changes, dated within the trailing 24h, with evidence naming the
+    matched `detail` verbatim and `nodes` naming the node that logged it;
+    it fires equally on the escalated "exceeded" wording once the extract
+    is past the cap rather than merely nearing it, it self-clears once the
+    only matching warning is dated past the trailing 24h window, it does
+    not fire on an unrelated `warning` event, and it does not fire on a
+    union log carrying no warnings at all. The whole-fixture-vs-declared-
+    reduction comparison (`assert_reduced_verdict_eq`) covers this key too.
+
+    The same file also drives agent-ops#3047's `void-retirement-stalled`
+    invariant: it fires when `void-extract-nearing-arg-max-cap`'s own
+    matched `warning` is present within the identical trailing 24h window
+    and no `void-retired` event has been logged fleet-wide for
+    `pager_void_retirement_stall_hours`, whether the last such event is
+    merely older than that threshold or none has ever been logged at all,
+    with evidence naming the threshold, the matched warning's own detail
+    and the last `void-retired` event's age (or that none exists); it does
+    not fire when a `void-retired` event falls inside the threshold window,
+    when no size warning is present at all (even alongside a stale
+    `void-retired` event), or when `pager_void_retirement_stall_hours` is
+    unset, empty, non-numeric or `0`. The whole-fixture-vs-declared-
+    reduction comparison (`assert_reduced_verdict_eq`) covers this key too.
+    `test/void-close-sweep.test.sh` passes with a case where the sweep is
+    handed one or more candidates for a repo and produces no output at all
+    for any of them — whether the
+    sweep script exits 0 with no output or crashes with a non-zero exit,
+    since the caller's own `|| true` discards the exit code either way: a
+    `warning` event is logged naming that repo and the candidate count,
+    distinct from the existing byte-size `warning` this same block already
+    logs. It passes equally with a case where every candidate comes back as
+    an `ineligible` action — a candidate the sweep will never action on any
+    cycle (requirement 34k) — where *no* warning is logged and nothing is
+    logged for the action either: that is a healthy sweep with nothing to do,
+    the ordinary steady state for as long as requirement 34n has not retired
+    the residue, and the one case this warning must not confuse with a
+    stall. `test/close-void-github-items.test.sh` passes with each of the
+    sweep's own never-actionable candidates — a `-conflict-`, `-dequeued-` or
+    `-landing-refusal-` shape, a stageless or unrecognised-`stage` entry, and
+    an id naming no GitHub object — reported as exactly one `ineligible`
+    action carrying its own reason, with no `gh` call made for it and no
+    `deferred` count against it.
+
     `scripts/render-config-table.sh --check` passes with
     `pager_stale_file_after_minutes`/`pager_dashboard_fetch_seconds`/
     `pager_idle_cycles`/`pager_repair_rate_percent`/`pager_escalation_burst`/
-    `pager_landing_armed_within_days` added. `scripts/lint-shell.sh` is
-    clean on every file this requirement touches.
+    `pager_landing_armed_within_days`/`pager_void_retirement_stall_hours`
+    added. `scripts/lint-shell.sh` is clean on every file this requirement
+    touches.
 
 73. <a id="impl-ac-73"></a>**An open question the Reviewer could not settle holds unattended landing,
    resolves through the configured ladder, and never through a new commit

@@ -126,7 +126,7 @@ assert_eq "a conflicted PR not already counted is folded in" "1" "$(read_out "$o
 assert_eq "…and adjusted_open_count grows by it" "6" "$(read_out "$out" adjusted)"
 assert_eq "…without yet reaching the cap, the gate stays open" "0" "$(read_out "$out" tripped)"
 assert_eq "…and the composition states what was added" \
-  "1 pipeline-owed + 0 draft + 0 unraised claim(s) — plus 4 waiting on human (5 raw) + 1 merge-conflict/dequeued PR(s) occupying a slot the pipeline-owed count above did not" \
+  "1 pipeline-owed + 0 draft + 0 unraised claim(s) — plus 4 waiting on human (5 raw) + 1 merge-conflict/dequeued/red-heads PR(s) occupying a slot the pipeline-owed count above did not" \
   "$(read_out "$out" composition)"
 
 # --- The fold-in alone tips the trip -------------------------------------------

@@ -258,6 +258,19 @@ one_answered_fp="$(base_input | jq -c '.repos[0].landing_refusals = [{"source": 
 assert_eq "answering one of two unreconciled comments changes the fingerprint" "1" \
   "$([[ "$two_unreconciled_fp" != "$one_answered_fp" ]] && echo 1 || echo 0)"
 
+# red-heads (requirement 3aa, issue #3048). A required check settling red on an
+# already-answered head moves nothing the open_prs digest samples — no commit
+# lands, `updated_at` does not move, `mergeable` is untouched — so the array
+# itself is the only thing that can bust the fingerprint at that transition,
+# exactly as for dequeued. A fix re-keys the ref to the new head, which must
+# bust it the same way.
+assert_ne "a head settling red changes the fingerprint" \
+  "$(fp_with '.repos[0].red_heads += [{"source": "red-heads", "ref": "pr-9-redhead-1a2b3c4d5e6f", "number": 9, "pr_number": 9, "url": "https://github.com/o/one/pull/9", "head_sha": "1a2b3c4d5e6f", "red_since": "2026-07-17T01:00:00Z", "failing_checks": [{"name": "Build and test", "link": "https://github.com/o/one/actions/runs/1"}], "body": "…"}]')"
+red_head_fp="$(base_input | jq -c '.repos[0].red_heads = [{"source": "red-heads", "ref": "pr-9-redhead-1a2b3c4d5e6f", "number": 9, "head_sha": "1a2b3c4d5e6f"}]' | noop_fingerprint)"
+fixed_head_fp="$(base_input | jq -c '.repos[0].red_heads = [{"source": "red-heads", "ref": "pr-9-redhead-9f8e7d6c5b4a", "number": 9, "head_sha": "9f8e7d6c5b4a"}]' | noop_fingerprint)"
+assert_eq "a fix that re-keys the red-head ref to a new head changes the fingerprint" "1" \
+  "$([[ "$red_head_fp" != "$fixed_head_fp" ]] && echo 1 || echo 0)"
+
 # human-visibility (requirement 38e). A violation surfaces off a `warning`
 # scripts/sweep-human-visibility.sh already logged, and its live re-check
 # (scripts/gather-human-visibility-hygiene.sh) resolving it moves no commit,

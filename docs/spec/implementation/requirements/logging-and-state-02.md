@@ -316,8 +316,8 @@
     - **a pull request** (`pr-<n>-abandoned-…`, `-review-…`, `-superseded-…`)
       — closed the same way, iff still open.
 
-    **The `-conflict-`, `-dequeued-` and `-landing-refusal-` shapes are
-    excluded from the pull-request case
+    **The `-conflict-`, `-dequeued-`, `-redhead-` and `-landing-refusal-`
+    shapes are excluded from the pull-request case
     above.** `pr-<n>-conflict-<head-sha>` names the pull request only to say
     the *conflict* on it resolved — the void is about the conflict, not about
     the pull request, which stays a live, ready PR of ours the moment the
@@ -331,13 +331,17 @@
     the identical shape of claim about a dequeue rather than a conflict — the
     pull request stays live and ready, waiting on the human's own re-queue —
     so it is excluded on the same reasoning (TD-PPagop-26081409).
+    `pr-<n>-redhead-<head-sha>` (requirement 3aa, issue #3048) makes the
+    identical shape of claim about a required check rather than a conflict or
+    a dequeue — the pull request stays live and ready, waiting on nothing but
+    a fix to the failing check — so it is excluded on the same reasoning.
     `pr-<n>-landing-refusal-<ids>` (requirement 53, issue #979) makes the
     identical shape of claim about a comment-reconciliation refusal instead —
     the pull request stays live and ready, waiting on nothing but the answer
     a landing-refusals Implementer round already gave it — scoped to the
-    unreconciled comment ids exactly as `-conflict-`/`-dequeued-` are scoped
-    to a head SHA, so it is excluded on the same reasoning. So a void of any
-    of the three shapes closes nothing: it is left
+    unreconciled comment ids exactly as `-conflict-`/`-dequeued-`/`-redhead-`
+    are scoped to a head SHA, so it is excluded on the same reasoning. So a
+    void of any of the four shapes closes nothing: it is left
     exactly like a void shape that names no GitHub object at all, below. The
     exclusion is decided before the per-call action cap, exactly as the
     `stage` gate below is: these shapes are never actionable on any cycle, so
@@ -345,7 +349,18 @@
     overflow the cap reports — a deferred count naming work nothing will ever
     do would have the Script log that warning every cycle in perpetuity,
     since a shape this never closes never earns the `void-object-closed`
-    that would retire it under requirement 34n.
+    that would retire it under requirement 34n. It is nonetheless
+    *reported* — an `ineligible` action naming the item and why
+    (`not-a-closable-shape`, or `unrecognised-stage` for the gate below) —
+    which the Script logs nothing for, exactly as it logged nothing for a
+    silent skip. What the report buys is that every candidate handed to the
+    sweep produces either one line of output or one count in the deferred
+    overflow, which is the property requirement 51's own zero-actions
+    `warning` rests on: without it, a repo whose unretired residue is
+    entirely these never-actionable shapes — the ordinary steady state, for
+    as long as 34n has not retired them — is indistinguishable from a sweep
+    that has stopped producing anything at all, and would raise that warning
+    on every cycle for weeks (agent-ops#3047, PR #3053 review).
 
     **`pr-<n>-superseded-<head-sha>` is not excluded.** A Dependabot bump a
     newer open bump has made moot (requirement 3s) mints this sibling shape

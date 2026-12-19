@@ -8,7 +8,9 @@
 # BURST/PAGER_REMEDY_LOG_FILE/PAGER_REMEDY_UNION_LOG_FILE/PAGER_REMEDY_NODE/
 # PAGER_REMEDY_CYCLE, and agent-ops#1280's PAGER_EVAL_REPOS_JSON/PAGER_EVAL_
 # PR_LABEL/PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS/PAGER_EVAL_
-# LANDING_ARMED_WITHIN_DAYS, are set here for a dynamically-invoked EVAL_FN/
+# LANDING_ARMED_WITHIN_DAYS, and agent-ops#3047's PAGER_EVAL_VOID_RETIREMENT_
+# STALL_HOURS, and agent-ops#3004's PAGER_REMEDY_REPO_SCOPE,
+# are set here for a dynamically-invoked EVAL_FN/
 # remedy function to read (see this file's own header) — real, load-bearing
 # reads this tool cannot see across an indirect call by name.
 # SC2016: every backtick inside a single-quoted printf format string below is
@@ -72,6 +74,17 @@
 # (agent-ops#2266): see `pager_evaluate`'s own header. It carries no `key`
 # and is never read by `pager_state_for`/`pager_last_event` — a skip is a
 # fact about this node's evaluation, not about any invariant's own state.
+#
+# One key, `pager-eval-frozen` (owner-only), is the sole exception to "every
+# registered key skips": `pager_evaluate`'s own peer-view-stale branch drives
+# it directly through the ordinary four transition events above
+# (`_pager_evaluate_frozen_guard`, agent-ops#2918), never through
+# `pager_register`/`PAGER_KEYS` — a key reached only from inside the branch
+# that skips the `PAGER_KEYS` loop entirely can never sit in that loop. It
+# catches the peers marker's own `last_ok_ts` having gone frozen for 2×
+# `node_stale_after_minutes`, the same doubling `node-stale` uses, directly —
+# rather than leaving it to `node-stale` to notice, up to ~15h later, that
+# the node behind the frozen marker has gone fully dark for publication too.
 #
 # `pager_state_for`/`pager_last_event` derive the current state purely from
 # the latest of these four event names for a key — no state file, no cache:
@@ -228,6 +241,27 @@ pager_registered_keys() {
   for k in "${PAGER_KEYS[@]}"; do printf '%s\n' "$k"; done
 }
 
+# Keys driven directly from inside a branch of `pager_evaluate` itself
+# (`_pager_evaluate_frozen_guard`'s own header) rather than through
+# `pager_register`/`PAGER_KEYS` — a key reached only from a branch that
+# skips the `PAGER_KEYS` loop entirely can never sit in that loop, so it can
+# never appear in `pager_registered_keys` above either. Named here, once,
+# so `lib/pager-invariants.sh`'s orphaned-key check
+# (`pager_eval_page_outlived_item`/`pager_remedy_page_outlived_item`) can
+# tell "never registered because it is driven directly" apart from "was
+# registered once, then renamed or retired out from under an open page"
+# (agent-ops#2575) — without this list, a directly-driven key's own page is
+# indistinguishable from the latter and gets retired within one evaluation
+# pass of ever being filed (agent-ops#2918, caught in review on PR #2924).
+declare -ga PAGER_DIRECT_KEYS=("pager-eval-frozen")
+
+# pager_direct_keys — one directly-driven key per line (see PAGER_DIRECT_KEYS
+# above).
+pager_direct_keys() {
+  local k
+  for k in "${PAGER_DIRECT_KEYS[@]}"; do printf '%s\n' "$k"; done
+}
+
 # --- Event log helpers ---------------------------------------------------------
 # pager_log_event LOG_FILE NODE CYCLE EVENT FIELDS_JSON
 # The same envelope agent-cycle.sh's own log_event writes — {ts, cycle, node,
@@ -373,6 +407,47 @@ _pager_ensure_label_role() {
   return 0
 }
 
+# _pager_refresh_issue_evidence REPO NUMBER NEW_TITLE
+# A dedup hit in `_pager_create_issue` reuses an existing open issue without
+# revisiting anything about it — the header above already says so for its
+# PRIORITY band, and until this function existed the same was true of the
+# issue's own title/body: a fire whose evidence has materially changed (a
+# bigger repo set, a different refusal-class histogram) left the issue
+# showing whatever evidence first created it (agent-ops#3004). Best-effort,
+# like every other `gh` call in this file: a fetch or write that fails here
+# must not fail the fire it is only annotating.
+_pager_refresh_issue_evidence() {
+  local repo="$1" number="$2" new_title="$3" gh cur_title
+  gh="$(_pager_gh)"
+  cur_title="$("$gh" issue view "$number" -R "$repo" --json title --jq '.title' 2>/dev/null || true)"
+  [[ -n "$cur_title" && "$cur_title" != "$new_title" ]] || return 0
+  "$gh" issue edit "$number" -R "$repo" --title "$new_title" >/dev/null 2>&1 || true
+  "$gh" issue comment "$number" -R "$repo" --body "$(printf \
+    'Updated evidence as of %s:\n\n%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$new_title")" \
+    >/dev/null 2>&1 || true
+  return 0
+}
+
+# _pager_search_term ITEM -> the `--search` query to find a page carrying
+# ITEM's own `ref:` footer. GitHub's issue search parses `<word>:<word>` as a
+# qualifier and, for an unrecognised one, simply drops it — which is why
+# `pager:<key>` has always behaved as a plain search for `<key>` — but a query
+# carrying a *second* colon (`pager:<key>:<repo-scope>`, agent-ops#3004's
+# repo-scoped reference) matches nothing at all, however many of its own
+# tokens a body in fact contains. Searched whole, a repo-scoped reference
+# therefore finds no page ever, and every re-fire files a duplicate. So the
+# search is narrowed only to the bare `<prefix>:<key>` the colon grammar
+# tolerates, and the full reference stays the *verify* needle —
+# `issue_find_by_body`'s own SEARCH/NEEDLE split (lib/issue-file.sh), which
+# exists for exactly this: the search is an index hint, the needle is the
+# answer.
+_pager_search_term() {
+  local item="$1" rest
+  [[ "$item" == *:*:* ]] || { printf '%s' "$item"; return 0; }
+  rest="${item#*:}"
+  printf '%s:%s' "${item%%:*}" "${rest%%:*}"
+}
+
 # _pager_create_issue REPO ITEM LABEL TITLE BODY_FILE ASSIGNEE [ENSURE_ROLE] \
 #                      [PRIORITY]
 # Prints "<number>\t<url>"; prints nothing and returns 1 on failure. ASSIGNEE
@@ -383,7 +458,10 @@ _pager_ensure_label_role() {
 # codebase already uses. A search that fails is not "none": the page may
 # already be open, and filing on it would file it twice, so this window
 # files nothing and returns 1 — the caller falls to its webhook and logs no
-# `pager-fired`, and the candidate is evaluated again at the next window.
+# `pager-fired`, and the candidate is evaluated again at the next window. A
+# dedup hit still refreshes the existing issue's evidence via
+# `_pager_refresh_issue_evidence` above, so TITLE's own freshness is never
+# silently lost to the reuse.
 # ENSURE_ROLE, when given, is the lib/labels.sh catalogue role that owns
 # LABEL, ensured in REPO on the create path only (see
 # _pager_ensure_label_role); omitted, nothing is ensured and
@@ -406,8 +484,10 @@ _pager_create_issue() {
   local repo="$1" item="$2" label="$3" title="$4" body_file="$5" assignee="${6:-}" \
         ensure_role="${7:-}" priority="${8:-}"
   local ISSUE_FILE_GH=("$(_pager_gh)") existing rc=0 result number
-  existing="$(issue_find_by_body "$repo" "$item" "$item" open "$label" 200)" || rc=$?
+  existing="$(issue_find_by_body "$repo" "$(_pager_search_term "$item")" "$item" open "$label" 200)" || rc=$?
   if (( rc == 0 )); then
+    number="${existing%%$'\t'*}"
+    _pager_refresh_issue_evidence "$repo" "$number" "$title"
     printf '%s' "$existing"
     return 0
   fi
@@ -440,7 +520,8 @@ _pager_create_decision_log_issue() {
   local repo="$1" item="$2" label="$3" title="$4" body_file="$5" reason_key="${6:-}"
   local gh existing raw url number
   gh="$(_pager_gh)"
-  existing="$("$gh" issue list -R "$repo" --label "$label" --state all --search "$item" --limit 200 \
+  existing="$("$gh" issue list -R "$repo" --label "$label" --state all \
+                --search "$(_pager_search_term "$item")" --limit 200 \
                 --json number,url,body 2>/dev/null \
               | jq -r --arg it "$item" --arg rk "$reason_key" \
                   'map(select(((.body // "") | contains($it))
@@ -497,7 +578,8 @@ _pager_close_issue() {
 
 # pager_file KEY REMEDY_CLASS REMEDY_ARG EVIDENCE FIRST_SEEN PAGER_REPO \
 #            LABEL ASSIGNEE WEBHOOK_URL LOG_FILE NODE CYCLE [NODES_JSON] \
-#            [NOTIFY_EVENTS_JSON] [NOTIFY_MIN_INTERVAL] [UNION_LOG_FILE]
+#            [NOTIFY_EVENTS_JSON] [NOTIFY_MIN_INTERVAL] [UNION_LOG_FILE] \
+#            [REPO_SCOPE]
 # Performs the remedy (pipeline-act) and/or files the pw::pager tracking
 # issue (config-lever, owner-only; pipeline-act files one too, unassigned,
 # recording what it did), then logs pager-fired — and, on the installation's
@@ -505,6 +587,21 @@ _pager_close_issue() {
 # filing logs nothing — the invariant stays "candidate" and the next window's
 # evaluation tries again, exactly as crash_loop_escalate's own
 # dedup-then-retry does.
+#
+# REPO_SCOPE, appended last (agent-ops#3004, the same append-only convention
+# VOID_RETIREMENT_STALL_HOURS already follows in _pager_evaluate_one's own
+# header), is a `+`-joined sorted list of the repo(s) this particular fire's
+# EVIDENCE names — EVAL_FN's own verdict `repos` field, threaded through by
+# `_pager_evaluate_one` below. Folded into the dedup item reference
+# (`pager:$key:$repo_scope` rather than the bare `pager:$key`) so a fire
+# naming a disjoint repo set opens its own tracking issue instead of reusing
+# whichever one the bare key already has open for an unrelated repo — the
+# cross-repo reuse agent-ops#3004 reported against `landing-never-armed`.
+# Empty (the default: an EVAL_FN that names no `repos`) leaves the item
+# exactly as before. Also exported to the remedy as PAGER_REMEDY_REPO_SCOPE,
+# the same documented-exception convention PAGER_REMEDY_REPO already uses, so
+# a repo-scoped pipeline-act remedy (`pager_remedy_landing_never_armed`) can
+# fold it into its own dedup item the same way.
 #
 # PAGER_REPO empty is not a failure and must not be treated as one: it is an
 # installation that has configured no repository to file into, which
@@ -520,14 +617,16 @@ pager_file() {
         pager_repo="$6" label="$7" assignee="$8" webhook_url="$9" log_file="${10}" \
         node="${11}" cycle="${12}" nodes_json="${13:-[]}" \
         notify_events_json="${14:-null}" notify_min_interval="${15:-600}" \
-        union_log_file="${16:-}"
+        union_log_file="${16:-}" repo_scope="${17:-}"
   local item="pager:$key" body_file remedy_note="" created number="" url="" fields logged=0
+  [[ -n "$repo_scope" ]] && item="pager:$key:$repo_scope"
   body_file="$(mktemp)"
   if [[ "$remedy_class" == "pipeline-act" && -n "$remedy_arg" ]]; then
     # Same unexported-variable handoff _pager_evaluate_one uses for EVAL_FN:
     # a remedy function is a plain bash function, called via command
     # substitution, so it sees these without needing `export`.
     PAGER_REMEDY_REPO="$pager_repo"
+    PAGER_REMEDY_REPO_SCOPE="$repo_scope"
     remedy_note="$("$remedy_arg" "$key" "$evidence" 2>/dev/null || true)"
   fi
   {
@@ -651,7 +750,9 @@ Retired automatically by lib/pager.sh (issue #1278)."
 #                     [REPAIR_RATE_PERCENT] [ESCALATION_BURST] [REPOS_JSON] \
 #                     [PR_LABEL] [APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS] \
 #                     [LANDING_ARMED_WITHIN_DAYS] [NOTIFY_EVENTS_JSON] \
-#                     [NOTIFY_MIN_INTERVAL]
+#                     [NOTIFY_MIN_INTERVAL] [[PEERS_STALE/PEERS_LAST_OK_TS,
+#                     consumed by pager_evaluate itself before this call]] \
+#                     [VOID_RETIREMENT_STALL_HOURS]
 # The five trailing parameters through REVIEW_UNION_LOG_FILE exist for
 # agent-ops#1282's peer-vantage invariants; the three after them
 # (IDLE_CYCLES/REPAIR_RATE_PERCENT/ESCALATION_BURST) are agent-ops#1281's own
@@ -662,11 +763,15 @@ Retired automatically by lib/pager.sh (issue #1278)."
 # to `pager_file`/`pager_close` below — see PAGER_EVAL_CYCLE_INTERVAL_MINUTES
 # and its siblings, set just below, and this file's own header for why they
 # travel as plain variables rather than through EVAL_FN's two-argument
-# contract. Every call site before #1282, and every existing test, omits
-# them; an omitted trailing bash positional parameter reads as empty, which
-# every EVAL_FN that reads one treats as "nothing configured — never fire",
-# and which `notify_post` treats as "no notify channel configured" the same
-# way.
+# contract. VOID_RETIREMENT_STALL_HOURS, appended last (agent-ops#3047,
+# following the same append-only convention every cohort since #1282 has
+# used rather than inserting in the middle, which would shift every
+# positional argument after it at every call site), is void-retirement-
+# stalled's own threshold. Every call site before #1282, and every existing
+# test, omits these trailing parameters; an omitted trailing bash positional
+# parameter reads as empty, which every EVAL_FN that reads one treats as
+# "nothing configured — never fire", and which `notify_post` treats as "no
+# notify channel configured" the same way.
 _pager_evaluate_one() {
   local key="$1" claim_script="$2" pager_repo="$3" label="$4" \
         escalation_label="$5" assignee="$6" webhook_url="$7" min_firing_minutes="$8" \
@@ -677,7 +782,8 @@ _pager_evaluate_one() {
         repair_rate_percent="${20:-}" escalation_burst="${21:-}" \
         repos_json="${22:-}" pr_label="${23:-}" \
         approver_unreviewed_engage_after_hours="${24:-}" landing_armed_within_days="${25:-}" \
-        notify_events_json="${26:-null}" notify_min_interval="${27:-600}"
+        notify_events_json="${26:-null}" notify_min_interval="${27:-600}" \
+        void_retirement_stall_hours="${30:-}"
   local eval_fn remedy_class remedy_arg window claim_key claim_rc
   eval_fn="${PAGER_EVAL_FN[$key]}"
   remedy_class="${PAGER_REMEDY_CLASS[$key]}"
@@ -735,6 +841,9 @@ _pager_evaluate_one() {
   PAGER_EVAL_PR_LABEL="$pr_label"
   PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS="$approver_unreviewed_engage_after_hours"
   PAGER_EVAL_LANDING_ARMED_WITHIN_DAYS="$landing_armed_within_days"
+  # agent-ops#3047's own: void-retirement-stalled's trailing-window
+  # threshold, the identical documented-exception pattern above.
+  PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS="$void_retirement_stall_hours"
   # A pipeline-act remedy that needs to log its own union-log event (rather
   # than merely call `gh` directly, the way verdict-unanimous/page-outlived-
   # item's remedies do) has no other way to reach LOG_FILE/NODE/CYCLE: REMEDY_ARG's
@@ -806,11 +915,20 @@ _pager_evaluate_one() {
       key_min_firing_minutes="${PAGER_MIN_FIRING_MINUTES_OVERRIDE[$key]:-}"
       [[ -n "$key_min_firing_minutes" ]] || key_min_firing_minutes="$min_firing_minutes"
       if (( age_min >= key_min_firing_minutes )); then
+        local repo_scope
         nodes_json="$(jq -c '.nodes // []' <<<"$verdict" 2>/dev/null)"
         [[ -n "$nodes_json" ]] || nodes_json='[]'
+        # agent-ops#3004: an EVAL_FN that names the repo(s) its evidence is
+        # scoped to (a `repos` array on its verdict, opt-in — see pager_file's
+        # own REPO_SCOPE paragraph) gets that set folded into the dedup item,
+        # so a fire naming a disjoint repo set never reuses another repo's
+        # open tracking issue. An EVAL_FN that names none (the default) gets
+        # the bare, unscoped key exactly as before.
+        repo_scope="$(jq -r '(.repos // []) | map(select(. != "")) | unique | sort | join("+")' \
+          <<<"$verdict" 2>/dev/null)"
         pager_file "$key" "$remedy_class" "$remedy_arg" "$evidence" "$first_seen" \
           "$pager_repo" "$label" "$assignee" "$webhook_url" "$log_file" "$node" "$cycle" "$nodes_json" \
-          "$notify_events_json" "$notify_min_interval" "$union_log_file"
+          "$notify_events_json" "$notify_min_interval" "$union_log_file" "$repo_scope"
       fi
       ;;
     candidate:false)
@@ -825,6 +943,82 @@ _pager_evaluate_one() {
   esac
 }
 
+# _pager_evaluate_frozen_guard LOG_FILE NODE CYCLE PAGER_REPO LABEL ASSIGNEE \
+#                               WEBHOOK_URL MIN_FIRING_MINUTES \
+#                               NODE_STALE_AFTER_MINUTES PEERS_LAST_OK_TS \
+#                               [NOTIFY_EVENTS_JSON] [NOTIFY_MIN_INTERVAL] \
+#                               [UNION_LOG_FILE]
+# `pager-eval-frozen` (owner-only), driven directly rather than through
+# `pager_register`/`PAGER_KEYS` (agent-ops#2918): called only from inside
+# `pager_evaluate`'s own peer-view-stale early return, the one branch that
+# skips the `PAGER_KEYS` loop entirely, so a key reached from here can never
+# sit in that loop the normal way every other key does. Catches the peers
+# marker's own `last_ok_ts` frozen for 2× NODE_STALE_AFTER_MINUTES — the same
+# doubling `pager_eval_node_stale` already uses for its own threshold —
+# directly, rather than leaving it to `node-stale` to notice, up to ~15h
+# later, that the node behind the frozen marker has gone fully dark for
+# publication too (the issue's own #2918 incident: both facts traced back to
+# the same stalled peers-view refresh on one host).
+#
+# An empty or non-numeric NODE_STALE_AFTER_MINUTES, or an empty
+# PEERS_LAST_OK_TS (every call site before this one) makes no transition at
+# all — `pager_evaluate`'s own `pager-evaluation-skipped` log line is the
+# only thing this evaluation pass records, exactly as before this guard
+# existed. Otherwise this is the ordinary candidate→fired hysteresis every
+# other key gets (`pager_state_for`/`pager_last_event` against UNION_LOG_FILE
+# — no separate extract exists here, since the early return this is called
+# from runs before `pager_evaluate` ever makes one), firing after
+# MIN_FIRING_MINUTES and calling `pager_file` directly once it does, and
+# resetting `candidate` back to `clear` with `pager-candidate-cleared` the
+# moment `last_ok_ts` is no longer overdue before it ever fired — the same
+# `candidate:false` reset `_pager_evaluate_one` gives every registered key,
+# so a `candidate` left over from an incident that cleared on its own never
+# lends its stale `first_seen` to a later, unrelated freeze. Closing a
+# `fired` key again is `pager_evaluate`'s own job, on its ordinary,
+# non-skipped path, since this guard is never called there.
+_pager_evaluate_frozen_guard() {
+  local log_file="$1" node="$2" cycle="$3" pager_repo="$4" label="$5" assignee="$6" \
+        webhook_url="$7" min_firing_minutes="$8" node_stale_after_minutes="$9" \
+        peers_last_ok_ts="${10}" notify_events_json="${11:-null}" \
+        notify_min_interval="${12:-600}" union_log_file="${13:-}"
+  [[ "$node_stale_after_minutes" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 0
+  [[ -n "$peers_last_ok_ts" ]] || return 0
+  local last_ok_epoch
+  last_ok_epoch="$(date -u -d "$peers_last_ok_ts" +%s 2>/dev/null)"
+  [[ -n "$last_ok_epoch" ]] || return 0
+  local age_min=$(( ( $(date -u +%s) - last_ok_epoch ) / 60 ))
+  local overdue="false"
+  jq -ne --argjson a "$age_min" --argjson t "$node_stale_after_minutes" \
+    '$a >= (2 * $t)' >/dev/null 2>&1 && overdue="true"
+  local key="pager-eval-frozen" state
+  state="$(pager_state_for "$key" < "$union_log_file")"
+  case "${state}:${overdue}" in
+    clear:true)
+      pager_log_event "$log_file" "$node" "$cycle" "pager-candidate" \
+        "$(jq -nc --arg k "$key" --arg fs "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{key: $k, first_seen: $fs}')"
+      ;;
+    candidate:true)
+      local cand first_seen first_seen_epoch cand_age_min evidence remedy_arg
+      cand="$(pager_last_event "$key" < "$union_log_file")"
+      first_seen="$(jq -r '.first_seen // empty' <<<"$cand" 2>/dev/null)"
+      [[ -n "$first_seen" ]] || first_seen="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      first_seen_epoch="$(date -u -d "$first_seen" +%s 2>/dev/null || date -u +%s)"
+      cand_age_min=$(( ( $(date -u +%s) - first_seen_epoch ) / 60 ))
+      (( cand_age_min >= min_firing_minutes )) || return 0
+      evidence="this node's own peers-directory freshness marker's last_ok_ts has not advanced in over ${age_min}m — past 2x node_stale_after_minutes"
+      remedy_arg="This node's own pager evaluation has been skipped continuously because its peers-directory freshness marker's \`last_ok_ts\` has not advanced in over ${age_min}m. Confirm directly whether \`state-sync.sh fetch\` is still running and succeeding on this node's host, and check the collector/reconciler container logs on that host around the time \`last_ok_ts\` stopped advancing (agent-ops#2918)."
+      pager_file "$key" "owner-only" "$remedy_arg" "$evidence" "$first_seen" \
+        "$pager_repo" "$label" "$assignee" "$webhook_url" "$log_file" "$node" "$cycle" '[]' \
+        "$notify_events_json" "$notify_min_interval" "$union_log_file"
+      ;;
+    candidate:false)
+      pager_log_event "$log_file" "$node" "$cycle" "pager-candidate-cleared" \
+        "$(jq -nc --arg k "$key" '{key: $k}')"
+      ;;
+    *) ;;  # clear:false, fired:true/false — nothing new to write here
+  esac
+}
+
 # pager_evaluate CLAIM_SCRIPT PAGER_REPO LABEL ESCALATION_LABEL ASSIGNEE \
 #                WEBHOOK_URL MIN_FIRING_MINUTES LOG_FILE UNION_LOG_FILE \
 #                FLEET_NODES_JSON NODE CYCLE [CYCLE_INTERVAL_MINUTES] \
@@ -834,27 +1028,42 @@ _pager_evaluate_one() {
 #                [REPOS_JSON] [PR_LABEL] \
 #                [APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS] \
 #                [LANDING_ARMED_WITHIN_DAYS] [NOTIFY_EVENTS_JSON] \
-#                [NOTIFY_MIN_INTERVAL] [PEERS_STALE] [PEERS_LAST_OK_TS]
+#                [NOTIFY_MIN_INTERVAL] [PEERS_STALE] [PEERS_LAST_OK_TS] \
+#                [VOID_RETIREMENT_STALL_HOURS]
 # The fourteen trailing, optional parameters through NOTIFY_MIN_INTERVAL are
 # agent-ops#1282's, agent-ops#1281's, agent-ops#1280's and agent-ops#1279's
 # own — see _pager_evaluate_one's own header for why they exist and why
 # omitting them (every call site before #1282) is safe.
+# VOID_RETIREMENT_STALL_HOURS, appended last rather than inserted among the
+# above (agent-ops#3047), is void-retirement-stalled's own threshold: this
+# function never names it itself, only forwards it to `_pager_evaluate_one`
+# via `"$@"` below, exactly as it already does for every parameter it does
+# not otherwise need — see that function's own header for why it is set as
+# PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS rather than passed through EVAL_FN's
+# two-argument contract.
 #
 # PEERS_STALE/PEERS_LAST_OK_TS are agent-ops#2266's own: this node's own
 # `fleet_peers_stale` verdict and its peers marker's own `last_ok_ts`
 # (`lib/fleet.sh`), computed once by the caller before this call — this file
 # has no config reader and no business re-deriving a predicate its caller
 # already has in hand. `PEERS_STALE == "true"` makes NO transition at all
-# this pass, for any key: every invariant here reads `FLEET_NODES_JSON`
-# either directly (`node-stale`, `updater-stuck`) or through the union this
-# node fetched from its peers, and a node whose own peers directory is stale
-# cannot tell "my peer went dark" from "my own fetch did" (agent-ops#2507's
-# own node-stale page, fired and legitimately cleared by two different
-# nodes' honest but fetch-poisoned views of each other, is the incident that
-# named this). Omitted (every call site before #2266) reads as `false` —
+# this pass, for any *registered* key: every invariant here reads
+# `FLEET_NODES_JSON` either directly (`node-stale`, `updater-stuck`) or
+# through the union this node fetched from its peers, and a node whose own
+# peers directory is stale cannot tell "my peer went dark" from "my own
+# fetch did" (agent-ops#2507's own node-stale page, fired and legitimately
+# cleared by two different nodes' honest but fetch-poisoned views of each
+# other, is the incident that named this). One unregistered key,
+# `pager-eval-frozen`, is the sole exception — `_pager_evaluate_frozen_guard`,
+# called from inside this same branch (agent-ops#2918), catches the frozen
+# marker itself; see its own header for why driving it from here, rather
+# than through `PAGER_KEYS`, is the only place it can be driven from at all.
+# Omitted PEERS_STALE (every call site before #2266) reads as `false` —
 # `pager_evaluate` behaves exactly as it always has when the caller has no
 # peers marker to report, matching `_pager_evaluate_one`'s own omission
-# convention for every trailing parameter above it.
+# convention for every trailing parameter above it; an omitted or empty
+# NODE_STALE_AFTER_MINUTES/PEERS_LAST_OK_TS (every call site before #2918)
+# likewise leaves `_pager_evaluate_frozen_guard` a no-op.
 # Evaluates every registered invariant once, in registration order. One bad
 # EVAL_FN or one lost claim never stops the rest — each invariant's own
 # failure is contained to itself, the same isolation crash_loop_verdict's own
@@ -878,11 +1087,17 @@ _pager_evaluate_one() {
 pager_evaluate() {
   local key union_log_file="${9:-}" pager_events_file \
         log_file="${8:-}" node="${11:-}" cycle="${12:-}" \
+        pager_repo="${2:-}" label="${3:-}" assignee="${5:-}" webhook_url="${6:-}" \
+        min_firing_minutes="${7:-}" node_stale_after_minutes="${14:-}" \
+        notify_events_json="${25:-null}" notify_min_interval="${26:-600}" \
         peers_stale="${27:-}" peers_last_ok_ts="${28:-}"
   if [[ "$peers_stale" == "true" ]]; then
     pager_log_event "$log_file" "$node" "$cycle" "pager-evaluation-skipped" \
       "$(jq -nc --arg r "peer-view-stale" --arg lo "$peers_last_ok_ts" \
           '{reason: $r, last_ok_ts: (if $lo == "" then null else $lo end)}' 2>/dev/null)"
+    _pager_evaluate_frozen_guard "$log_file" "$node" "$cycle" "$pager_repo" "$label" \
+      "$assignee" "$webhook_url" "$min_firing_minutes" "$node_stale_after_minutes" \
+      "$peers_last_ok_ts" "$notify_events_json" "$notify_min_interval" "$union_log_file"
     return 0
   fi
   pager_events_file="$(mktemp "${TMPDIR:-/tmp}/pager-events.XXXXXX" 2>/dev/null)" \
@@ -895,6 +1110,43 @@ pager_evaluate() {
   for key in "${PAGER_KEYS[@]}"; do
     _pager_evaluate_one "$key" "$@" || true
   done
+  # `pager-eval-frozen` is never in PAGER_KEYS (it is unregistered — see
+  # `_pager_evaluate_frozen_guard`'s own header), so the loop above never
+  # transitions it: these are its own `fired:false`/`candidate:false`
+  # transitions, by hand, the moment evaluation reaches this ordinary,
+  # non-skipped path — the peers view that was frozen is fresh again. A
+  # `candidate` left standing (the guard's own hysteresis had not yet
+  # reached MIN_FIRING_MINUTES when `last_ok_ts` caught up) resets to
+  # `clear` rather than lingering as the latest event for the key: left
+  # alone, its `first_seen` would otherwise be handed to an unrelated, later
+  # freeze incident as that incident's own start time.
+  #
+  # The key itself carries no node dimension (agent-ops#2924 review): the
+  # fact it tracks — THIS node's own peers marker having frozen — is
+  # node-local even though the key's state lives in the fleet-wide union, so
+  # the last event recorded for it has to be checked against this node's own
+  # identity before either transition runs here. Without this, a different,
+  # healthy node reaching this same ordinary path reads the frozen node's own
+  # `pager-fired` out of the union and closes it with "the peers view is
+  # fresh again" — true of the healthy node evaluating, not of the node the
+  # page is actually about — suppressing the owner-only alert for the rest
+  # of the freeze (agent-ops#2918). Only the node that itself produced the
+  # last transition ever closes or clears it; a frozen peer's own page is
+  # left alone here and can only be closed by that peer's own recovery.
+  local frozen_state frozen_last frozen_last_node
+  frozen_last="$(pager_last_event "pager-eval-frozen" < "${pager_events_file:-$union_log_file}")"
+  frozen_last_node="$(jq -r '.node // ""' <<<"$frozen_last" 2>/dev/null)"
+  if [[ "$frozen_last_node" == "$node" ]]; then
+    frozen_state="$(pager_state_for "pager-eval-frozen" < "${pager_events_file:-$union_log_file}")"
+    if [[ "$frozen_state" == "fired" ]]; then
+      pager_close "pager-eval-frozen" "the peers view is fresh again" "$pager_repo" "$label" \
+        "$log_file" "$node" "$cycle" "$webhook_url" "$notify_events_json" "$notify_min_interval" \
+        "$union_log_file"
+    elif [[ "$frozen_state" == "candidate" ]]; then
+      pager_log_event "$log_file" "$node" "$cycle" "pager-candidate-cleared" \
+        "$(jq -nc --arg k "pager-eval-frozen" '{key: $k}')"
+    fi
+  fi
   PAGER_EVAL_PAGER_EVENTS_FILE=""
   [[ -z "$pager_events_file" ]] || rm -f "$pager_events_file"
   return 0
