@@ -448,12 +448,35 @@ log_event() { log_event_append "$review_log_file" review "$review_id" "$node_nam
 # The one shared signal: a usage-limit hit is written to log.jsonl in the exact
 # shape agent-cycle.sh's stand-down and the dashboard already read, so a limit
 # hit in either pipeline stands both down. A single-line O_APPEND write is
-# atomic even if the implementation pipeline appends concurrently.
+# atomic even if the implementation pipeline appends concurrently; the
+# `flock` below is for a different writer — `fleet_repair_log` (lib/fleet.sh),
+# which takes the same lock around its own rename of `log.jsonl`, so this
+# append can never land on the copy a NUL repair is about to discard (#1196).
 log_shared_limit_hit() {
-  local resume_at="$1" class="$2" reset_known="$3" ts provider="${stage_provider:-anthropic}"
+  local resume_at="$1" class="$2" reset_known="$3" ts provider="${stage_provider:-anthropic}" sanitized lock
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  jq -nc --arg ts "$ts" --arg cycle "$review_id" --arg node "$node_name" --arg r "$resume_at" --arg c "$class" --argjson k "$reset_known" --arg p "$provider" \
-    '{ts: $ts, cycle: $cycle, node: $node, event: "limit-hit", resume_at: $r, class: $c, reset_known: $k, provider: $p}' >> "$log_file"
+  # Sanity assertion (requirement 10a, agent-ops#3023): a resume_at that is
+  # not strictly after this event's own ts never reaches the log as a
+  # cooldown — every reader downstream gates a retry on `resume_at > now`,
+  # so one that reads as already elapsed the moment it is recorded would
+  # never actually hold the stage back.
+  if ! sanitized="$(limit_sanitize_resume_at "$resume_at" "$ts" "$limit_cooldown_default_hours")"; then
+    log_event "warning" "$(jq -nc --arg r "$resume_at" --arg t "$ts" \
+      '{detail: ("limit-hit resume_at " + $r + " was not strictly after its own ts " + $t + " — replaced with a safe cooldown instead (agent-ops#3023)")}')"
+    # The replacement is this system's own guess, never the message's
+    # stated reset — see lib/candidate-select.sh's copy of this comment for
+    # why leaving `reset_known` true would suppress requirement 2.1b's own
+    # probe and sleep the whole fallback on it.
+    reset_known=false
+  fi
+  resume_at="$sanitized"
+  lock="${log_file%/*}"
+  [[ "$lock" == "$log_file" ]] && lock="."
+  lock="$lock/.${log_file##*/}.lock"
+  ( flock -w "${FLEET_LOG_LOCK_WAIT_SECONDS:-5}" 200 || exit 0
+    jq -nc --arg ts "$ts" --arg cycle "$review_id" --arg node "$node_name" --arg r "$resume_at" --arg c "$class" --argjson k "$reset_known" --arg p "$provider" \
+      '{ts: $ts, cycle: $cycle, node: $node, event: "limit-hit", resume_at: $r, class: $c, reset_known: $k, provider: $p}' >> "$log_file"
+  ) 200>"$lock"
   # And to the fleet flag (extend-only, best-effort), so peers stand down now
   # rather than at their next state-sync fetch — REVIEW-PIPELINE-SPEC R3.
   fleet_limit_publish "$state_repo" "$state_dir" "$resume_at" "$class" "$reset_known" "$node_name" "" "$provider" \
@@ -475,12 +498,15 @@ detect_and_log_limit_hit() {
     log_shared_limit_hit "$resume_at" "$class" "$reset_known"
     return 0
   fi
-  # Scoped per provider (issue #2135) — see agent-cycle.sh's copy of this
-  # comment for why. `limit_phrase_provider` is a local, visible to
+  # Scoped per provider (issue #2135) — see lib/candidate-select.sh's copy
+  # of this comment for why. `limit_phrase_provider` is a local, visible to
   # `limit_phrase_in` below via bash's dynamic scope.
   local limit_phrase_provider="${stage_provider:-anthropic}"
   limit_phrase_in "$out_file" "$out_file.stderr" || return 1
-  text="$(cat "$out_file" "$out_file.stderr" 2>/dev/null || true)"
+  # Confined to the matched phrase's own line(s), never the whole
+  # stdout+stderr blob (agent-ops#3023) — see lib/candidate-select.sh's copy
+  # of this comment for why.
+  text="$(limit_narrow_to_phrase "$out_file" "$out_file.stderr")"
   IFS=$'\t' read -r resume_at class reset_known < <(limit_decide "$text" "$limit_cooldown_default_hours")
   log_shared_limit_hit "$resume_at" "$class" "$reset_known"
   return 0

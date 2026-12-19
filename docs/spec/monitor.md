@@ -279,6 +279,19 @@ M6. <a id="mon-m6"></a>**The model never reads a primary record.** The Script as
      open with no transition in the window, and a transition can have no open
      page behind it, and it is the *open pages* the triage duty (M15) is owed
      to.
+   - **every node whose own pager evaluation is stuck** (agent-ops#3032): a
+     node whose latest windowed `pager-evaluation-skipped`/`peer-view-stale`
+     event (agent-ops#2266) carries a `last_ok_ts` at least
+     `monitor_stuck_pager_eval_after_hours` old, named with that node, its
+     `last_ok_ts` and how long it has not advanced — grouped by node, one
+     entry per node rather than one per skip, since the fact worth a human's
+     attention is the staleness, not the count of times it was logged while
+     staying stale. Independent of agent-ops#2924's own `pager-eval-frozen`
+     pager invariant, which already pages directly once the same staleness
+     crosses 2x `node_stale_after_minutes`: that path needs
+     `node_stale_after_minutes` configured and the node still reaching
+     `pager_evaluate` at all, while this section is the digest's own,
+     unconditional read of the identical union-log fact.
    - **every provider currently frozen on a usage limit** (issue #2135),
      right now rather than within the window — the same "live state, not a
      transition log" distinction the pager section draws between its own
@@ -288,12 +301,20 @@ M6. <a id="mon-m6"></a>**The model never reads a primary record.** The Script as
      `reset_known`, and the same human description `limit_describe` gives
      the dashboard banner and `--status`. A provider whose hit has already
      lapsed or been superseded by a `limit-cleared` carries no entry.
-   - **every node's heartbeat verdicts** — per-stage health, updater, compose,
-     image, mirror, doctor. A peer's row comes from its own `heartbeat.json`,
-     never from anything this node derives on a peer's behalf; this node's own
-     row is assembled from the files that heartbeat is folded from
-     (`.stage-health.json`, `.doctor-status.json`), because a node keeps no
-     copy of its own published heartbeat outside the state mirror.
+   - **every node's heartbeat verdicts** — per-stage health, the review
+     pipeline's own symmetric `project-reviewer` verdict (agent-ops#996),
+     updater, compose, image, mirror, doctor. A peer's row comes from its own
+     `heartbeat.json`, never from anything this node derives on a peer's
+     behalf; this node's own row is assembled from the files that heartbeat
+     is folded from (`.stage-health.json`, `.review-stage-health.json`,
+     `.doctor-status.json`), because a node keeps no copy of its own
+     published heartbeat outside the state mirror. A failing `project-reviewer`
+     verdict renders into the same Nodes table's Failing-stages cell as any
+     other stage, consecutive-failure count and last detail included, so a
+     `review-pipeline-failing` page (lib/pager-invariants.sh) can be triaged
+     from this table alone rather than needing a live login to read the
+     equivalent from `.review-stage-health.json` or the dashboard's own panel
+     (agent-ops#3033).
    - **the host-facts record** for each node where one exists (`null` where
      no collector has run, which is itself worth seeing).
    - **the throughput fold**: selections per work source (the source-state
@@ -795,11 +816,13 @@ M19. <a id="mon-m19"></a>**No `node-state` transition.** The Monitor writes none
    optimisation — the same ordering hazard `lib/pager.sh` and
    `lib/merge-budget.sh` defer for. `shellcheck`-clean; sets its own `PATH`.
 2. <a id="mon-c-2"></a>`lib/monitor-digest.sh` implementing M6, M6a, M6b and M7, including the
-   promoted-findings section (M13a) `monitor_digest_promoted` shapes and the
+   promoted-findings section (M13a) `monitor_digest_promoted` shapes, the
    currently-frozen-providers section (issue #2135) `monitor_digest_limits`
    shapes, over `lib/limit-detect.sh`'s own `limit_union_frozen_providers`
-   and `limit_union_state_for`. Pure readers, unit-tested over fixture logs
-   (`test/monitor-digest.test.sh`); `shellcheck`-clean.
+   and `limit_union_state_for`, and the stuck-pager-evaluations section
+   (agent-ops#3032) `monitor_digest_stuck_evaluations` shapes. Pure readers,
+   unit-tested over fixture logs (`test/monitor-digest.test.sh`);
+   `shellcheck`-clean.
 3. <a id="mon-c-3"></a>`prompts/monitor.md` implementing M10, M10a and M15.
 4. <a id="mon-c-4"></a>`lib/stage-health.sh`'s `STAGE_NAMES_JSON` parameter and merging writer,
    implementing M17.
@@ -829,15 +852,21 @@ supplies its own values.
    *newest* samples; events outside the 24 h window are excluded; the pager
    section separates transitions from open pages; the node section reads a
    peer's verdicts from its `heartbeat.json` and this node's from
-   `.stage-health.json`, and carries each node's host-facts record or `null`;
+   `.stage-health.json`/`.review-stage-health.json`, folds a failing
+   `project-reviewer` verdict into the same Failing-stages cell as any other
+   stage (agent-ops#3033), and carries each node's host-facts record or `null`;
    the throughput fold counts selections per source, stand-downs per cause,
    `none-selected` reasons verbatim and the fit rung histogram; the gotcha
    reader lifts a `## Gotchas` section and contributes nothing for a file
    without one; the currently-frozen-providers section lists a provider once
    per live stand-down, two simultaneously frozen providers as two entries,
    and carries no entry for a provider whose hit has lapsed or been cleared;
-   and every reader returns its empty shape for a missing file rather than
-   failing.
+   the stuck-pager-evaluations section (agent-ops#3032) names a node once,
+   not once per skip event, only once its latest windowed
+   `pager-evaluation-skipped`/`peer-view-stale` event's `last_ok_ts` is at
+   least `monitor_stuck_pager_eval_after_hours` old, and carries no entry for
+   a node whose skip is more recent than that; and every reader returns its
+   empty shape for a missing file rather than failing.
 3. <a id="mon-ac-3"></a>**The bound holds exactly (M7).** Same file: the rendered digest is never
    larger than `monitor_max_input_bytes`, measured in bytes, at every rung
    including the truncating one; the rung climbs monotonically as the bound

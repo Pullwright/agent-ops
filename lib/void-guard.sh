@@ -22,8 +22,8 @@
 #
 # The PR-diff check below only fires when the voided repo+item matches a
 # gathered candidate carrying a `pr_number` — the finishing sources
-# (review-feedback, merge-conflicts, dequeued, abandoned-drafts).
-# `landing-refusals` (requirement 53) is deliberately not a fifth here: a
+# (review-feedback, merge-conflicts, dequeued, red-heads, abandoned-drafts).
+# `landing-refusals` (requirement 53) is deliberately not a sixth here: a
 # landing-refusals void report needs an ordinary PR/commit/file citation, not
 # this auto-corroboration — see issue #1481, which tracks whether it should
 # share it. For everything else —
@@ -330,7 +330,7 @@ void_evidence_resolves() {
 #
 # REPOS_JSON is the Co-Ordinator's own runtime input (requirement 3): an array
 # of repos each carrying its `findings`, `review_feedback`, `abandoned_drafts`,
-# `merge_conflicts` and `dequeued` arrays. Those are the only PRs in scope, and that is the
+# `merge_conflicts`, `dequeued` and `red_heads` arrays. Those are the only PRs in scope, and that is the
 # point — the guard tests the void against the same facts the Co-Ordinator was
 # looking at when it made it, so it can never be refuted by something it could
 # not have known.
@@ -351,7 +351,7 @@ void_candidate_prs() {
         | select($repo == "" or .slug == $repo)
         | .slug as $slug
         | ((.findings // []) + (.review_feedback // [])
-           + (.abandoned_drafts // []) + (.merge_conflicts // []) + (.dequeued // []))[]
+           + (.abandoned_drafts // []) + (.merge_conflicts // []) + (.dequeued // []) + (.red_heads // []))[]
         | select((((.item // "") | tostring) | ascii_downcase) == $item and $item != "")
         | select((.pr_number // null) != null)
         | "\($slug)#\(.pr_number)"
@@ -461,9 +461,11 @@ void_evidence_cited_commit_shas() {
 # void_finishing_item_pr ITEM
 # Print the pull request number a finishing-source item id embeds, and
 # return 0 — ITEM shaped `pr-<n>-abandoned-<head-sha>`, `pr-<n>-review-
-# <review-id>`, `pr-<n>-conflict-<head-sha>`, `pr-<n>-superseded-<head-sha>`
-# or `pr-<n>-dequeued-<head-sha>` (scripts/gather-abandoned-drafts.sh,
-# gather-review-feedback.sh, gather-merge-conflicts.sh, gather-dequeued.sh)
+# <review-id>`, `pr-<n>-conflict-<head-sha>`, `pr-<n>-superseded-<head-sha>`,
+# `pr-<n>-dequeued-<head-sha>` or `pr-<n>-redhead-<head-sha>`
+# (scripts/gather-abandoned-drafts.sh,
+# gather-review-feedback.sh, gather-merge-conflicts.sh, gather-dequeued.sh,
+# gather-red-heads.sh)
 # prints `<n>`. Prints nothing and returns 1 when
 # ITEM is not shaped that way — an ordinary tech-debt id, issue number or
 # review recommendation mints nothing a PR number can be read out of.
@@ -475,8 +477,9 @@ void_finishing_item_pr() {
 }
 
 # void_finishing_item_shape ITEM
-# Print which of the four finishing sources minted ITEM's id — `abandoned`,
-# `review`, `conflict`, `superseded` or `dequeued` — and return 0. Prints
+# Print which of the five finishing sources minted ITEM's id — `abandoned`,
+# `review`, `conflict`, `superseded`, `dequeued` or `redhead` — and return 0.
+# Prints
 # nothing and returns 1 for anything else, including a `pr-<n>-…` id whose
 # middle word is none of those: an unrecognised shape gets the strictest
 # reading below, never the most permissive one. Matched and reported
@@ -485,7 +488,7 @@ void_finishing_item_pr() {
 # entry is whatever the writer typed.
 void_finishing_item_shape() {
   local item="$1" shape
-  shape="$(grep -oiE '^pr-[0-9]+-(abandoned|review|conflict|superseded|dequeued)-' <<<"$item" 2>/dev/null || true)"
+  shape="$(grep -oiE '^pr-[0-9]+-(abandoned|review|conflict|superseded|dequeued|redhead)-' <<<"$item" 2>/dev/null || true)"
   [[ -n "$shape" ]] || return 1
   shape="${shape#*-}"
   shape="${shape#*-}"
@@ -665,6 +668,17 @@ void_draft_obsolete_flag_reason() {
 #     it not re-queued. A head that has moved (a fix landed, whichever cycle's)
 #     or a probe that cannot answer both read as resolved, the same
 #     "ambiguous accepts" asymmetry the conflict shape's `null` mergeable gets.
+#   - `pr-<n>-redhead-…` — a corroborated void of this shape also closes
+#     *nothing* (requirement 34k excludes it too, issue #3048), for the same
+#     reason as `-dequeued-`: the void says the *required check* resolved,
+#     not the pull request. The test again mirrors the one that minted the
+#     item (`gather-red-heads.sh`): refused only while the pull request's
+#     *current* head still matches the head SHA the item's own id embeds
+#     **and** a live `gh pr checks --required` read still reports at least
+#     one `fail`/`cancel` bucket. A head that has moved (a fix landed,
+#     whichever cycle's) or a read that cannot answer both read as resolved,
+#     the same "ambiguous accepts" asymmetry the dequeued shape's own probe
+#     failure gets.
 #   - `pr-<n>-superseded-…` — a corroborated void of this shape *does* close
 #     pull request `<n>` (requirement 34k's ordinary act-on-void path, once
 #     the id shape distinguishes it from `-conflict-`). Closing a Dependabot
@@ -692,7 +706,7 @@ void_draft_obsolete_flag_reason() {
 void_finishing_pr_reason() {
   local slug="$1" num="$2" item="$3" ctx="${4:-{\}}" gh_bin="${VOID_GUARD_GH:-gh}"
   local pr_json state shape login files head_ref dependabot_open
-  local item_sha head_sha mq_probe
+  local item_sha head_sha mq_probe rh_checks
 
   pr_json="$("$gh_bin" api "repos/$slug/pulls/$num" 2>/dev/null)" || pr_json=""
   if [[ -z "$pr_json" ]]; then
@@ -738,6 +752,33 @@ void_finishing_pr_reason() {
       if [[ -n "$mq_probe" ]] \
         && [[ "$(jq -r '.queued' <<<"$mq_probe" 2>/dev/null || true)" == "false" ]]; then
         printf 'refuted: PR #%s in %s, whose dequeue item %s reports resolved, is still at the same head and not re-queued' \
+          "$num" "$slug" "$item"
+        return 1
+      fi
+    fi
+    return 0
+  fi
+
+  if [[ "$shape" == "redhead" ]]; then
+    # Mirror of the dequeued shape's own asymmetry (closes nothing —
+    # requirement 34k excludes this shape too, issue #3048): refuse only
+    # while the pull request is still exactly the state this item names —
+    # same head, still carrying a failing required check. The item's own
+    # head SHA (scripts/gather-red-heads.sh mints `pr-<n>-redhead-<head-sha>`,
+    # the same `head_sha:0:12` scoping gather-dequeued.sh's own refs use) is
+    # read out of the id itself, never trusted from the entry's own
+    # `evidence`, and compared against the pull request's *current* head — a
+    # required-checks read that cannot answer, or a head that has moved since
+    # (a fix landed, whether by this cycle or another), corroborates, the same
+    # asymmetry the `mergeable`-null case gets above.
+    item_sha="$(grep -oiE '[0-9a-f]{6,40}$' <<<"$item" 2>/dev/null || true)"
+    head_sha="$(jq -r '.head.sha // ""' <<<"$pr_json" 2>/dev/null || true)"
+    if [[ -n "$item_sha" && -n "$head_sha" ]] \
+      && [[ "${head_sha,,}" == "${item_sha,,}"* ]]; then
+      rh_checks="$("$gh_bin" pr checks "$num" -R "$slug" --required --json bucket 2>/dev/null)"
+      if [[ -n "$rh_checks" ]] \
+        && jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' <<<"$rh_checks" >/dev/null 2>&1; then
+        printf 'refuted: PR #%s in %s, whose red-head item %s reports resolved, is still at the same head with a failing required check' \
           "$num" "$slug" "$item"
         return 1
       fi
@@ -865,9 +906,9 @@ void_review_item_tech_debt_id() {
 # pull request. The gatherers mint its id from the PR's own number —
 # `pr-<n>-abandoned-<head-sha>`, `pr-<n>-review-<review-id>`,
 # `pr-<n>-conflict-<head-sha>`, `pr-<n>-superseded-<head-sha>`,
-# `pr-<n>-dequeued-<head-sha>`
+# `pr-<n>-dequeued-<head-sha>`, `pr-<n>-redhead-<head-sha>`
 # (scripts/gather-abandoned-drafts.sh, gather-review-feedback.sh,
-# gather-merge-conflicts.sh, gather-dequeued.sh) — so citing that very pull
+# gather-merge-conflicts.sh, gather-dequeued.sh, gather-red-heads.sh) — so citing that very pull
 # request is not a loose association, it is the item's own definition.
 # Nothing will ever write `pr-205-abandoned-1a2b3c4d5e6f` in PR #205's body or
 # branch name, so the body/branch test below would refuse the most natural
@@ -884,7 +925,7 @@ void_review_item_tech_debt_id() {
 # `.item`: the gatherers put it in `.ref` and leave `.item` as whatever
 # register id the branch or body named, or `null`
 # (`scripts/gather-abandoned-drafts.sh`, `gather-review-feedback.sh`,
-# `gather-merge-conflicts.sh`, `gather-dequeued.sh`). So the Co-Ordinator's extra candidate-diff test
+# `gather-merge-conflicts.sh`, `gather-dequeued.sh`, `gather-red-heads.sh`). So the Co-Ordinator's extra candidate-diff test
 # is silent on this shape exactly as the Enabler's and the Implementer's
 # `repos: []` calls are, which is why the fetch here has to be the thing that
 # looks.

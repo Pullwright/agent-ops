@@ -27,16 +27,19 @@
 # own definitions, reused rather than re-derived — requirement 34a):
 #   a bare issue number       closes the issue, iff GitHub still reports it open
 #   `pr-<n>-…`                closes the pull request, iff still open —
-#                             *except* `pr-<n>-conflict-<head-sha>` and
-#                             `pr-<n>-dequeued-<head-sha>`: those shapes say
-#                             the *conflict* (or the dequeue) is gone, not the
+#                             *except* `pr-<n>-conflict-<head-sha>`,
+#                             `pr-<n>-dequeued-<head-sha>` and
+#                             `pr-<n>-redhead-<head-sha>`: those shapes say
+#                             the *conflict* (the dequeue, or the required
+#                             check) is gone, not the
 #                             pull request, which stays a live PR of
 #                             ours (requirement 34k). Closing it on this void
 #                             would discard live work — it did, for real, to
-#                             pull request #264 — so these two shapes are left
+#                             pull request #264 — so these three shapes are left
 #                             alone exactly like a non-GitHub-object void
 #                             (TD-PPagop-26080901, extended to `dequeued` by
-#                             TD-PPagop-26081409). Its sibling shape,
+#                             TD-PPagop-26081409 and to `redhead` by issue
+#                             #3048). Its sibling shape,
 #                             `pr-<n>-superseded-<head-sha>` (a Dependabot bump
 #                             a newer open bump has made moot, requirement 3s),
 #                             makes the opposite claim — the pull request
@@ -45,8 +48,8 @@
 #                             `pr-<n>-…` branch above like any other pull
 #                             request void (TD-PPagop-26081304). No logic in
 #                             this file distinguishes these shapes; the
-#                             exclusion below matches `-conflict-` and
-#                             `-dequeued-` alone.
+#                             exclusion below matches `-conflict-`,
+#                             `-dequeued-` and `-redhead-` alone.
 # Every other void shape (a tech-debt register id, a review ref, a plan task
 # id) names something that is not a GitHub object to close and is left alone
 # here entirely.
@@ -84,12 +87,17 @@
 #   {"action":"closed","item":"198","kind":"issue","closed_by":"sweep"}
 #   {"action":"closed","item":"pr-205-abandoned-…","kind":"pull-request","number":205,"closed_by":"already"}
 #   {"action":"warning","item":"198","detail":…}
+#   {"action":"ineligible","item":"pr-264-conflict-…","reason":"not-a-closable-shape"}
 #   {"action":"deferred","remaining":N}
 # `closed_by: "already"` means the object was found already closed (by a
 # human, or some other route) — still reported, so the caller logs
-# `void-object-closed` and this item is never checked again. The caller logs
-# every action; this script logs nothing itself. Exit 0 unless the arguments
-# are unusable.
+# `void-object-closed` and this item is never checked again. `ineligible`
+# names a candidate this script will never action on any cycle (an
+# unrecognised `stage`, or one of the shapes the pull-request case excludes);
+# the caller logs nothing for it, and it exists so that every candidate
+# produces exactly one line of output or is counted in `deferred` — see
+# `skip`'s own definition below. The caller logs every action it recognises;
+# this script logs nothing itself. Exit 0 unless the arguments are unusable.
 #
 # Environment: SWEEP_GH overrides `gh` (tests stub it).
 
@@ -127,6 +135,19 @@ deferred=0
 
 warn() { jq -nc --arg i "$1" --arg d "$2" '{action: "warning", item: $i, detail: $d}'; }
 
+# skip ITEM REASON — report a candidate this script will never action, on any
+# cycle. Not a `warning` (nothing is wrong) and not `deferred` (there is no
+# later pass that would do it — see the `-conflict-` exclusion's own comment
+# below for why counting one as deferred would report `remaining: N` for items
+# nothing will ever do, every cycle forever). The caller logs nothing for it,
+# exactly as before this action existed; what it buys is that every candidate
+# handed to this script now produces exactly one line of output or is counted
+# as `deferred`, so the caller can tell "the sweep considered these and will
+# never act on them" from "nothing came back at all" — the distinction
+# agent-ops#3047's own zero-actions `warning` is built on, and which an
+# invisible skip would have made it misreport as a stall on every cycle.
+skip() { jq -nc --arg i "$1" --arg r "$2" '{action: "ineligible", item: $i, reason: $r}'; }
+
 close_comment() {  # close_comment REASON EVIDENCE OBSOLETE_LABELLED
   local reason="$1" evidence="$2" obsolete_labelled="${3:-false}"
   printf '%s\n\n' "$(pipeline_comment_header script "$node_name")"
@@ -143,7 +164,30 @@ close_comment() {  # close_comment REASON EVIDENCE OBSOLETE_LABELLED
   printf '%s' "$(pipeline_comment_marker "$cycle_id" script)"
 }
 
-while IFS=$'\t' read -r item detail evidence stage; do
+while IFS= read -r candidate_json; do
+  [[ -n "$candidate_json" ]] || continue
+
+  # Decoded one candidate at a time, not as a single jq call over the whole
+  # array: jq's `.[] | expr` generator aborts on the first element where
+  # `expr` errors — an `evidence` field that is an object rather than a
+  # string failing `@tsv`'s own type check, for example — and never reaches
+  # the elements after it, which previously zeroed out an entire
+  # 223-candidate sweep from one malformed candidate, with the error sent to
+  # /dev/null (issue #3103). A decode failure here is reported as a
+  # `warning` carrying the jq error text, and drops only the one candidate
+  # that failed.
+  if row="$(jq -r '[.item,
+                     ((.detail // "") | if . == "" then "-" else . end),
+                     ((.evidence // "") | if . == "" then "-" else . end),
+                     (.stage // "-")] | @tsv' <<<"$candidate_json" 2>&1)"; then
+    IFS=$'\t' read -r item detail evidence stage <<<"$row"
+  else
+    item_guess="$(jq -r '.item // "unknown"' <<<"$candidate_json" 2>/dev/null || echo "unknown")"
+    [[ -n "$item_guess" && "$item_guess" != "null" ]] || item_guess="unknown"
+    warn "$item_guess" "could not decode candidate: $row"
+    continue
+  fi
+
   # bash's `read` collapses consecutive IFS-whitespace delimiters (tab
   # included) even when IFS is narrowed to just "\t", so an empty `detail`
   # (or, now that a column follows it, an empty `evidence`) would shift the
@@ -162,19 +206,25 @@ while IFS=$'\t' read -r item detail evidence stage; do
   # writer). Anything else — a stageless entry, or a stage this script does
   # not recognise — is skipped before the action cap: an ineligible item must
   # not eat a slot, nor count as deferred work that a later pass could do.
+  # It is still *reported*, as `ineligible` (agent-ops#3047) — see `skip`'s own
+  # definition above for why a skip this script will repeat on every cycle has
+  # to be visible to its caller even though nothing is logged for it.
   case "$stage" in
     coordinator|enabler|implementer|decision) ;;
-    *) continue ;;
+    *) skip "$item" "unrecognised-stage"; continue ;;
   esac
 
-  # A `pr-<n>-conflict-…`, `pr-<n>-dequeued-…` or `pr-<n>-landing-refusal-…`
-  # void names the pull request only to say the *conflict* (or the dequeue, or
+  # A `pr-<n>-conflict-…`, `pr-<n>-dequeued-…`, `pr-<n>-redhead-…` or
+  # `pr-<n>-landing-refusal-…`
+  # void names the pull request only to say the *conflict* (the dequeue, the
+  # required check, or
   # the comment-reconciliation refusal) on it resolved — the PR itself is not
   # the work that is gone, and closing it here would discard a live PR of ours
   # (requirement 34k, TD-PPagop-26080901, extended to `dequeued` by
-  # TD-PPagop-26081409 and to `landing-refusal` by issue #979's own requirement
-  # 53: this shape's ref is scoped to the unreconciled comment ids exactly as
-  # `-conflict-`/`-dequeued-` are scoped to a head SHA, so it makes the
+  # TD-PPagop-26081409, to `landing-refusal` by issue #979's own requirement
+  # 53, and to `redhead` by issue #3048: this shape's ref is scoped to a head
+  # SHA exactly as
+  # `-conflict-`/`-dequeued-` are, so it makes the
   # identical claim). Left unprocessed, exactly like a
   # void shape that names no GitHub object at all — and skipped here, before
   # the action cap, for the same reason the stage gate above is: this script
@@ -183,11 +233,13 @@ while IFS=$'\t' read -r item detail evidence stage; do
   # `remaining: N` for items nothing will ever do, every cycle forever, since
   # a shape this never closes never earns the `void-object-closed` that would
   # retire it (requirement 34n). This exclusion matches `-conflict-`,
-  # `-dequeued-` and `-landing-refusal-` alone — their sibling shape
+  # `-dequeued-`, `-redhead-` and `-landing-refusal-` alone — their sibling shape
   # `pr-<n>-superseded-…` makes the opposite claim (the pull request itself is
   # moot) and falls through to the ordinary `pr-<n>-…` close branch below
-  # (TD-PPagop-26081304).
-  if grep -qE '^pr-[0-9]+-(conflict|dequeued|landing-refusal)-' <<<"$item"; then
+  # (TD-PPagop-26081304). Reported as `ineligible` rather than passed over in
+  # silence, for the reason `skip`'s own definition above gives.
+  if grep -qE '^pr-[0-9]+-(conflict|dequeued|redhead|landing-refusal)-' <<<"$item"; then
+    skip "$item" "not-a-closable-shape"
     continue
   fi
 
@@ -252,18 +304,19 @@ while IFS=$'\t' read -r item detail evidence stage; do
     else
       warn "$item" "could not close pull request #$n"
     fi
+
+  else
+    # Every other shape — a register id, a review ref, a plan task id — names
+    # something that is not a pull request or issue to close here: out of scope
+    # for this script, never processed and never marked closed, so a later,
+    # purpose-built reader can still act on it. The caller filters to the two
+    # closable shapes before this script ever sees a candidate, so reaching
+    # here means its own `jq test` and this file's `grep` disagreed about one;
+    # reported as `ineligible` rather than passed over in silence, so that
+    # disagreement surfaces instead of reading as a stalled sweep.
+    skip "$item" "unrecognised-shape"
   fi
-  # Every other shape — a register id, a review ref, a plan task id, or the
-  # `-conflict-` shape handled above — names something that is not a pull
-  # request or issue to close here (or, for `-conflict-`, names one but is
-  # not about closing it) — silently out of scope for this script, never
-  # processed and never marked closed, so a later, purpose-built reader can
-  # still act on it.
-done < <(jq -r '.[] | [.item,
-                       ((.detail // "") | if . == "" then "-" else . end),
-                       ((.evidence // "") | if . == "" then "-" else . end),
-                       (.stage // "-")] | @tsv' \
-         <<<"$candidates_json" 2>/dev/null || true)
+done < <(jq -c '.[]' <<<"$candidates_json" 2>/dev/null || true)
 
 if (( deferred > 0 )); then
   jq -nc --argjson n "$deferred" '{action: "deferred", remaining: $n}'

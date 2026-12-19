@@ -573,6 +573,57 @@
      `source` is `dequeued`" procedure rather than opening a new one.
    - Fails safe to `[]` (exit 0), with the same stderr discipline as
      requirement 3g. `shellcheck`-clean.
+
+3aa. <a id="impl-3aa"></a>**Red-head pre-fetch (issue #3048).** For each repo
+   whose `sources` include `red-heads` (requirement 48), run
+   `scripts/gather-red-heads.sh <slug> <pr_label> <branch_prefix>` and attach
+   the array to that repo's entry as `red_heads`: the PRs *this system raised
+   whose own head checks settled red after their last review round was
+   already answered* (the gap that let PR #2924 sit broken for 17 days
+   unnoticed) — open, **non-draft**, carrying `pr_label`, head branch under
+   `branch_prefix`, `mergeable` not `CONFLICTING`, whose current head's `gh pr
+   checks --required` read reports every check terminal with at least one
+   `fail`/`cancel`, whose head commit is at least ten minutes old, and
+   **still unanswered** — no marked `actor=implementer` reply newer than the
+   latest `completedAt` among those checks (`red_since`), per
+   `handoff_round_answered` (requirement 34a). Each entry carries a
+   head-SHA-scoped ref, the PR number/URL/branch/base/head SHA/`updatedAt`/
+   body, `red_since`, and the failing checks' names and run URLs, ordered by
+   `red_since` oldest first.
+
+   - **Never overlaps requirement 3g or 3z.** `mergeable != CONFLICTING`
+     partitions this from requirement 3g's candidates as requirement 3z's
+     dequeued rule does, though `UNKNOWN` mergeable is accepted here (unlike
+     that rule): a required-check failure does not turn on which side of
+     `MERGEABLE`/`CONFLICTING` a head resolves to. A merge-group checks
+     failure (3z) is reported only against a head that was green; a head
+     this source admits already fails a required check, so it could not have
+     queued — mutually exclusive by construction, kept as separate tokens
+     (the tactical decision on issue #3048) rather than one script, which
+     would make a red head indistinguishable from a dequeue at the landing
+     gate (`_landing_routine_sources` compares the source token alone).
+   - **The ten-minute settle delay** mirrors requirement 3z's own treatment of
+     a transient `UNKNOWN` mergeable as not yet a fact: a required context can
+     post its `completedAt` moments before a sibling does, so a read taken
+     right after the first terminal bucket appears can be stale. **The red
+     state must still be unanswered**, for the identical reason requirement
+     3z's own dequeue-still-unanswered clause is load-bearing — otherwise
+     answering without resolving the failure would reopen candidacy at the
+     *same* ref once a rerun's `completedAt` lands. `handoff_round_answered`
+     is called the same way: the round starts at `red_since`, never the PR's
+     birth, and `REREQUESTS_JSON` is deliberately not passed either.
+   - **The ref is scoped to the head SHA** (`pr-<n>-redhead-<head-sha:0:12>`,
+     not `pr-<n>-redhead`) — the identical reasoning requirement 3z's own
+     scoping gives: a block against one red state must not swallow a later,
+     resolvable one.
+     Claimed as a finishing source like requirements 3c, 3e, 3g and 3z (file
+     claim on the existing branch; requirement 17a's claim alongside it),
+     and **excluded from the void-closes-the-object path**
+     (requirement 34k) on the same terms as `-conflict-`/`-dequeued-`: a
+     corroborated void of this shape says the check resolved, never that the
+     PR is unwanted. Fails safe to `[]` (exit 0), same stderr discipline as
+     requirement 3g/3z. `shellcheck`-clean.
+
 3j. <a id="impl-3j"></a>**Issues pre-fetch.** For each configured repo whose `sources` include any
    `issues:<band>` entry (one source at four ranks — any band warrants the one
    fetch) (requirement 48: freshly for the one repository this cycle picks, replayed from this node's expensive-gather cache for the rest), run `scripts/gather-issues.sh <slug>`, which prints
@@ -657,6 +708,17 @@
      (requirement 3t), so it was never an `issues` candidate to begin with,
      and keeping the two bands disjoint is not a deterministic-filter drop
      `issues_excluded` needs to explain.
+   - **A `pw::decision`-labelled issue is dropped too, unreported** (issue
+     #1204), on the same terms: it is the Enabler's own decision-log record
+     (requirement 36e), filed unassigned by design — an assignee would only
+     exclude it from this source for no reason, since nobody is meant to work
+     it. A reopened one (the owner's veto) is otherwise an ordinary open,
+     unassigned, non-`blocked` issue, so without this drop it would be a
+     selectable `issues` candidate whose resulting pull request closes the
+     very veto record it represents on merge — releasing the item that veto
+     blocked with no owner decision anywhere. It was never an `issues`
+     candidate to begin with, so this drop is not one `issues_excluded` needs
+     to explain either.
    - **The deterministic drop is reported, not lost** (agent-ops#447). Before
      this, the drops above left nothing behind anywhere — no line on
      stdout, no line on stderr, no event in the shared log — so an issue an

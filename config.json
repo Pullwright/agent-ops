@@ -6,7 +6,7 @@
       "merge_autonomy_routine_sources": ["tech-debt", "issues", "review-feedback", "merge-conflicts", "abandoned-drafts", "failed-runs", "security", "code-quality", "human-visibility", "project-review"],
       "merge_autonomy_routine_complexity": ["low","medium", "high"],
       "merge_autonomy_protected_paths": [".github/*", "scripts/*", "CODEOWNERS", ".claude/*", "AGENTS.md", "CLAUDE.md", "package.json", "package-lock.json", ".npmrc", "src/tools/*", "src/poems/*", "src/templates/*", ".poetic-config.yaml"],
-      "sources": ["security", "issues:urgent", "review-feedback", "merge-conflicts", "dequeued", "landing-refusals", "human-visibility", "abandoned-drafts", "failed-runs", "issues:high", "tech-debt", "issues:medium", "project-review", "issues:low", "code-quality"]
+      "sources": ["security", "issues:urgent", "review-feedback", "merge-conflicts", "dequeued", "red-heads", "landing-refusals", "human-visibility", "abandoned-drafts", "failed-runs", "issues:high", "tech-debt", "issues:medium", "project-review", "issues:low", "code-quality"]
     },
     {
       "slug": "Poetic-Poems/poetic-fiddle",
@@ -14,7 +14,7 @@
       "merge_autonomy_routine_sources": ["tech-debt", "issues", "review-feedback", "merge-conflicts", "abandoned-drafts", "failed-runs", "security", "code-quality", "human-visibility", "project-review", "implementation-plan"],
       "merge_autonomy_routine_complexity": ["low","medium", "high"],
       "merge_autonomy_protected_paths": [".github/*", "scripts/*", "CODEOWNERS", ".claude/*", ".mcp.json", "AGENTS.md", "CLAUDE.md", "package.json", "package-lock.json", ".npmrc", "docs/IMPLEMENTATION-PLAN.md", "supabase/*", "vercel.json"],
-      "sources": ["security", "issues:urgent", "review-feedback", "merge-conflicts", "dequeued", "landing-refusals", "human-visibility", "abandoned-drafts", "failed-runs", "issues:high", "tech-debt", "issues:medium", "implementation-plan", "project-review", "issues:low", "code-quality"],
+      "sources": ["security", "issues:urgent", "review-feedback", "merge-conflicts", "dequeued", "red-heads", "landing-refusals", "human-visibility", "abandoned-drafts", "failed-runs", "issues:high", "tech-debt", "issues:medium", "implementation-plan", "project-review", "issues:low", "code-quality"],
       "nice": 6,
       "implementation_plan_path": "docs/IMPLEMENTATION-PLAN.md",
       "preview": { "provider": "vercel" }
@@ -28,7 +28,7 @@
       "merge_autonomy_protected_paths": [".github/*", "deploy/*", "prompts/*", "lib/*", "scripts/*", "config.schema.json", "config.json", "agent-cycle.sh", "review-cycle.sh", "monitor-cycle.sh", ".claude/*", "AGENTS.md", "CLAUDE.md", "docs/STANDING-DECISIONS.md", "CODEOWNERS"],
       "merge_budget_per_day": 24,
       "landing_cool_off_hours": 6,
-      "sources": ["security", "issues:urgent", "review-feedback", "merge-conflicts", "dequeued", "landing-refusals", "human-visibility", "abandoned-drafts", "failed-runs", "issues:high", "tech-debt", "issues:medium", "issues:low", "code-quality"],
+      "sources": ["security", "issues:urgent", "review-feedback", "merge-conflicts", "dequeued", "red-heads", "landing-refusals", "human-visibility", "abandoned-drafts", "failed-runs", "issues:high", "tech-debt", "issues:medium", "issues:low", "code-quality"],
       "nice": -18
     }
   ],
@@ -43,13 +43,13 @@
   "reviewer_model_default": "claude-sonnet-5",
   "reviewer_model_complex": "claude-opus-5",
   "enabler_model": "claude-opus-5",
-  "enabler_model_critical": "claude-fable-5",
+  "enabler_model_critical": "claude-opus-5",
   "enabler_assignee": "warwickallen",
   "merge_autonomy": "agent-approves",
   "approver_app_id": "4593249",
   "approver_model_default": "claude-sonnet-5",
   "approver_model_complex": "claude-opus-5",
-  "approver_model_critical": "claude-fable-5",
+  "approver_model_critical": "claude-opus-5",
   "providers": {
     "anthropic": {
       "substrate": "claude-code",

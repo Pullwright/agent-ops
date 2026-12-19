@@ -142,13 +142,31 @@ case "$method $path" in
   "GET "*/git/matching-refs/heads/*)
     slug="${path#repos/}"; slug="${slug%%/git/*}"
     prefix="${path#*/git/matching-refs/heads/}"
-    out="$(cd "$d/refs/$slug" 2>/dev/null \
-      && find . -type f 2>/dev/null | sed 's|^\./||' | grep "^${prefix}" \
-      | jq -R '{ref: ("refs/heads/" + .)}' | jq -sc '.')"
-    [[ -n "$out" ]] || out='[]'
-    # --slurp wraps each page's array in an outer array, exactly as gh does;
-    # the stub is a single page, so the wrap is one level deep.
-    (( slurp )) && out="[$out]"
+    matches="$(cd "$d/refs/$slug" 2>/dev/null \
+      && find . -type f 2>/dev/null | sed 's|^\./||' | grep "^${prefix}")"
+    page_size="${GH_STUB_MATCHING_REFS_PAGE_SIZE:-0}"
+    if (( slurp )) && (( page_size > 0 )) && [[ -n "$matches" ]]; then
+      # GH_STUB_MATCHING_REFS_PAGE_SIZE opts a test into a genuine multi-page
+      # response: the matches are split into chunks of that size, each its
+      # own page array, nested inside the outer array --slurp produces —
+      # proving a consumer flattens across a page boundary, not just within
+      # the single-page wrap the default (page_size unset) path below uses.
+      out="$(printf '%s\n' "$matches" | jq -R -s --argjson n "$page_size" '
+          (split("\n") | map(select(. != ""))) as $lines
+          | [range(0; ($lines | length); $n) | $lines[.:(. + $n)]]
+          | map([.[] | {ref: ("refs/heads/" + .)}])
+        ')"
+    else
+      if [[ -n "$matches" ]]; then
+        out="$(printf '%s\n' "$matches" | jq -R '{ref: ("refs/heads/" + .)}' | jq -sc '.')"
+      else
+        out=""
+      fi
+      [[ -n "$out" ]] || out='[]'
+      # --slurp wraps each page's array in an outer array, exactly as gh does;
+      # the stub is a single page here, so the wrap is one level deep.
+      (( slurp )) && out="[$out]"
+    fi
     emit "$out"; exit 0 ;;
 esac
 exit 1
@@ -358,6 +376,28 @@ assert_eq "branches no longer recognises the td/ namespace" "0" \
   "$(jq '[.[] | select(. == "td/TD-CLAIMS-1")] | length' <<<"$branches_out")"
 assert_eq "  ... not even a long-lived one" "0" \
   "$(jq '[.[] | select(. == "td/TD-OLD")] | length' <<<"$branches_out")"
+
+# --- branches: a multi-page --paginate --slurp response still flattens (issue #2281) --
+# Dropping --jq (issue #1116, above) fixed the single-page case, where a
+# one-page --slurp wrap ([[...]]) and a multi-page one ([[...],[...],...])
+# both flatten under the same `.[][].ref` filter — but nothing before this
+# exercised more than one page, so a regression that only nests past a page
+# boundary (e.g. reintroducing --jq per page) would have gone uncaught.
+# gather_claimed() (lib/candidate-select.sh) calls startswith() directly on
+# each element this returns, so every element must come back a plain string —
+# never a per-page sub-array — regardless of how many pages the API spans.
+mkdir -p "$(dirname "$GH_STUB_DIR/refs/Poetic-Poems/poetic/${real_branch_prefix}TD-PAGE-A")"
+printf 'pagea' > "$GH_STUB_DIR/refs/Poetic-Poems/poetic/${real_branch_prefix}TD-PAGE-A"
+printf 'pageb' > "$GH_STUB_DIR/refs/Poetic-Poems/poetic/${real_branch_prefix}TD-PAGE-B"
+printf 'pagec' > "$GH_STUB_DIR/refs/Poetic-Poems/poetic/${real_branch_prefix}TD-PAGE-C"
+multipage_out="$(env CLAIM_GH="$stub_bin/gh" GH_STUB_MATCHING_REFS_PAGE_SIZE=1 \
+  "$CLAIM" branches Poetic-Poems/poetic 2>/dev/null)"
+assert_eq "…every element is a plain string, never a per-page sub-array" "1" \
+  "$(jq -r 'if ([.[] | type] | unique == ["string"]) then 1 else 0 end' <<<"$multipage_out")"
+assert_eq "…and every fixture branch across the 3 pages is present" "3" \
+  "$(jq --arg p "$real_branch_prefix" \
+     '[.[] | select(. == ($p + "TD-PAGE-A") or . == ($p + "TD-PAGE-B") or . == ($p + "TD-PAGE-C"))] | length' \
+     <<<"$multipage_out")"
 
 # --- expire: a discarded engagement's tombstone is backdated, not released ---------
 # (issue #237) — an Enabler-style file claim under the pseudo-slug `enabler`.

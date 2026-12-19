@@ -1100,6 +1100,13 @@
       "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-09.md",
       "title": "An escalation the Script did not file is never claimed on the work"
     },
+    "IMPL AC 10a": {
+      "kind": "impl-ac",
+      "label": "10a",
+      "anchor": "impl-ac-10a",
+      "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-09.md",
+      "title": "A `limit-hit` event's `resume_at` is confined to the matched"
+    },
     "IMPL AC 2j-i": {
       "kind": "impl-ac",
       "label": "2j-i",
@@ -2248,20 +2255,6 @@
       "file": "docs/spec/implementation/requirements/co-ordinator-01.md",
       "title": "The post-merge closing-keyword sweep."
     },
-    "IMPL 17g": {
-      "kind": "impl",
-      "label": "17g",
-      "anchor": "impl-17g",
-      "file": "docs/spec/implementation/requirements/co-ordinator-01.md",
-      "title": "The reservation-release retry sweep."
-    },
-    "IMPL 18": {
-      "kind": "impl",
-      "label": "18",
-      "anchor": "impl-18",
-      "file": "docs/spec/implementation/requirements/co-ordinator-01.md",
-      "title": "When it skips a blocked item, it may cheaply verify whether the recorded"
-    },
     "IMPL 18a": {
       "kind": "impl",
       "label": "18a",
@@ -2282,6 +2275,20 @@
       "anchor": "impl-20",
       "file": "docs/spec/implementation/requirements/co-ordinator-02.md",
       "title": "Emits its entire final message as one JSON object: `selected`,"
+    },
+    "IMPL 17g": {
+      "kind": "impl",
+      "label": "17g",
+      "anchor": "impl-17g",
+      "file": "docs/spec/implementation/requirements/co-ordinator-03.md",
+      "title": "The reservation-release retry sweep."
+    },
+    "IMPL 18": {
+      "kind": "impl",
+      "label": "18",
+      "anchor": "impl-18",
+      "file": "docs/spec/implementation/requirements/co-ordinator-03.md",
+      "title": "When it skips a blocked item, it may cheaply verify whether the recorded"
     },
     "IMPL 35": {
       "kind": "impl",
@@ -3116,6 +3123,13 @@
       "file": "docs/spec/implementation/requirements/the-script-06.md",
       "title": "Dequeued-PR pre-fetch (TD-PPagop-26081409, issue #374)."
     },
+    "IMPL 3aa": {
+      "kind": "impl",
+      "label": "3aa",
+      "anchor": "impl-3aa",
+      "file": "docs/spec/implementation/requirements/the-script-06.md",
+      "title": "Red-head pre-fetch (issue #3048)."
+    },
     "IMPL 3j": {
       "kind": "impl",
       "label": "3j",
@@ -3465,6 +3479,13 @@
       "anchor": "impl-10",
       "file": "docs/spec/implementation/requirements/the-script-10.md",
       "title": "Usage-limit detection."
+    },
+    "IMPL 10a": {
+      "kind": "impl",
+      "label": "10a",
+      "anchor": "impl-10a",
+      "file": "docs/spec/implementation/requirements/the-script-10.md",
+      "title": "The prose scan is confined to the matched phrase's own text, and"
     },
     "IMPL 11": {
       "kind": "impl",

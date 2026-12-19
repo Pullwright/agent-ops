@@ -299,8 +299,8 @@
      file-backed source at once (implementation-plan, project-review, the
      code); the pre-fetched `findings` cover security and code-quality
      verbatim; the pre-fetched `review_feedback`, `merge_conflicts`,
-     `dequeued`, `landing_refusals` and `abandoned_drafts` arrays cover those
-     five sources verbatim, and `tech_debt`
+     `dequeued`, `red_heads`, `landing_refusals` and `abandoned_drafts` arrays
+     cover those six sources verbatim, and `tech_debt`
      (requirement 3t) covers the tech-debt band the same way (a source
      exempted from the map is one nobody re-checks when the map changes;
      `tech_debt`'s coverage is what lets requirement 3t's machine

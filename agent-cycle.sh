@@ -1970,6 +1970,31 @@ case "$(jq -r '.state' <<<"$fleet_switch_state")" in
 esac
 
 # --- 1. Lock ---
+# pid_is_zombie PID
+# True when PID has already exited but still occupies a process-table
+# entry because whatever launched it (not necessarily this script) has
+# not reaped it yet. `kill -0` succeeds for a zombie exactly as it does
+# for a live process — the pid is still valid, it simply names a corpse —
+# so neither `acquire_lock` nor `skip_cycle_if_lock_fresh` can tell "still
+# working" apart from "exited, unreaped" without asking this separately
+# (agent-ops#3081: a zombie cycle-lock holder was waited out for the full
+# age-based staleness window, 46 skipped cycles deep and still climbing,
+# rather than taken over on sight the way a dead pid already is). The
+# state field is the third column of `/proc/<pid>/stat`, read past the
+# last `)` since `stat`'s own parenthesised comm field can itself contain
+# spaces or parentheses — the same reason `mirror_kill_tree`
+# (lib/mirror-lock.sh) reads that file the same way. Where `/proc` is not
+# mounted there is no way to ask, so this answers "no" rather than
+# failing: the pre-existing kill-0-only behaviour is what runs then, same
+# as before this function existed.
+pid_is_zombie() {
+  local pid="$1" stat_line rest state
+  stat_line="$(cat "/proc/$pid/stat" 2>/dev/null)" || return 1
+  rest="${stat_line##*) }"
+  state="${rest%% *}"
+  [[ "$state" == "Z" ]]
+}
+
 acquire_lock() {
   if [[ -f "$lock_file" ]]; then
     local pid started_at host
@@ -1989,6 +2014,14 @@ acquire_lock() {
         # which would be answering about an unrelated process in ours (#130
         # fixed the same confusion in the watchtower hook).
         log_event "warning" "$(jq -nc --arg d "foreign lock from pid $pid on host $host (age ${age_sec}s) taken over" '{detail: $d}')"
+      elif pid_is_zombie "$pid"; then
+        # A zombie holder is as good as dead for every purpose this lock
+        # cares about: it is doing no work now and never will again, and
+        # nothing it could still be signalled with changes that. Taken
+        # over on the same immediate path a dead pid already falls onto
+        # below — no age-based wait, and no TERM/KILL dance either, since
+        # a zombie cannot receive or act on either signal.
+        log_event "warning" "$(jq -nc --arg d "zombie lock holder pid $pid (age ${age_sec}s) taken over" '{detail: $d}')"
       else
         local stale_after_sec
         stale_after_sec="$lock_stale_after_sec"
@@ -2098,7 +2131,13 @@ skip_cycle_if_lock_fresh() {
   # cycle in the one function whose whole job is to be cheap and harmless.
   effective_stale_after_sec=$(( 10#$cached_stale_after_sec > lock_stale_after_sec \
     ? 10#$cached_stale_after_sec : lock_stale_after_sec ))
-  kill -0 "$pid" 2>/dev/null && (( age_sec < effective_stale_after_sec )) || return 0
+  # A zombie holder is not "fresh" by this function's own definition
+  # (agent-ops#3081): it does not fall through to a takeover here — this
+  # function only ever skips — but it must not be judged fresh either, or
+  # every cycle takes this fast path for the full staleness window before
+  # `acquire_lock` below ever gets a chance to take it over on sight.
+  kill -0 "$pid" 2>/dev/null && ! pid_is_zombie "$pid" \
+    && (( age_sec < effective_stale_after_sec )) || return 0
   log_event "cycle-skipped" "$(jq -nc --arg d "lock held by pid $pid, age ${age_sec}s" '{detail: $d}')"
   # Same reasoning as the identical branch in `acquire_lock` above: not a
   # node state (the holder's own transitions already cover these seconds),
