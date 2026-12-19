@@ -161,6 +161,15 @@ set -euo pipefail
 # machinery in this file.
 . "$SCRIPT_DIR/lib/toggle.sh"
 . "$SCRIPT_DIR/lib/merge-autonomy.sh"
+# Issue #2994: the unparseable-verdict branch now classifies a stage failure
+# with the same stage_api_refusal/_message/_class helpers every other
+# stage's own failure handling already shares — sourced for real, for the
+# same "pure and cheap" reason as lib/rework.sh/lib/node-time-state.sh
+# above. extract_json_result/stage_salvage_result stay the deliberate stubs
+# this file already defines further below, which (as plain function
+# redefinitions later in this same script) still win over the real
+# implementations sourced here.
+. "$SCRIPT_DIR/lib/stage-attempt.sh"
 
 # --- Cycle globals the block reads -------------------------------------------
 selected_repo="Poetic-Poems/agent-ops"
@@ -303,6 +312,14 @@ gh() {
 
 log_event() { printf '%s\t%s\n' "$1" "$2" >>"$T/events"; }
 
+# Issue #2994: the real definition (agent-cycle.sh), reached at runtime
+# because agent-cycle.sh sources every lib/*.sh file into one process — not
+# reachable here, so reproduced verbatim against this harness's own stubbed
+# log_event and the really-sourced lib/cycle-state.sh item_event_fields.
+log_attempt_failed() {
+  log_event "attempt-failed" "$(item_event_fields "$1" "$2" "$selected_repo" "$selected_item" "${3:-{\}}")"
+}
+
 approver_post_review() {
   printf 'url=%s\tevent=%s\tbody=%s\ttoken=%s\n' "$1" "$2" "$3" "$4" >>"$T/posts"
   return "${POST_RC:-0}"
@@ -393,6 +410,7 @@ token_call_args() { cat "$tmp_dir/token_call_args"; }
 count() { local f="$tmp_dir/$1"; [[ -s "$f" ]] && wc -l <"$f" | tr -d ' ' || printf '0'; }
 verdict_event() { grep -m1 $'^approver-verdict\t' "$tmp_dir/events" | cut -f2-; }
 warnings() { grep $'^warning\t' "$tmp_dir/events" | cut -f2- || true; }
+attempt_failed_events() { grep $'^attempt-failed\t' "$tmp_dir/events" | cut -f2- || true; }
 stage_globals() { cat "$tmp_dir/stage_globals"; }
 
 # --- At `human`, nothing runs (requirement 8b) --------------------------------
@@ -566,6 +584,10 @@ assert_eq "  ... escalates, since \"cannot settle\" is not \"nothing wrong\"" \
   "1" "$(count escalations)"
 assert_eq "  ... under neither named condition, so it gets the unparseable wording" \
   "" "$(sed -n 's/.*\tcondition=//p' <<<"$(escalations)")"
+assert_eq "  ... and records exactly one attempt-failed too (issue #2994)" \
+  "1" "$(attempt_failed_events | wc -l | tr -d ' ')"
+assert_contains "  ... naming the empty-final-message cause" \
+  "approver returned an empty final message" "$(attempt_failed_events)"
 
 # --- Every failure costs a review, never a pull request (requirements 8b/43) --
 
@@ -583,12 +605,34 @@ assert_contains "  ... warning that the credential is missing" \
   "runtime credential is not present" "$(warnings)"
 
 rc="$(run_case agent-approves medium 0 '')"
-assert_eq "an unparseable ordinary verdict returns 0" "0" "$rc"
+assert_eq "an empty ordinary verdict returns 0" "0" "$rc"
 assert_eq "  ... posts no review" "0" "$(count posts)"
 assert_eq "  ... and raises no escalation, since only adjudication escalates" \
   "0" "$(count escalations)"
-assert_contains "  ... warning that no verdict was returned" \
-  "did not return a parseable verdict" "$(warnings)"
+assert_contains "  ... warning diagnosing it as an empty final message (issue #2994)" \
+  "approver returned an empty final message" "$(warnings)"
+assert_eq "  ... and records it as an attempt-failed, so it is not silently lost" \
+  "1" "$(attempt_failed_events | wc -l | tr -d ' ')"
+assert_contains "  ... carrying the same diagnosis" \
+  "approver returned an empty final message" "$(attempt_failed_events)"
+assert_eq "  ... marked as a genuine stage failure, not an item verdict" \
+  'true' "$(jq -c '.stage_failure' <<<"$(attempt_failed_events)")"
+
+rc="$(run_case agent-approves medium 0 'analysis prose with no JSON object at all')"
+assert_eq "a non-empty, non-JSON ordinary verdict returns 0" "0" "$rc"
+assert_eq "  ... posts no review" "0" "$(count posts)"
+assert_contains "  ... warning diagnosing it as unparseable prose, not merely empty (issue #2994)" \
+  "approver returned an unparseable final message" "$(warnings)"
+assert_contains "  ... and the attempt-failed carries the same diagnosis" \
+  "approver returned an unparseable final message" "$(attempt_failed_events)"
+
+rc="$(run_case agent-approves medium 0 '' STAGE_RC=1)"
+assert_eq "a non-zero stage exit still returns 0 (issue #2994)" "0" "$rc"
+assert_eq "  ... posts no review" "0" "$(count posts)"
+assert_contains "  ... warning naming the exit code rather than the generic unparseable wording" \
+  "approver exited 1" "$(warnings)"
+assert_contains "  ... and the attempt-failed carries the same diagnosis" \
+  "approver exited 1" "$(attempt_failed_events)"
 
 rc="$(run_case agent-approves medium 0 '{"verdict":"maybe","reasons":[]}')"
 assert_eq "an unrecognised verdict returns 0" "0" "$rc"

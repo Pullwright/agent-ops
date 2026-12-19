@@ -289,6 +289,54 @@ assert_eq "repo B's own line names its own detail and count" \
   '["B","coordinator exited 126",4]' \
   "$(jq -c 'select(.repo == "B") | [.repo, .detail, .count]' <<<"$two_repos_verdicts")"
 
+# --- crash_loop_verdict: STAGE parameter (issue #2994) -----------------------
+#
+# The Approver's own repeated "no parseable verdict" rounds are the second
+# class this detector covers, selected by passing STAGE as a second argument
+# rather than a hard-coded "coordinator" — the exact gap that left every one
+# of those rounds logging an undifferentiated `warning` with no `attempt-
+# failed` at all, invisible to this detector and to lib/stage-health.sh
+# alike.
+fail_stage_at() {  # fail_stage_at TS NODE STAGE DETAIL
+  jq -nc --arg ts "$1" --arg node "$2" --arg stage "$3" --arg d "$4" \
+    '{ts: $ts, node: $node, event: "attempt-failed", stage: $stage, detail: $d}'
+}
+success_stage_at() {  # success_stage_at TS NODE STAGE
+  jq -nc --arg ts "$1" --arg node "$2" --arg stage "$3" \
+    '{ts: $ts, node: $node, event: "stage-end", stage: $stage, exit_code: 0}'
+}
+
+four_approver_fails="$(fail_stage_at 2026-12-18T22:34:00Z n1 approver 'approver returned an unparseable final message'
+  fail_stage_at 2026-12-18T22:57:00Z n1 approver 'approver returned an unparseable final message'
+  fail_stage_at 2026-12-18T22:58:00Z n1 approver 'approver returned an unparseable final message'
+  fail_stage_at 2026-12-18T22:59:00Z n1 approver 'approver returned an unparseable final message')"
+assert_eq "threshold-many identical Approver failures yield a verdict naming the approver stage" \
+  '{"stage":"approver","detail":"approver returned an unparseable final message","count":4,"first_ts":"2026-12-18T22:34:00Z","last_ts":"2026-12-18T22:59:00Z","nodes":["n1"],"escalate":true}' \
+  "$(crash_loop_verdict 4 approver <<<"$four_approver_fails")"
+assert_eq "...and the identical default-stage call against the same stream sees none of it" \
+  "" "$(crash_loop_verdict 4 <<<"$four_approver_fails")"
+
+# A Co-Ordinator run and an Approver run interleaved in the same stream never
+# share a count, and a success in one stage never resets the other's — the
+# two classes are independent detections over the one union log.
+interleaved_stages="$(fail_at 2026-12-18T22:00:00Z n1 'coordinator exited 1'
+  fail_stage_at 2026-12-18T22:05:00Z n1 approver 'approver returned an unparseable final message'
+  success_at 2026-12-18T22:10:00Z n1
+  fail_stage_at 2026-12-18T22:15:00Z n1 approver 'approver returned an unparseable final message'
+  fail_at 2026-12-18T22:20:00Z n1 'coordinator exited 1'
+  fail_stage_at 2026-12-18T22:25:00Z n1 approver 'approver returned an unparseable final message'
+  fail_at 2026-12-18T22:30:00Z n1 'coordinator exited 1'
+  fail_stage_at 2026-12-18T22:35:00Z n1 approver 'approver returned an unparseable final message')"
+assert_eq "the Co-Ordinator's own count is reset by its own success, not the Approver's failures around it" \
+  "2" "$(crash_loop_verdict 1 <<<"$interleaved_stages" | jq -r '.count')"
+assert_eq "the Approver's own count accumulates untouched by the Co-Ordinator's success in between" \
+  "4" "$(crash_loop_verdict 1 approver <<<"$interleaved_stages" | jq -r '.count')"
+assert_eq "a same-stage success still resets the Approver's own count exactly as it does the Co-Ordinator's" \
+  "1" "$(crash_loop_verdict 1 approver <<<"$(cat <<<"$interleaved_stages"
+    success_stage_at 2026-12-18T22:40:00Z n1 approver
+    fail_stage_at 2026-12-18T22:45:00Z n1 approver 'approver returned an unparseable final message')" \
+    | jq -r '.count')"
+
 # --- crash_loop_reverify: per-repository matching (agent-ops#1630) ---------------
 #
 # A retry queued for repository A's own run must not be mistaken for
@@ -490,6 +538,21 @@ assert_eq "a fresh run with the old run's detail is not mistaken for the old run
 
 assert_eq "an unrecognised stage never claims a run active" \
   "" "$(crash_loop_reverify '{"stage":"bogus","detail":"x","first_ts":"2026-08-01T00:00:00Z"}' 4 <<<"$ockham_fails")"
+
+# Issue #2994: "approver" dispatches to crash_loop_verdict exactly as
+# "coordinator" does, passing its own stage through rather than being
+# silently treated as unrecognised — the gap that would have otherwise
+# dropped every deferred retry of an Approver-class escalation.
+approver_ockham_fails="$(for i in $(seq 0 3); do
+    fail_stage_at "$(date -u -d "@$(( ockham_start_epoch + i * 900 ))" +%FT%TZ)" n1 approver \
+      'approver returned an unparseable final message'
+  done)"
+approver_ockham_verdict="$(crash_loop_verdict 4 approver <<<"$approver_ockham_fails")"
+assert_eq "crash_loop_reverify dispatches an approver-class verdict too" \
+  "$approver_ockham_verdict" "$(crash_loop_reverify "$approver_ockham_verdict" 4 <<<"$approver_ockham_fails")"
+assert_eq "...and sees that same run broken by its own stage's success" \
+  "" "$(crash_loop_reverify "$approver_ockham_verdict" 4 <<<"$(cat <<<"$approver_ockham_fails"
+    success_stage_at 2026-08-30T02:21:30Z n1 approver)")"
 
 preselection_verdict="$(crash_loop_preselection_verdict 4 <<<"$four_deaths")"
 assert_eq "crash_loop_reverify dispatches pre-selection verdicts too (in scope for free)" \

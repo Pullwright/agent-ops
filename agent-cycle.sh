@@ -2331,22 +2331,24 @@ fi
 # of the fleet's memory, not this node's. The cycle then proceeds normally —
 # detection must never suppress the recovery attempt that might end the loop.
 #
-# Two classes share this block, through the one `crash_loop_escalate` path:
-# a Co-Ordinator that runs and fails identically (`crash_loop_verdict`), and
-# a cycle that dies before any stage — Co-Ordinator included — ever starts
-# (`crash_loop_preselection_verdict`, TD-PPagop-26081302). The second exists
-# because the first is blind to exactly the shape both real outages took:
-# `execve` failing on an oversized argv kills the cycle before `stage-start`
-# for any stage is ever logged, so no `attempt-failed` exists for
-# `crash_loop_verdict` to count. Each class keys its own item ref, so either
-# can escalate independently of the other. `crash_loop_verdict` further keys
-# by repository (agent-ops#1630): since issue #587 split Co-Ordinator
-# selection into one engagement per configured repository, it can now return
-# more than one line, each an independent per-repository run, so a single
-# repository's own deterministic failure is never reset by a sibling
-# repository's success and can escalate on its own — see the loop below.
-# `crash_loop_preselection_verdict` stays fleet-wide/exit-code-grouped: it
-# fires before selection ever assigns a repository to anything.
+# Three classes share this block, through the one `crash_loop_escalate` path:
+# a Co-Ordinator that runs and fails identically, an Approver round that
+# does the same (both `crash_loop_verdict`, the second passing `approver` as
+# its own STAGE — issue #2994), and a cycle that dies before any stage — Co-
+# Ordinator included — ever starts (`crash_loop_preselection_verdict`,
+# TD-PPagop-26081302). The third exists because the other two are blind to
+# exactly the shape both real outages took: `execve` failing on an oversized
+# argv kills the cycle before `stage-start` for any stage is ever logged, so
+# no `attempt-failed` exists for `crash_loop_verdict` to count. Each class
+# keys its own item ref, so any one can escalate independently of the
+# others. `crash_loop_verdict` further keys by repository (agent-ops#1630):
+# since issue #587 split Co-Ordinator selection into one engagement per
+# configured repository, it can now return more than one line per class,
+# each an independent per-repository run, so a single repository's own
+# deterministic failure is never reset by a sibling repository's success and
+# can escalate on its own — see the loops below. `crash_loop_preselection_
+# verdict` stays fleet-wide/exit-code-grouped: it fires before selection
+# ever assigns a repository to anything.
 #
 # `crash_loop_verdict`'s own run can additionally be *transient* (issue
 # #1073): every failure it counted was the API being unreachable — a 5xx, a
@@ -2428,6 +2430,37 @@ if ! (( DRY_RUN )) && (( crash_loop_after > 0 )) \
       log_event "provider-unreachable" "$crash_loop_line"
     fi
   done < <(crash_loop_verdict "$crash_loop_after" < "$union_log")
+
+  # Issue #2994: the Approver stage's own repeated "no parseable verdict"
+  # rounds are the second class this file dispatches through
+  # `crash_loop_verdict`/`crash_loop_escalate_or_defer` — same reduction,
+  # same per-repository grouping, same dedup and deferred-retry machinery,
+  # only the item ref and wording differ. Unlike the Co-Ordinator class, a
+  # resolved run of this class is never auto-retired
+  # (`crash_loop_retire_resolved` stays scoped to `stage: "coordinator"`,
+  # by design — see that function's own header): the Approver's other
+  # escalations (the restale/unreviewed sweep's own, `lib/approver.sh`) are
+  # all closed by a human too, so this one follows the same convention
+  # rather than becoming the first Approver escalation that closes itself.
+  while IFS= read -r crash_loop_line; do
+    [[ -n "$crash_loop_line" ]] || continue
+    crash_loop_verdict_repo="$(jq -r '.repo // ""' <<<"$crash_loop_line")"
+    if [[ -n "$crash_loop_verdict_repo" ]]; then
+      crash_loop_item_ref="crash-loop:approver:$crash_loop_verdict_repo"
+      crash_loop_title_prefix="Crash loop: the Approver is failing to review for $crash_loop_verdict_repo"
+    else
+      crash_loop_item_ref="crash-loop:approver"
+      crash_loop_title_prefix="Crash loop: the Approver is failing to review fleet-wide"
+    fi
+    if [[ "$(jq -r '.escalate' <<<"$crash_loop_line")" == "true" ]]; then
+      crash_loop_escalate_or_defer "$crash_loop_line" "$crash_loop_item_ref" \
+        "Approver rounds with no parseable verdict" \
+        "$crash_loop_title_prefix" \
+        "Start with the newest failing round's \`approver.out\` (and \`approver.out.stderr\`/\`approver.stream.jsonl\`) under the failing pull request's own cycle directory under \`state_dir/cycles/\` — a stage the API refused outright records the refusal there, as a \`result\` with \`is_error: true\`, and leaves the matching \`.out.stderr\` empty (agent-ops#641)."
+    else
+      log_event "provider-unreachable" "$crash_loop_line"
+    fi
+  done < <(crash_loop_verdict "$crash_loop_after" approver < "$union_log")
 
   crash_loop_preselection_json="$(crash_loop_preselection_verdict "$crash_loop_after" < "$union_log")"
   if [[ -n "$crash_loop_preselection_json" ]]; then

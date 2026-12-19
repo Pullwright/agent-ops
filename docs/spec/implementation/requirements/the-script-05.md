@@ -1005,6 +1005,25 @@
    success exactly as an escalating run does; `escalate` changes only what
    the Script does with a verdict that already fired, never whether one
    fires.
+
+   `crash_loop_verdict` takes STAGE as a second, optional argument
+   (default `coordinator`); the same reduction — grouped by `repo`,
+   identical-detail consecutive failures, any same-stage success resets the
+   count — runs a second time, in the same 1b block, for `approver`
+   (agent-ops#2994): the Approver's own repeated rounds with no parseable
+   verdict (requirement 43), each logging `attempt-failed` with `stage:
+   "approver"` instead of a bare `warning`. `crash_loop_reverify` dispatches
+   `approver` exactly as it does `coordinator`, so a deferred filing retry
+   for this class is re-verified rather than silently dropped. The two
+   classes escalate under their own item refs (`crash-loop:approver[:repo]`
+   against `crash-loop:coordinator[:repo]`) and their own wording, through
+   the identical `crash_loop_escalate`/`crash_loop_escalate_or_defer` path,
+   so either can fire independently of the other and of
+   `crash_loop_preselection_verdict` below. `crash_loop_retire_resolved`
+   stays scoped to `stage: "coordinator"` only — an Approver-class
+   escalation is closed by a human, the same as every other Approver
+   escalation (`lib/approver.sh`'s own restale/unreviewed sweep, requirement
+   46), never auto-retired.
 2.7a. <a id="impl-2-7a"></a>**Token-expiry escalation** (agent-ops#694). GitHub states a
    personal access token's own expiry on every authenticated API response,
    in the `GitHub-Authentication-Token-Expiration` response header. On 2026-08-22
