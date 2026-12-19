@@ -1962,6 +1962,13 @@ log_voided_items() {
   done < <(jq -c '.voided[]? // empty' <<<"$wo" 2>/dev/null || true)
 }
 
+# detect_and_log_limit_hit OUT_FILE
+# Detects a usage/quota-limit refusal in OUT_FILE (and OUT_FILE.stderr), logs
+# the fleet-wide `limit-hit` stand-down, and returns 0 iff this call actually
+# found and logged one (1 otherwise — nothing to classify as a limit this
+# call). On a 0 return, also sets `limit_hit_resume_at` to this call's own
+# parsed-or-estimated reset time, for a caller (`handle_stage_failure`) that
+# wants it without re-reading the event just written.
 detect_and_log_limit_hit() {
   local out_file="$1" text resume_at class reset_known evidence="" ts sanitized
   # Two sources, and the structured one comes first because it is better
@@ -2029,6 +2036,12 @@ detect_and_log_limit_hit() {
     reset_known=false
   fi
   resume_at="$sanitized"
+  # Set on every call that actually logs a hit (every path above this point
+  # either returns 1 first or falls through to here), for a caller that fires
+  # immediately afterward and wants this call's own resume_at without
+  # re-parsing the event it just wrote back off the log
+  # (agent-ops#2993) — `handle_stage_failure`'s own usage-limit block.
+  limit_hit_resume_at="$resume_at"
   log_event "limit-hit" "$(jq -nc --arg r "$resume_at" --arg c "$class" --argjson k "$reset_known" \
     --arg n "$node_name" --arg e "$evidence" --arg p "${stage_provider:-anthropic}" \
     '{resume_at: $r, class: $c, reset_known: $k, kind: "auto", actor: $n, provider: $p,

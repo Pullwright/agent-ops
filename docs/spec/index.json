@@ -393,6 +393,13 @@
       "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-03.md",
       "title": "A `needs-refinement` block clears the moment its own specification"
     },
+    "IMPL AC 8h-ii": {
+      "kind": "impl-ac",
+      "label": "8h-ii",
+      "anchor": "impl-ac-8h-ii",
+      "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-03.md",
+      "title": "A usage-limit refusal's own block expires on a clock, with no"
+    },
     "IMPL AC 8i": {
       "kind": "impl-ac",
       "label": "8i",
@@ -2772,6 +2779,13 @@
       "anchor": "impl-34p",
       "file": "docs/spec/implementation/requirements/logging-and-state-02.md",
       "title": "A void `void_guard_reason` refuses twice in a row, with nothing clearing"
+    },
+    "IMPL 34q": {
+      "kind": "impl",
+      "label": "34q",
+      "anchor": "impl-34q",
+      "file": "docs/spec/implementation/requirements/logging-and-state-02.md",
+      "title": "A usage-limit refusal's own block expires on a clock, not on anyone"
     },
     "IMPL 39": {
       "kind": "impl",
