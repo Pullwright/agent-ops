@@ -781,20 +781,44 @@
    requirement 2.0h's own credential-refused preflight does is not yet
    wired for this — a human reads it off the dashboard or `--status`
    instead, the same way any other automatic stand-down is found today.
-   **`kill_reason`** distinguishes all four on the `stage-end` /
-   `review-stage-end` event: `inactivity`, `backstop`, `rate-limit` or
-   `lane-mismatch`, and absent when the stage ended on its own. The same
-   field carries a fifth value that is not a stop at all — `no-open-lane`,
-   requirement 4d's own refusal to launch a stage whose provider has no open
-   lane left — so a reader scanning it for the four kills above selects them
-   by name rather than by the field's presence. `exit_code:
-   124` cannot carry it, and they imply different corrections — a backstop
-   kill argues the cap is too tight for work that was progressing, an
-   inactivity kill argues the stage stopped, a rate-limit stop argues
-   nothing about the caps at all, and a lane-mismatch stop argues the node's
-   own configuration, not the Script's, has drifted from what it forced.
-   The `attempt-failed` detail says which in words, for the Enabler and for
-   whoever asks why the item is blocked.
+   A fifth thing stops a stage: the account refusing one *model*, not the
+   whole account — `rate_limit_info.errorCode: "credits_required"`, needing
+   purchased usage credits this model has none of (issue #3034). Checked
+   ahead of the account-refusal stop above, on the same event, so it is
+   never also recorded as an account-wide `rate-limit` (requirement 10's
+   `detect_and_log_limit_hit` excludes it the same way, since its
+   `rate_limit_info` can carry an unrelated `resetsAt` that would otherwise
+   freeze the whole provider). Never keyed on `overageDisabledReason` alone:
+   a genuine window limit carries that field too, and only `errorCode` (or
+   the CLI's top-level `api_error_code`/`api_error`) tells the two apart.
+   `lib/credit-refusal.sh` records the refusal scoped to (model, lane) —
+   the account refuses one model, not every model a lane can run — and
+   raises one escalation per (model, lane) naming the model, the stages
+   using it, when first refused, and the two remedies: buy credits, or
+   reconfigure onto another model.
+   `run_model_stage` refuses to launch a refused pair outright until
+   `credit_refusal_retry_interval_hours` has passed since its most recent
+   refusal — the next launch past that interval is itself the cheap retry,
+   since a refusal answers in under a second.
+   `approver_escalate`'s default condition and requirement 46's unreviewed
+   filer both check for a recorded refusal of the critical-tier model
+   before their own generic guess, since a kill this way never reaches a
+   verdict or a review.
+   **`kill_reason`** distinguishes all five on the `stage-end` /
+   `review-stage-end` event: `inactivity`, `backstop`, `rate-limit`,
+   `lane-mismatch` or `credits-required`, absent when the stage ended on its
+   own. The field also carries two non-stop refusals-to-launch —
+   `no-open-lane` (requirement 4d, no open lane for the provider) and
+   `credits-required-standdown` (the model is still inside its
+   `credit_refusal_retry_interval_hours` window) — so a reader selects by
+   name, not presence. `exit_code: 124` cannot carry it, and the five
+   kills imply different corrections: backstop argues the cap is too tight,
+   inactivity argues the stage stopped, rate-limit argues nothing about the
+   caps, lane-mismatch argues the node's own configuration has drifted, and
+   credits-required argues the account needs credits (or a different model)
+   for that one model, not for anything else it runs. The `attempt-failed`
+   detail says which in words, for the Enabler and for whoever asks why the
+   item is blocked.
    A watchdog kill also logs a **`warning`**. Its kill path had fired zero
    times in the whole recorded history when it was built, so the first firing
    is news either way: a wedged actor caught, or a threshold too tight for

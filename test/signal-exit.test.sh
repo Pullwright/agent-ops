@@ -103,8 +103,11 @@ extract_signal_block() {
 # so it is lifted too — and so, since issue #2134, is
 # lib/substrate-grok-build.sh, the second adapter lib/stage-run.sh sources the
 # same way, and, since issue #2244, is lib/lane.sh (lane_effective_open,
-# `stage_lane_draw`'s own open/closed rule); `assemble_and_signal`
-# additionally drops a real copy of each of the three beside the assembled
+# `stage_lane_draw`'s own open/closed rule), and, since issue #3034, is
+# lib/credit-refusal.sh (`credit_refusal_should_skip`, the model-scoped
+# usage-credit stand-down `run_model_stage` consults before every launch);
+# `assemble_and_signal`
+# additionally drops a real copy of each of the four beside the assembled
 # script, because the embedded
 # `. "$(dirname "${BASH_SOURCE[0]}")/<name>.sh"` lines resolve
 # against the assembled script's own path at runtime, not against this
@@ -112,7 +115,7 @@ extract_signal_block() {
 stage_runner_lib() {
   cat "$SCRIPT_DIR/lib/stage-boundary.sh" "$SCRIPT_DIR/lib/stage-run.sh" \
     "$SCRIPT_DIR/lib/substrate-claude-code.sh" "$SCRIPT_DIR/lib/substrate-grok-build.sh" \
-    "$SCRIPT_DIR/lib/lane.sh"
+    "$SCRIPT_DIR/lib/lane.sh" "$SCRIPT_DIR/lib/credit-refusal.sh"
 }
 
 # assemble_and_signal NAME CAPTURE_DIR PRELUDE MAINLINE SIGNAL_BLOCK STAGE_FN
@@ -140,6 +143,7 @@ assemble_and_signal() {
   cp "$SCRIPT_DIR/lib/substrate-claude-code.sh" "$capture/substrate-claude-code.sh"
   cp "$SCRIPT_DIR/lib/substrate-grok-build.sh" "$capture/substrate-grok-build.sh"
   cp "$SCRIPT_DIR/lib/lane.sh" "$capture/lane.sh"
+  cp "$SCRIPT_DIR/lib/credit-refusal.sh" "$capture/credit-refusal.sh"
 
   "$mini" &
   pid=$!

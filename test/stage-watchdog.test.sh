@@ -103,6 +103,26 @@ case "${STUB_MODE:-prompt}" in
     printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1786086000,"rateLimitType":"five_hour"}}'
     sleep "${STUB_HOLD:-60}"
     ;;
+  credits-required)
+    # agent-ops#3034: the account refuses this one model outright — the real
+    # shape seen on the account, `errorCode: "credits_required"` alongside a
+    # `resetsAt` that has nothing to do with the refusal (it is the window's
+    # own reset, not a credits deadline).
+    printf '%s\n' '{"type":"system","subtype":"init"}'
+    printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1786086000,"overageDisabledReason":"out_of_credits","isUsingOverage":false,"errorCode":"credits_required","canUserPurchaseCredits":true,"hasChargeableSavedPaymentMethod":true}}'
+    sleep "${STUB_HOLD:-60}"
+    ;;
+  window-limit)
+    # The true-negative fixture agent-ops#3034's own Enabler comment verified
+    # first-hand (cycle 20261212T185212Z-poetic-1-1740018): a genuine
+    # five-hour window limit also carries `overageDisabledReason:
+    # "out_of_credits"`, but no `errorCode` at all — keying on the former
+    # instead of the latter would misclassify this ordinary, self-clearing
+    # rate limit as the indefinite credits refusal.
+    printf '%s\n' '{"type":"system","subtype":"init"}'
+    printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1786086000,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":1,"resetsAt":1786086000,"status":"rejected","surpassedThreshold":1},"seven_day":{"utilization":0.63,"resetsAt":1786500000,"status":"allowed"}}}}'
+    sleep "${STUB_HOLD:-60}"
+    ;;
   warned)
     printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","utilization":0.9,"rateLimitType":"five_hour"}}'
     sleep 1
@@ -213,6 +233,29 @@ assert_eq "…including the reset time a prose parse would have had to guess at"
   "1786086000" "$(jq -r '.resetsAt' <<<"$stage_rate_limit_json" 2>/dev/null)"
 assert_eq "no watchdog warning: the stage was not wedged, it was refused" \
   "" "$(stage_watchdog_warning refused || true)"
+
+# --- 5a. A credits-required refusal is told apart from an ordinary limit ------------
+# agent-ops#3034: `errorCode: "credits_required"` means this one model needs
+# purchased usage credits — never the account-wide rate limit `kill_reason:
+# "rate-limit"` otherwise means, which a fleet-wide reader (detect_and_log_
+# limit_hit) would read as grounds to stand the whole provider down.
+run_case credit-refused credits-required 60 120 60
+assert_eq "a credits-required refusal is stopped at once" "124" "$rc"
+assert_eq "and the stop is attributed to the model's own credits refusal, not an ordinary rate limit" \
+  "credits-required" "$stage_kill_reason"
+assert_eq "the runner's own record is still carried out, for forensics" \
+  "credits_required" "$(jq -r '.errorCode' <<<"$stage_rate_limit_json" 2>/dev/null)"
+
+# A genuine window limit carries the same `overageDisabledReason` field, but
+# no `errorCode` at all — keying on the former instead of the latter would
+# have misclassified this ordinary, self-clearing rate limit as the
+# indefinite credits refusal (requirement the Enabler's own comment on
+# agent-ops#3034 verified first-hand).
+run_case window-limit window-limit 60 120 60
+assert_eq "a genuine window limit sharing overageDisabledReason is still stopped at once" \
+  "124" "$rc"
+assert_eq "...but is attributed to the ordinary rate limit, not a credits refusal" \
+  "rate-limit" "$stage_kill_reason"
 
 # `allowed_warning` is "you are close", not "no". A stage must be allowed to
 # run through it — aborting there would throw away work for a limit that had

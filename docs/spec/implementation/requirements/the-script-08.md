@@ -1101,7 +1101,15 @@
    of the three conditions actually triggered it (an explicit `escalate`, an
    unparseable/failed verdict, or a `refuse` that kept recurring), never a
    fixed "could not resolve the disagreement" sentence for all three — and
-   the adjudication engagement's own `reasons`; its footer names the pull
+   the adjudication engagement's own `reasons`. The unparseable/failed-verdict
+   condition's own wording has one further check ahead of its generic
+   fallback (issue #3034): a stage failure here most often means the
+   adjudication engagement never ran at all, so before claiming it "could not
+   resolve" anything, the body checks whether `approver_model_critical` — the
+   model that call resolved — has a recorded refusal for usage credits
+   (`credit_refusal_union_record`, `lib/credit-refusal.sh`), and if so names
+   that refusal and its first-seen time instead, since there was no
+   disagreement to resolve in the first place. Its footer names the pull
    request as `pr-<n>-approver-adjudication`, which is what
    `create_escalation_issue`'s own open-issue dedup matches on across
    repeated rounds, so a persisting disagreement raises one issue, not one
