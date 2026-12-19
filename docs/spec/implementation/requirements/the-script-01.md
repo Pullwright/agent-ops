@@ -3,7 +3,8 @@
 ### The Script (`agent-cycle.sh`)
 
 1. <a id="impl-1"></a>**Lock.** Before the fleet-log union below is built, a cheap pre-check
-   reads any lock file already in `state_dir`: a recorded pid that is alive,
+   reads any lock file already in `state_dir`: a recorded pid that is alive
+   and not a zombie (below),
    whose `host` matches (or carries none), and whose age is under the larger
    of the pre-derivation default/floor `lock_stale_after` and the last
    threshold requirement 4f's own derivation produced on this node
@@ -21,7 +22,8 @@
    larger of the two never widens a takeover window, because this pre-check
    only ever skips: too large a threshold delays the slow path reclaiming a
    hung holder, exactly as too small a *derived* threshold already does, and
-   takes nothing over early. Every other case — no lock file, a dead pid, a
+   takes nothing over early. Every other case — no lock file, a dead or
+   zombie pid, a
    foreign host, or an age that already clears even that threshold —
    falls through unchanged: the union is built (requirement 2.5) and the
    precise `lock_stale_after` derived from it (requirement 4f), and only then
@@ -34,14 +36,29 @@
    was written by a container that is gone by construction, taken over
    immediately — no liveness check, no process-group kill — logging the same
    `warning`. Only a lock whose `host` matches (or carries none, from before
-   this stamp existed) is judged by liveness: if held by a live process
+   this stamp existed) is judged by liveness, and liveness there is more than
+   the pid still existing: `kill -0` succeeds for a zombie — a holder that has
+   exited but that whatever launched it has not reaped — exactly as it does
+   for one still working, so the state field of `/proc/<pid>/stat` is read as
+   well (past the line's last `)`, since the parenthesised `comm` field can
+   itself contain spaces and parentheses — the same reason `mirror_kill_tree`
+   reads that file that way), and a `Z` there is not alive. A zombie holder is
+   taken over on sight, like a foreign host and unlike a hung one: no age
+   comparison, because nothing that could still be waited for will happen, and
+   no process-group kill, because the handler requirement 9c's grace exists to
+   invite went with the process. Where `/proc` cannot be read the question
+   cannot be asked, and the pid's bare existence is all liveness can mean
+   (agent-ops#3081: judged on `kill -0` alone, a zombie holder is waited out
+   for the whole age-based window instead — 46 skipped cycles deep on one node
+   and still climbing). So: if held by a live, non-zombie process
    younger than the now-derived `lock_stale_after`, log `cycle-skipped`,
    remove the record directory this tick made (its only content at this
    second check is the fleet-log snapshot built above, and a directory that
    ran no stage would otherwise take one of `state_local_streams_retained`'s
    slots from a cycle that did — requirement 2.5) and exit 0;
-   if the holder is dead or older than `lock_stale_after`, end its whole
-   process group if still alive — TERM first, then a polled grace of up to
+   if the holder is dead, a zombie, or older than `lock_stale_after`, end its
+   whole process group if the holder is still running (neither dead nor a
+   zombie) — TERM first, then a polled grace of up to
    20 seconds for the process to exit, then KILL — log a `warning` (a stale
    cycle indicates a fault — it should not occur in normal operation), take
    the lock, and continue. The grace exists for requirement 9c: TERM is what

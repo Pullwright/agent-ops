@@ -10,8 +10,9 @@
 # `dependabot-alert-<n>`/`code-scanning-alert-<n>`,
 # `failed-run-<workflow>`, and `pr-<n>-conflict-<head-sha>` (later joined by
 # its sibling shape `pr-<n>-superseded-<head-sha>`, TD-PPagop-26081304, by
-# `pr-<n>-dequeued-<head-sha>`, TD-PPagop-26081409, and by
-# `human-visibility-<hash>`, agent-ops#646) — had
+# `pr-<n>-dequeued-<head-sha>`, TD-PPagop-26081409, by
+# `human-visibility-<hash>`, agent-ops#646, and by `pr-<n>-redhead-<head-sha>`,
+# issue #3048) — had
 # no actioned signal at all, so a void of one of those shapes never retired and
 # the extract kept the same unbounded growth curve requirement 34n exists to
 # stop, underneath the part it does bound.
@@ -22,7 +23,7 @@
 # conflicted or dequeued — is doing live suppression work every cycle, and
 # retiring it on age alone re-exposes the item to be rediscovered void all
 # over again (the exact churn requirement 34k exists to stop). The actioned
-# analogue these five shapes have is liveness:
+# analogue these six shapes have is liveness:
 # the source that mints the id no longer yields it, this cycle, and the
 # source's own gather succeeded — "unknown is not gone" (requirement 34i)
 # applies here exactly as it does to the blocked set.
@@ -122,21 +123,34 @@ VOID_LIVENESS_MERGE_CONFLICT_RE='^pr-[0-9]+-(conflict|superseded)-[0-9a-f]{6,40}
 # reappearing for ever.
 VOID_LIVENESS_DEQUEUED_RE='^pr-[0-9]+-dequeued-[0-9a-f]{6,40}$'
 
+# scripts/gather-red-heads.sh's own ref shape (issue #3048), scoped to a head
+# SHA the same way: `pr-<n>-redhead-<head-sha>`. Retires from the void extract
+# by the identical absent-from-this-cycle's-gather test — but unlike
+# `dequeued`, a fix push here clears the condition for the *new* head on its
+# own (the new head's required checks restart at `pending`, excluded
+# outright), so the ref simply stops being gathered the moment it is fixed.
+# The answered clause this script's candidate rule also carries matters only
+# for the narrower case its own header describes (a reply that does not
+# itself fix anything, at the same head) — orthogonal to this liveness test,
+# which only ever asks "is this exact ref still being gathered right now".
+VOID_LIVENESS_REDHEAD_RE='^pr-[0-9]+-redhead-[0-9a-f]{6,40}$'
+
 # void_liveness_actioned VOID_JSON GATHER_JSON
 # Print, as a JSON array of `{repo, item, by}`, the pairs from VOID_JSON that
 # requirement 34n's liveness rule counts as actioned: an entry whose item
-# matches one of the five shapes above, whose repo carries a GATHER_JSON entry
+# matches one of the six shapes above, whose repo carries a GATHER_JSON entry
 # for that shape with `ok: true`, and whose item is absent from that shape's
 # `ids`.
 #
 # GATHER_JSON is keyed repo -> shape -> `{ok, ids}`, shape one of "alert",
-# "failed-run", "merge-conflict", "dequeued",
+# "failed-run", "merge-conflict", "dequeued", "red-heads",
 # "human-visibility":
 #
 #   {"owner/repo": {"alert": {"ok": true, "ids": ["dependabot-alert-3"]},
 #                    "failed-run": {"ok": false, "ids": []},
 #                    "merge-conflict": {"ok": true, "ids": ["pr-9-conflict-1a2b3c4d5e6f"]},
 #                    "dequeued": {"ok": true, "ids": []},
+#                    "red-heads": {"ok": true, "ids": []},
 #                    "human-visibility": {"ok": true, "ids": []}}}
 #
 # `ids` is this cycle's own gather for that repo+shape — the same array (or
@@ -165,6 +179,7 @@ void_liveness_actioned() {
     --arg fr_re "$VOID_LIVENESS_FAILED_RUN_RE" \
     --arg mc_re "$VOID_LIVENESS_MERGE_CONFLICT_RE" \
     --arg dq_re "$VOID_LIVENESS_DEQUEUED_RE" \
+    --arg rh_re "$VOID_LIVENESS_REDHEAD_RE" \
     --arg hv_re "$VOID_LIVENESS_HUMAN_VISIBILITY_RE" '
     input as $void | input as $gather
     | def shape_of($item):
@@ -172,6 +187,7 @@ void_liveness_actioned() {
         elif ($item | test($fr_re)) then "failed-run"
         elif ($item | test($mc_re)) then "merge-conflict"
         elif ($item | test($dq_re)) then "dequeued"
+        elif ($item | test($rh_re)) then "red-heads"
         elif ($item | test($hv_re)) then "human-visibility"
         else null end;
     [ $void[]
@@ -317,7 +333,7 @@ void_review_plan_actioned() {
 # not among them, though it was named here until agent-ops#646: it mints
 # exactly one id shape, its own `human-visibility-<hash>` ref (the `hv_cands`
 # arm of agent-cycle.sh's candidate build passes `.ref` through, never a pull
-# request number), so the inverse is as well defined for it as for the four
+# request number), so the inverse is as well defined for it as for the five
 # above and the shape belongs in the map. The `repo-dropped`
 # half needs no map at all and so applies to
 # every shape: nothing in a repo the config does not name can be offered by
@@ -339,6 +355,7 @@ void_config_actioned() {
     --arg fr_re "$VOID_LIVENESS_FAILED_RUN_RE" \
     --arg mc_re "$VOID_LIVENESS_MERGE_CONFLICT_RE" \
     --arg dq_re "$VOID_LIVENESS_DEQUEUED_RE" \
+    --arg rh_re "$VOID_LIVENESS_REDHEAD_RE" \
     --arg hv_re "$VOID_LIVENESS_HUMAN_VISIBILITY_RE" \
     --arg review_re "$WORK_GONE_REVIEW_RE" \
     --arg register_re "$WORK_GONE_REGISTER_RE" \
@@ -349,6 +366,7 @@ void_config_actioned() {
         elif ($item | test($fr_re)) then ["failed-runs"]
         elif ($item | test($mc_re)) then ["merge-conflicts"]
         elif ($item | test($dq_re)) then ["dequeued"]
+        elif ($item | test($rh_re)) then ["red-heads"]
         elif ($item | test($hv_re)) then ["human-visibility"]
         elif ($item | test($review_re)) then ["project-review"]
         elif ($item | test($register_re)) then ["tech-debt"]

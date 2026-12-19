@@ -61,16 +61,17 @@
 #                          — `.updater.seconds` already carries the
 #                          streak's own elapsed time (lib/updater-health.sh),
 #                          so no new bookkeeping is needed to test it.
-#   review-pipeline-failing  `review-log.jsonl`'s streak of failed review
-#                          *runs*, per node, at or above 3 (the same
-#                          threshold lib/stage-health.sh's own
+#   review-pipeline-failing  `review-log.jsonl`'s streak of failed
+#                          `project-reviewer` *attempts*, per node, at or
+#                          above 3 (the same threshold
+#                          lib/stage-health.sh's own
 #                          `stage_health_verdicts` uses, not schema-backed
 #                          for the identical reason that file states: this
 #                          class has not yet seen a real incident to tune
 #                          it against) with no completed review between —
-#                          a run, not an event, because `review-end` is
-#                          written on every run whatever happened (see the
-#                          function's own header). The fleet-vantage reader
+#                          an attempt, joined on the per-repository `cycle`
+#                          id, not a whole run and not a bare event (see
+#                          the function's own header). The fleet-vantage reader
 #                          of the same fact `docs/spec/review/requirements.md`
 #                          R19 publishes per node as `review_stage_health`
 #                          (agent-ops#996): R19 states the verdict, this
@@ -271,9 +272,10 @@
 #                           duplicated. pipeline-act: the remedy logs the
 #                           identical approver-unreviewed-engaged event
 #                           requirement 46's own sweep would (`result:
-#                           "unavailable"`, truthful — this framework has no
-#                           clone or model credential to post a real review
-#                           with) for every candidate found — which starts
+#                           "unavailable-no-engage"`, truthful — this
+#                           framework has no clone or model credential to
+#                           even attempt a real engagement) for every
+#                           candidate found — which starts
 #                           the escalate clock `_approver_restale_sweep_repo`
 #                           reads (`approver_unreviewed_prior_engagement`)
 #                           for a pull request that clock had never started
@@ -596,17 +598,24 @@ _pager_page_key() {
 #     (lib/pager.sh's documented exception).
 #   - the page's own `ref: pager:<key>` footer names a key that no longer
 #     exists in the current invariant registry (`pager_registered_keys`,
-#     lib/pager.sh) — a key renamed or retired out from under an open page,
-#     which `lib/pager.sh`'s key-equality clear logic can never match with a
-#     `pager-cleared` event again (agent-ops#2575: `fit-ladder-pinned` was
-#     renamed to `coordinator-fit-ladder-pinned`, leaving #2372 permanently
-#     un-clearable). Checked first and exclusively — a page filed under a
-#     dead key is retired on that basis alone, without also running the
-#     item-concluded check below, since the two are independent reasons and
-#     an orphaned-key page is outlived regardless of what its own item did.
+#     lib/pager.sh) and is not one of `pager_direct_keys`'s own
+#     directly-driven keys either — a key renamed or retired out from under
+#     an open page, which `lib/pager.sh`'s key-equality clear logic can
+#     never match with a `pager-cleared` event again (agent-ops#2575:
+#     `fit-ladder-pinned` was renamed to `coordinator-fit-ladder-pinned`,
+#     leaving #2372 permanently un-clearable). A directly-driven key
+#     (`pager-eval-frozen`) never sits in `PAGER_KEYS` by design — it is
+#     filed from inside the one branch of `pager_evaluate` that skips that
+#     loop entirely — so without this second list its own page reads
+#     identically to a genuinely orphaned one and is retired within one
+#     evaluation pass of ever being filed (agent-ops#2918). Checked first
+#     and exclusively — a page filed under a dead key is retired on that
+#     basis alone, without also running the item-concluded check below,
+#     since the two are independent reasons and an orphaned-key page is
+#     outlived regardless of what its own item did.
 pager_eval_page_outlived_item() {
   local n _url body kind ref state key registered_keys outlived=() orphaned=()
-  registered_keys="$(pager_registered_keys)"
+  registered_keys="$(pager_registered_keys; pager_direct_keys)"
   while IFS=$'\t' read -r n _url body; do
     [[ -n "$n" ]] || continue
     key="$(_pager_page_key "$body")"
@@ -647,14 +656,17 @@ pager_eval_page_outlived_item() {
 # page this framework or the Enabler files. Re-walks the listing (one more
 # `gh issue list`) rather than parsing EVIDENCE's own prose, so a wording
 # change to the evidence string can never desync the two. A page whose own
-# `ref: pager:<key>` footer names a key no longer in `pager_registered_keys`
-# is closed on that basis alone (agent-ops#2575), with a comment naming the
-# dead key rather than an item state; every other page is checked the
-# original way, against its own item's live GitHub state.
+# `ref: pager:<key>` footer names a key neither in `pager_registered_keys`
+# nor in `pager_direct_keys` (lib/pager.sh) is closed on that basis alone
+# (agent-ops#2575), with a comment naming the dead key rather than an item
+# state; every other page — including one filed under a directly-driven key
+# such as `pager-eval-frozen`, which is never in `PAGER_KEYS` by design
+# (agent-ops#2918) — is checked the original way, against its own item's
+# live GitHub state.
 pager_remedy_page_outlived_item() {
   local n _url body kind ref state key registered_keys closed=0 comment gh
   gh="${PAGER_GH:-gh}"
-  registered_keys="$(pager_registered_keys)"
+  registered_keys="$(pager_registered_keys; pager_direct_keys)"
   while IFS=$'\t' read -r n _url body; do
     [[ -n "$n" ]] || continue
     key="$(_pager_page_key "$body")"
@@ -914,11 +926,11 @@ pager_eval_updater_stuck() {
 }
 
 # pager_eval_review_pipeline_failing FLEET_NODES_JSON UNION_LOG_FILE
-# Fires when any node's streak of failed review *runs* (review-log.jsonl,
-# fleet-replicated like log.jsonl — scripts/state-sync.sh does not exclude
-# it) reaches 3 with no successful run between. 3 mirrors
-# lib/stage-health.sh's own un-schema-backed `THRESHOLD` default for the
-# identical reason that file states: this class has not yet seen a real
+# Fires when any node's streak of failed `project-reviewer` attempts
+# (review-log.jsonl, fleet-replicated like log.jsonl — scripts/state-sync.sh
+# does not exclude it) reaches 3 with no successful attempt between. 3
+# mirrors lib/stage-health.sh's own un-schema-backed `THRESHOLD` default for
+# the identical reason that file states: this class has not yet seen a real
 # incident to tune the number against. The fleet-vantage reader of the same
 # fact `docs/spec/review/requirements.md` R19's own `project-reviewer` verdict
 # (agent-ops#996) carries in the heartbeat: R19 computes and publishes a
@@ -929,27 +941,46 @@ pager_eval_updater_stuck() {
 # — see this file's header) rather than either of its own two arguments,
 # since review-log.jsonl's union is not the implementation union log.
 #
-# A *run*, grouped by the `review` id review-cycle.sh's own `log_event`
-# stamps on every line it writes, not a bare event: `review-end` is written
-# by that script's `cleanup()` EXIT trap on every run whatever happened, and
-# both ordinary `review-attempt-failed` sites (a clone that would not clone,
-# a Reviewer stage that exited non-zero, timed out or returned no usable
-# completion) `return 0`, so the run itself still exits 0. Reducing over raw
-# events and resetting on `review-end`'s own `exit_code == 0` therefore
-# resets the streak on the very run that just failed, and the streak can
-# never reach 3 at one repository per run — inert for exactly the case
-# agent-ops#996 describes and this invariant exists to read. So, per run:
+# An *attempt*, joined on the fine-grained `cycle` field ("<review
+# id>:<repo slug>") review-cycle.sh stamps on every `review-stage-end` and
+# `review-attempt-failed` it writes for the `project-reviewer` stage — never
+# the bare `review` id every event on the stream also carries, which can
+# cover several repositories in one while-loop invocation. Grouping by the
+# bare id (agent-ops#3035) marked an *entire* multi-repo run failed the
+# moment any one repository in it failed, discarding that another
+# repository's own `review-stage-end` in the same run genuinely succeeded —
+# the real defect behind issue #3031 staying open long after the pipeline
+# had recovered: a run that reviewed one repository successfully and lost
+# another to a rate-limit kill kept extending the streak a clean repository
+# attempt should have reset. `lib/stage-health.sh`'s own `stage_health_verdicts`
+# already does this per-repo join correctly for the node-local, per-node
+# verdict agent-ops#996 publishes; this invariant mirrors the same join
+# fleet-wide rather than depending on it directly, since that reader takes
+# one node's own stream, never the fleet union. So, per `cycle`:
 #
-#   any `review-attempt-failed`               the run failed          streak + 1
-#   none, and a `review-stage-end`            a review completed      streak → 0
-#   neither (stand-down, skip, nothing due)   carries no information  unchanged
+#   a `review-stage-end` whose own `exit_code` is non-zero, or whose cycle    streak + 1
+#     has a matching `review-attempt-failed` (`stage_failure: true`)
+#   a `review-stage-end` with neither                                        streak → 0
+#   no `review-stage-end` at all for this stage (stand-down, skip, nothing   unchanged
+#     due, or a failure outside the `project-reviewer` stage such as a
+#     clone that never reached it)
 #
-# The third line is the whole point of grouping: a run that stood down or
-# had no repository due says nothing about whether the pipeline works, so it
-# must neither raise the alarm nor silence one — which is the very
-# indistinguishability agent-ops#996 names, refused here rather than
-# answered: this invariant declines to guess, and R19's own heartbeat
-# verdict is what answers the question positively.
+# The third line is the whole point of the join: an attempt that never
+# reached the `project-reviewer` stage, or a cycle that stood down with
+# nothing due, says nothing about whether the pipeline works, so it must
+# neither raise the alarm nor silence one — the very indistinguishability
+# agent-ops#996 names, refused here rather than answered: this invariant
+# declines to guess, and R19's own heartbeat verdict is what answers the
+# question positively.
+#
+# A usage-limit kill (`kill_reason: "rate-limit"`) counts toward the streak
+# like any other failed attempt, exactly as `stage_health_verdicts` counts
+# it for the per-node verdict this invariant is the fleet-vantage reader of:
+# the two readers agree because neither excludes it. Whether such a kill
+# *should* count — and if not, how, given that the `limit-hit`/
+# `limit-cleared` events that would delimit a stand-down window are written
+# to `log.jsonl` and never to this stream (`review-cycle.sh`'s
+# `log_shared_limit_hit`, R16's first shared exception) — is agent-ops#3095.
 pager_eval_review_pipeline_failing() {
   local _fleet_nodes_json="$1" _union_log_file="$2"
   local review_union_file="${PAGER_EVAL_REVIEW_UNION_LOG_FILE:-}"
@@ -961,18 +992,27 @@ pager_eval_review_pipeline_failing() {
     | ([ $events[] | .node // "unknown" ] | unique) as $nodes
     | ( [ $nodes[] as $n
           | ($events | map(select((.node // "unknown") == $n))) as $node_events
-          | ( $node_events | group_by(.review // "")
-              | map({ts: (map(.ts) | min),
-                     failed: ((map(.event) | index("review-attempt-failed")) != null)})
-              | sort_by(.ts) ) as $runs
-          | (reduce $runs[] as $r (0; if $r.failed then . + 1 else 0 end)) as $streak
+          | ( $node_events
+              | map(select(.event == "review-stage-end" and (.stage // "") == "project-reviewer"))
+              | sort_by(.ts) ) as $ends
+          | ( $node_events
+              | map(select(.event == "review-attempt-failed" and (.stage // "") == "project-reviewer"
+                            and (.stage_failure == true) and ((.cycle // "") != "")))) as $fails
+          | ( $ends | map(
+              . as $e
+              | ($e.cycle // "") as $end_cycle
+              | ($fails | map(select($end_cycle != "" and (.cycle // "") == $end_cycle)) | last) as $match
+              | { ts: $e.ts,
+                  is_failure: (($e.exit_code // 1) != 0 or ($match != null)) }
+            )) as $attempts
+          | (reduce $attempts[] as $a (0; if $a.is_failure then . + 1 else 0 end)) as $streak
           | select($streak >= $threshold)
           | {node: $n, streak: $streak} ] ) as $hits
     | if ($hits | length) == 0 then {firing: false}
       else {firing: true, nodes: ($hits | map(.node)),
-            evidence: ("failed review runs at/above " + ($threshold | tostring)
+            evidence: ("failed project-reviewer attempts at/above " + ($threshold | tostring)
               + " consecutively, with no completed review between (the fleet-vantage reader of the project-reviewer verdict agent-ops#996 publishes per node), on "
-              + (($hits | map("\(.node) (\(.streak) runs)")) | join(", ")))}
+              + (($hits | map("\(.node) (\(.streak) attempts)")) | join(", ")))}
       end
   ' < "$review_union_file" 2>/dev/null || printf '{"firing":false}'
 }
@@ -1771,6 +1811,12 @@ pager_remedy_digest_truncated() {
 # unconditionally on a histogram made entirely of deterministic classes puts
 # a false diagnosis into the remedy's own tech-debt issue (the #1352
 # complaint, fixed here mechanically rather than narrated).
+#
+# The verdict's own `repos` field (agent-ops#3004) names exactly the $hits
+# repos below, sorted — `_pager_evaluate_one`'s opt-in convention (see
+# `pager_file`'s own REPO_SCOPE paragraph) for folding a repo-scoped
+# invariant's firing repo(s) into its dedup item, so a fire naming a
+# disjoint repo set never reuses another repo's already-open tracking issue.
 pager_eval_landing_never_armed() {
   local _fleet_nodes_json="$1" union_log_file="$2"
   local repos_json="${PAGER_EVAL_REPOS_JSON:-}" days="${PAGER_EVAL_LANDING_ARMED_WITHIN_DAYS:-}"
@@ -1817,7 +1863,7 @@ pager_eval_landing_never_armed() {
              histogram: ($hist | map("\(.class): \(.count)") | join(", "))}
         ] ) as $hits
     | if ($hits | length) == 0 then {firing: false}
-      else {firing: true, nodes: [],
+      else {firing: true, nodes: [], repos: ($hits | map(.repo) | sort),
             evidence: ("at merge_autonomy agent-merges-routine or above with zero landing-armed events in the trailing "
               + ($days | tostring) + " day(s) despite landing-refused activity"
               + (if ($hits | any(.has_unknown)) then " (the #718 signature)" else "" end) + ", on "
@@ -1843,10 +1889,17 @@ pager_eval_landing_never_armed() {
 # reached `critical`, …) gets the histogram and nothing more: a human still
 # has everything needed to start from the right gate, without a false claim
 # about which one actually failed.
+#
+# KEY's own item reference folds in PAGER_REMEDY_REPO_SCOPE (agent-ops#3004,
+# `pager_file`'s own REPO_SCOPE paragraph) exactly as `pager_file`'s own
+# `item` does, for the identical reason: without it, a later fire naming a
+# disjoint repo set would dedup onto whichever repository's tech-debt issue
+# this function already has open for KEY, rather than filing its own.
 pager_remedy_landing_never_armed() {
-  local key="$1" evidence="$2" repo="${PAGER_REMEDY_REPO:-}"
+  local key="$1" evidence="$2" repo="${PAGER_REMEDY_REPO:-}" repo_scope="${PAGER_REMEDY_REPO_SCOPE:-}"
   [[ -n "$repo" ]] || { printf 'no pager_repo configured — could not file the tech-debt issue'; return 1; }
   local item="pager-reader:$key" body_file created number
+  [[ -n "$repo_scope" ]] && item="pager-reader:$key:$repo_scope"
   body_file="$(mktemp)"
   {
     printf 'A fleet-wide invariant fired: a repository configured at merge_autonomy agent-merges-routine or above armed no landing in pager_landing_armed_within_days despite refusal activity.\n\n'
@@ -2046,9 +2099,13 @@ pager_eval_pr_unreviewed() {
 # Pipeline act: re-derives the same candidate set (never parses EVIDENCE's
 # own prose, `pager_remedy_page_outlived_item`'s own terms) and, for each,
 # logs the identical `approver-unreviewed-engaged` event requirement 46's own
-# sweep would (`result: "unavailable"` — truthful, since this framework has
-# no clone or model credential with which to post a real review itself, the
-# same host-independence this issue's own compatibility note requires).
+# sweep would (`result: "unavailable-no-engage"` — truthful, since this
+# framework has no clone or model credential with which to even attempt a
+# real engagement, let alone post a review, the same host-independence this
+# issue's own compatibility note requires; agent-ops#3019 split the sweep's
+# own single `unavailable` into three, of which this is the one that always
+# applies here — this framework's own engagement never starts, so it is
+# never the `unavailable-killed` a model process actually running could be).
 # Logging it is the "enqueue" the issue's own remedy text asks for: it starts
 # the escalate clock `_approver_restale_sweep_repo` reads
 # (`approver_unreviewed_prior_engagement`) for a pull request that clock had
@@ -2071,10 +2128,142 @@ pager_remedy_pr_unreviewed() {
     [[ -n "$url" ]] || continue
     pager_log_event "$log_file" "$node" "$cycle" "approver-unreviewed-engaged" \
       "$(jq -nc --arg u "$url" --arg r "$repo" --arg h "$head" \
-        '{pr_url: $u, repo: $r, head: $h, result: "unavailable"}')"
+        '{pr_url: $u, repo: $r, head: $h, result: "unavailable-no-engage"}')"
     engaged=$(( engaged + 1 ))
   done <<<"$hits"
-  printf 'enqueued %d ready pull request(s) into requirement 46'\''s own retry/escalate memory (approver-unreviewed-engaged, result: unavailable)' "$engaged"
+  printf 'enqueued %d ready pull request(s) into requirement 46'\''s own retry/escalate memory (approver-unreviewed-engaged, result: unavailable-no-engage)' "$engaged"
+}
+
+# --- agent-ops#1641/#1647: void-extract retirement --------------------------
+
+# pager_eval_void_extract_nearing_arg_max_cap FLEET_NODES_JSON UNION_LOG_FILE
+# Fires when lib/candidate-gather.sh's own void-extract-size `warning` (its
+# `detail` containing "the 131072-byte MAX_ARG_STRLEN cap", under either the
+# "approaching" or "exceeded" wording the warning escalates between as the
+# extract's size changes)
+# appears anywhere in the trailing 24h — the same signature agent-ops#1641
+# found only because a human happened to read sampled log lines, twice,
+# after the retirement path requirements 34k/34n describe had already
+# run. A single occurrence is enough to file: that warning already embeds
+# its own safety margin (it fires once the extract passes 100,000 of the
+# 131,072-byte MAX_ARG_STRLEN cap), so waiting for a second one before
+# paging is exactly the "wait for confirmation" delay that let the
+# 2026-08-12 fleet-wide livelock reach every node before anyone noticed. The
+# 24h trailing window, not "ever", is what lets this clear on its own once
+# retirement genuinely catches the extract back up: the warning only logs
+# while the condition holds, so there is no later event to read as
+# "cleared", and ageing the last sighting out of the window is the same
+# technique escalation-burst and landing-never-armed already use for exactly
+# that reason.
+#
+# Reports the matched warning's own `detail` as evidence verbatim — it
+# already names the byte/entry counts and points at void_retire_after_days
+# and requirements 34k/34n, so no further parsing is needed — and the
+# logging node, if any, as `nodes` for the dashboard's own node-card badge.
+# Registered `owner-only` (agent-ops#1647's own direction): confirming
+# whether `retire_void_items`'s callers are actually actioning retirable
+# entries, or choosing between lowering `void_retire_after_days` and
+# raising this warning's own byte margin, is a human/Enabler judgement call
+# this pipeline cannot make for itself (agent-ops#1641's own audit).
+pager_eval_void_extract_nearing_arg_max_cap() {
+  local _fleet_nodes_json="$1" union_log_file="$2"
+  [[ -f "$union_log_file" ]] || { printf '{"firing":false}'; return 0; }
+  jq -c -R -n --argjson now "$(date -u +%s)" '
+    86400 as $w
+    | [ inputs | select(length > 0) | (fromjson? // empty)
+        | select(.event == "warning"
+                 and ((.detail // "") | contains("the 131072-byte MAX_ARG_STRLEN cap")))
+        | select((try (.ts | fromdateiso8601) catch null) != null)
+        | select(($now - (.ts | fromdateiso8601)) <= $w) ] as $hits
+    | if ($hits | length) == 0 then {firing: false}
+      else
+        ($hits | sort_by(.ts) | last) as $latest
+        | {firing: true, evidence: $latest.detail,
+           nodes: (if ($latest.node // "") == "" then [] else [$latest.node] end)}
+      end
+  ' < "$union_log_file" 2>/dev/null || printf '{"firing":false}'
+}
+
+# pager_eval_void_retirement_stalled FLEET_NODES_JSON UNION_LOG_FILE
+# Fires when the void extract's own size warning (the same signature
+# `pager_eval_void_extract_nearing_arg_max_cap` above reads, within the
+# identical 24h recency window — "is the symptom currently visible") is
+# present, *and* no `void-retired` event has been logged fleet-wide for
+# PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS (agent-ops#3047). The size invariant
+# above watches the symptom alone, and cannot tell "retirement is losing the
+# accrual race" from "retirement has stopped dead" — both read identically as
+# a large, warning extract. This watches the mechanism instead: while the
+# extract is large enough to warn about, a working retirement sweep should
+# still be producing `void-retired` events periodically (it runs every cycle,
+# per repo, over whatever unretired residue the extract carries), so a long
+# silence from it is itself diagnostic, not merely slow progress. This is
+# exactly the gap that let the act-on-void sweep's 2026-10-12 stall go
+# unnoticed for roughly eight weeks: every component reported success
+# throughout (the sweep script exited 0, the caller's `|| true` discarded
+# it — lib/candidate-gather.sh's own act-on-void block, right beside this
+# invariant's sibling `warning` added for the same issue), and `void-retired`
+# fell silent while the extract's own warning kept firing unchanged.
+#
+# No void-retired event *ever* recorded (the fleet's whole history carries
+# none) counts as stalled the same as one merely too old to be within the
+# window — both leave this invariant with nothing to call "recent" — so a
+# fresh fleet whose extract is already large from its very first cycle is not
+# exempted by having no history to compare against.
+#
+# PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS unset, empty, non-numeric or zero
+# means "not configured" and never fires, the same convention every other
+# PAGER_EVAL_* threshold here uses. Registered `owner-only` (the same
+# reasoning as `void-extract-nearing-arg-max-cap`, which this invariant is a
+# companion to, not a replacement for — both are registered side by side):
+# whether `close-void-github-items.sh` itself is broken, timing out, or
+# simply has nothing actionable this cycle is a human/Enabler judgement call,
+# not one this invariant tries to make — it only says "the mechanism has gone
+# quiet while the symptom it should be fixing is still visible".
+#
+# Both event types are selected inside the stream comprehension rather than
+# collected first and filtered after, the same shape every sibling invariant
+# here uses: the union this reads is measured in hundreds of megabytes
+# (`pager_evaluate`'s own header), and jq holds a decoded object far larger
+# than the line it came from, so an unfiltered `[ inputs ]` would materialise
+# the whole fleet's history once per GitHub tick.
+pager_eval_void_retirement_stalled() {
+  local _fleet_nodes_json="$1" union_log_file="$2"
+  local stall_hours="${PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS:-}"
+  [[ "$stall_hours" =~ ^[0-9]+([.][0-9]+)?$ ]] || { printf '{"firing":false}'; return 0; }
+  awk -v h="$stall_hours" 'BEGIN { exit !(h > 0) }' 2>/dev/null \
+    || { printf '{"firing":false}'; return 0; }
+  [[ -f "$union_log_file" ]] || { printf '{"firing":false}'; return 0; }
+  local stall_seconds
+  stall_seconds="$(awk -v h="$stall_hours" 'BEGIN { printf "%d", h * 3600 }')"
+  jq -c -R -n --argjson now "$(date -u +%s)" --argjson stall "$stall_seconds" \
+    --argjson stall_hours "$stall_hours" '
+    86400 as $size_w
+    | [ inputs | select(length > 0) | (fromjson? // empty)
+        | select(.event == "void-retired"
+                 or (.event == "warning"
+                     and ((.detail // "") | contains("the 131072-byte MAX_ARG_STRLEN cap"))))
+        | select((try (.ts | fromdateiso8601) catch null) != null) ] as $all
+    | ($all | map(select(.event == "warning"))
+       | map(select(($now - (.ts | fromdateiso8601)) <= $size_w))) as $size_hits
+    | ($all | map(select(.event == "void-retired"))) as $retired
+    | if ($size_hits | length) == 0 then {firing: false}
+      else
+        ($size_hits | sort_by(.ts) | last) as $latest_size
+        | (if ($retired | length) == 0 then null
+           else ($retired | sort_by(.ts) | last | .ts | fromdateiso8601) end) as $latest_retired_ts
+        | (if $latest_retired_ts == null then null else ($now - $latest_retired_ts) end) as $age
+        | if ($age == null) or ($age > $stall) then
+            {firing: true,
+             evidence: ("no void-retired event fleet-wide for over " + ($stall_hours | tostring)
+                        + "h (pager_void_retirement_stall_hours) while the void extract'\''s own size warning is active: "
+                        + $latest_size.detail
+                        + (if $age == null then "; no void-retired event has ever been logged"
+                           else "; the last one was " + (($age / 3600) | floor | tostring) + "h ago" end)),
+             nodes: (if ($latest_size.node // "") == "" then [] else [$latest_size.node] end)}
+          else {firing: false}
+          end
+      end
+  ' < "$union_log_file" 2>/dev/null || printf '{"firing":false}'
 }
 
 # pager_register_builtin_invariants [STALE_FILE_AFTER_MINUTES] \
@@ -2218,4 +2407,16 @@ pager_register_builtin_invariants() {
   pager_register pr-unreviewed pager_eval_pr_unreviewed \
     pipeline-act pager_remedy_pr_unreviewed
   pager_declare_events pr-unreviewed approver-verdict approver-unreviewed-engaged warning
+  pager_register void-extract-nearing-arg-max-cap pager_eval_void_extract_nearing_arg_max_cap \
+    owner-only \
+    "The void extract is nearing or past the 131072-byte MAX_ARG_STRLEN cap even after this cycle's own retirement ran (requirement 34n) — the shape of fault that took the whole fleet offline on 2026-08-12. agent-ops#1641's own audit confirmed the retirement wiring itself is sound (test/void-retire-wiring.test.sh, test/cycle-state.test.sh both green): this is an accrual-vs-retirement-rate problem, not a wiring one, so the remaining choice is between two options with different operator-visible effects: (a) lowering void_retire_after_days, which shortens how long a retired-but-still-referenced id stays covered by dedup against being re-voided; or (b) raising this warning's own byte safety margin, which only changes when the warning fires, not retention. Decide between them; do not pick one by default. Re-check requirements 34k/34n and retire_void_items (lib/cycle-state.sh) directly if the audit's conclusion no longer holds by the time this pages."
+  pager_declare_events void-extract-nearing-arg-max-cap warning
+  # Reads PAGER_EVAL_VOID_RETIREMENT_STALL_HOURS alone (agent-ops#1281's own
+  # documented-exception pattern, reused for #3047) — not one of this
+  # function's own two threshold parameters above, since the fact it
+  # evaluates is a trailing-window count, not a filing-hysteresis override.
+  pager_register void-retirement-stalled pager_eval_void_retirement_stalled \
+    owner-only \
+    "The act-on-void sweep (requirement 34k, scripts/close-void-github-items.sh, lib/candidate-gather.sh's own call site) appears to have gone quiet: no void-retired event has been logged fleet-wide for pager_void_retirement_stall_hours despite the void extract's own size warning (void-extract-nearing-arg-max-cap, registered just above) being active in the same trailing 24h — agent-ops#3047's own signature, where the sweep's last void-object-closed/void-retired event was roughly eight weeks old and every component still reported success (the sweep script exited 0, and the caller's own \`|| true\` discarded its status). This invariant watches the mechanism the size warning cannot distinguish from: a retirement sweep that is merely losing the accrual race still produces void-retired events periodically, so a sustained silence from it — while the symptom it exists to relieve stays visible — is itself the fault to chase. Check this cycle's own void-close-sweep.err log and the per-repo zero-actions warning lib/candidate-gather.sh logs when the sweep is handed candidates but takes no action, then close-void-github-items.sh directly."
+  pager_declare_events void-retirement-stalled warning void-retired
 }

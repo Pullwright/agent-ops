@@ -186,6 +186,7 @@ Run directly: by cron, by CI, or by hand.
 | `scripts/gather-merge-conflicts.sh` | pre-fetch a repo's pull requests that are otherwise ready for review or ready to merge but blocked by a conflict with their base (requirement 3g), plus Dependabot's own conflicted bumps (requirement 3s, issue #250). |
 | `scripts/gather-plan-status.sh` | what an implementation-plan document's own checkbox says about specific task ids (requirement 34i's implementation-plan half). |
 | `scripts/gather-project-review.sh` | deterministically pre-fetch the most recent repository review's recommendations, for the Refiner (docs/spec/implementation/requirements, requirement 3y; TD-PPagop-26081307). |
+| `scripts/gather-red-heads.sh` | pre-fetch a repo's pull requests this system raised whose own head checks are red after their last review round was already answered (issue #3048). |
 | `scripts/gather-register-status.sh` | what a repository's tech-debt register says about specific items, on its default branch (requirement 34i). |
 | `scripts/gather-review-feedback.sh` | pre-fetch a repo's pull requests that are waiting on the agent to address a human's review (requirement 3c). |
 | `scripts/gather-review-status.sh` | whether a project-review recommendation's own ref is named by a merged pull request on the default branch (requirement 34i's project-review half), or every tracking id its own recommendation text names is itself closed or resolved (issue #2333's PR-independent half). |

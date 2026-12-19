@@ -1234,7 +1234,7 @@ $node_name
 # rather than a second copy of it.
 #
 # Reports its outcome through the global `_approver_restale_review_result`,
-# set on every path before this function returns to one of three values —
+# set on every path before this function returns to one of five values —
 # `posted` once `run_approver_stage`'s own `approver_stage_posted` confirms a
 # real GitHub review write was attempted and succeeded; `unposted`
 # (agent-ops#988) once it reached a real verdict that wrote nothing to
@@ -1242,13 +1242,49 @@ $node_name
 # distinct from `posted` because nothing on the pull request changed, so the
 # caller must not treat this the way a genuine write is treated (retrying it
 # again immediately would only reach the same verdict, at the same cost);
-# and `unavailable` when a verdict could not even be reached: the clone or
-# checkout failed, or `run_approver_stage` bailed out before engaging (the
-# stage disabled at this level, the credential absent, the streak unreadable,
-# no model resolved). `unavailable` is what tells the caller acceptance
-# criterion 2's dismissal is the fallback to take instead; `unposted` is what
-# tells it to bound further engagement instead of dismissing or retrying
-# unconditionally (see `_approver_restale_sweep_repo`'s own header below).
+# and three `unavailable-*` values (agent-ops#3019) for the three distinct
+# ways a verdict could not be reached at all, collapsed before this issue into
+# one undiagnosable `unavailable` that left ten-plus hours of identical
+# `approver-unreviewed-engaged` results with no way to tell "the recovery
+# mechanism itself cannot run right now" apart from "the engagement started
+# and was cut off mid-run":
+#   `unavailable-clone`     the clone, fetch or checkout of BRANCH failed —
+#                           see `restale-clone-<number>.err`.
+#   `unavailable-no-engage` `run_approver_stage` never launched a model at
+#                           all (the stage disabled at this level, the kill
+#                           switch, the credential or login absent, the
+#                           streak unreadable, no model resolved for the
+#                           tier) or launched one that ended without being
+#                           killed and left nothing usable (no open lane, a
+#                           project-settings refusal, a runner that exited
+#                           non-zero on its own, an unparseable result, a
+#                           token re-mint failure) — see
+#                           `run_approver_stage`'s own `warning` log for
+#                           which.
+#   `unavailable-killed`    `run_model_stage` actually started the model
+#                           process for this recovery engagement and it was
+#                           killed mid-run — the rate limit this issue exists
+#                           for, or the backstop/watchdog/lane-mismatch caps
+#                           beside it. The one case means the account was
+#                           live enough to spend before being stopped; the
+#                           other means nothing was ever spent. Logged as its
+#                           own `approver-restale-unavailable` event, with
+#                           `kill_reason`, `provider` and — for a `rate-limit`
+#                           kill — the `resume_at` this engagement's own
+#                           refusal computed, so `_approver_restale_sweep_repo`
+#                           below can give this recovery path its own
+#                           backoff rather than retrying it on the sweep's
+#                           ordinary cadence straight into a stand-down that
+#                           is still in force.
+# Every existing reader of this global already matches `posted`/`unposted`
+# exactly and falls through on anything else (`*`/`!=`), so the three-way
+# split of what used to be the single `unavailable` changes no caller's
+# behaviour — it only gives the sweep (and a human reading the union log)
+# something sharper to act on. `unavailable-*` is still what tells the caller
+# acceptance criterion 2's dismissal is the fallback to take instead;
+# `unposted` is what tells it to bound further engagement instead of
+# dismissing or retrying unconditionally (see `_approver_restale_sweep_repo`'s
+# own header below).
 #
 # A global rather than something printed for the caller to capture, the same
 # signalling `_landing_stage_attempt_armed` uses and for a sharper version of
@@ -1261,21 +1297,31 @@ _approver_restale_review() {
   local slug="$1" pr_url="$2" number="$3" branch="$4" complexity="$5" title="$6" mode="${7:-restale}"
   local restale_clone_dir saved_repo saved_clone saved_wo saved_impl saved_rev
   local synthetic_wo synthetic_impl synthetic_rev restale_acceptance restale_item restale_source
+  local saved_kill saved_rate saved_provider restale_unengaged_sentinel
+  local restale_detail="" restale_resume_at=""
 
-  _approver_restale_review_result="unavailable"
+  _approver_restale_review_result="unavailable-no-engage"
 
   # `${…-}` on all five: this sweep runs before the cycle has selected any
   # work of its own — that is the whole point of it — so `work_order_json`,
   # `impl_status_json` and `rev_status_json` are genuinely unset here, and
   # reading them bare under `set -u` kills this function outright. (The kill
   # lands in whatever context the caller runs it in and leaves the outcome
-  # looking exactly like `unavailable`, which is why the dismissal fallback
-  # hid it rather than the cycle failing loudly.) The same hazard
+  # looking exactly like `unavailable-no-engage`, which is why the dismissal
+  # fallback hid it rather than the cycle failing loudly.) The same hazard
   # `landing_armed_by_repo`'s own declaration below names, answered where the
   # unset read actually happens, so this function stays correct wherever in a
-  # cycle it is called from.
+  # cycle it is called from. `stage_kill_reason`/`stage_rate_limit_json`/
+  # `stage_provider` are saved and restored the same way, for the same
+  # reason `run_model_stage` is already saved and restored around every other
+  # call site that borrows it mid-cycle (lib/stage-attempt.sh) — this call
+  # sits inside a sweep that runs ahead of this cycle's own selected work, so
+  # leaving its kill reason mutated would misattribute whatever stage runs
+  # next.
   saved_repo="${selected_repo-}"; saved_clone="${clone_dir-}"
   saved_wo="${work_order_json-}"; saved_impl="${impl_status_json-}"; saved_rev="${rev_status_json-}"
+  saved_kill="${stage_kill_reason-}"; saved_rate="${stage_rate_limit_json-}"
+  saved_provider="${stage_provider-}"
 
   restale_clone_dir="$workspace_root/${cycle_id}-restale-${number}"
   assert_in_workspace "$restale_clone_dir"
@@ -1305,6 +1351,16 @@ _approver_restale_review() {
     impl_status_json="$synthetic_impl"
     rev_status_json="$synthetic_rev"
 
+    # Set immediately before the one call that can change it
+    # (`run_model_stage`, reached from inside `run_approver_stage`, resets it
+    # to "" the instant it is invoked — see that function's own header). A
+    # value unchanged by the time `run_approver_stage` returns proves it was
+    # never invoked at all: every bail-out above that call (disabled, kill
+    # switch, no credential, no login, no readable streak, no model
+    # resolved) returns before ever reaching it.
+    restale_unengaged_sentinel="__approver_restale_unengaged__"
+    stage_kill_reason="$restale_unengaged_sentinel"
+
     run_approver_stage "$pr_url" "$complexity"
     if [[ -n "$approver_stage_verdict" ]]; then
       if [[ "$approver_stage_posted" == "true" ]]; then
@@ -1312,19 +1368,115 @@ _approver_restale_review() {
       else
         _approver_restale_review_result="unposted"
       fi
+    elif [[ "$stage_kill_reason" != "$restale_unengaged_sentinel" \
+            && -n "$stage_kill_reason" && "$stage_kill_reason" != "no-open-lane" ]]; then
+      # `run_model_stage` was invoked, actually started the model process,
+      # and that process was killed before it finished. Both of its own
+      # pre-launch refusals are excluded above rather than counted here: a
+      # project- or user-settings refusal (requirement 4k) deliberately
+      # leaves `stage_kill_reason` empty, and a missing lane (requirement 4d,
+      # D30) sets it to the one value `no-open-lane` that names a stage never
+      # launched — so both are grouped with "never engaged" below.
+      _approver_restale_review_result="unavailable-killed"
+      restale_detail="recovery engagement for $pr_url was killed mid-run (kill_reason=$stage_kill_reason, provider=${stage_provider:-unknown})"
+      if [[ "$stage_kill_reason" == "rate-limit" ]] \
+         && [[ -n "${stage_rate_limit_json:-}" && "${stage_rate_limit_json:-null}" != "null" ]] \
+         && IFS=$'\t' read -r restale_resume_at _ _ \
+              < <(limit_decide_structured "$stage_rate_limit_json" "$limit_cooldown_default_hours" 2>/dev/null) \
+         && [[ -n "$restale_resume_at" ]]; then
+        restale_detail="$restale_detail, standing down until $restale_resume_at"
+      else
+        restale_resume_at=""
+      fi
+    else
+      _approver_restale_review_result="unavailable-no-engage"
+      restale_detail="recovery engagement for $pr_url reached no verdict without being killed (run_approver_stage returned; see its own warning log for the cause)"
     fi
+  else
+    _approver_restale_review_result="unavailable-clone"
+    restale_detail="recovery engagement for $pr_url could not clone or check out $branch (see restale-clone-${number}.err)"
+  fi
+
+  if [[ "$_approver_restale_review_result" == unavailable-* ]]; then
+    log_event "approver-restale-unavailable" "$(jq -nc --arg u "$pr_url" --arg r "$slug" --arg m "$mode" \
+        --arg res "$_approver_restale_review_result" --arg d "$restale_detail" \
+        --arg kr "${stage_kill_reason:-}" --arg prov "${stage_provider:-}" --arg resume "$restale_resume_at" \
+        --argjson rid "${number:-null}" \
+        '{pr_url: $u, repo: $r, mode: $m, result: $res, detail: $d}
+         + (if $res == "unavailable-killed" then
+              {kill_reason: $kr} + (if $prov == "" then {} else {provider: $prov} end)
+            else {} end)
+         + (if $resume == "" then {} else {resume_at: $resume} end)
+         + (if $rid == null then {} else {number: $rid} end)')"
   fi
 
   [[ -d "$restale_clone_dir" ]] && rm -rf -- "$restale_clone_dir"
   selected_repo="$saved_repo"; clone_dir="$saved_clone"
   work_order_json="$saved_wo"; impl_status_json="$saved_impl"; rev_status_json="$saved_rev"
+  stage_kill_reason="$saved_kill"; stage_rate_limit_json="$saved_rate"; stage_provider="$saved_provider"
+  return 0
+}
+
+# approver_restale_standdown_resume_at UNION_LOG SLUG NUMBER
+# Requirement 46 (agent-ops#682)'s own backoff, agent-ops#3019 acceptance
+# criterion 2: both triggers' shared memory of the most recent
+# `approver-restale-unavailable` event logged for SLUG's pull request NUMBER
+# whose `result` is `unavailable-killed` with `kill_reason` `rate-limit` —
+# the exact shape #3019 observed stuck in a loop, three identical kills
+# against the same PR ten-plus hours apart. Prints that event's own
+# `resume_at`, or nothing when no such event exists. Always exits 0, the
+# same "unreadable or malformed reads as no memory" convention
+# `approver_unreviewed_prior_engagement` beside it already takes — the
+# recoverable direction, since the caller's own fallback is simply to
+# engage again rather than to strand the pull request a second way.
+#
+# Keyed on the pull request's own number, qualified by its repo slug (never
+# omit SLUG: the union log this reads is fleet-wide across every repo this
+# installation sweeps, `_approver_restale_sweep_repo` runs it against each
+# of their PR-number listings in turn, and their numbers collide — a bare
+# number would let a stand-down recorded for one repo's PR suppress recovery
+# for a same-numbered PR in another), shared by both the restale
+# (stale-`CHANGES_REQUESTED`) and unreviewed triggers below, rather than on
+# the restale trigger's `review_id` or the unreviewed trigger's `head`: a
+# rate-limit refusal is a fact about the account, not about which review or
+# commit was being judged when it landed, so a push or a fresh review in the
+# meantime does not make a still-future `resume_at` any less true. The
+# window this covers is short (hours, from the refusal's own estimate), so
+# the imprecision of occasionally honouring it one engagement longer than a
+# review_id- or head-exact key would is the cheaper failure mode — the one
+# this issue exists to stop is the opposite, an account hammered every cycle
+# through a stand-down that was already known to be in force.
+#
+# The resume_at comes from the kill's own refusal (`limit_decide_structured`,
+# computed once, at the moment of the kill, by `_approver_restale_review`
+# itself) rather than from `fleet_limit_resume_at_for`'s fleet-wide record:
+# nothing on the ordinary `run_approver_stage` call path
+# (lib/coordinator-phase.sh) feeds that mechanism a rate limit it hits, so
+# there is no fleet-wide record for this sweep to read. This is the
+# recovery path's own backoff, distinct from the stage's ordinary cadence,
+# exactly as the issue's own acceptance criterion asks for — not a reach
+# into the broader stand-down machinery, which the issue's own Refiner
+# comment scopes out of this fix.
+approver_restale_standdown_resume_at() {
+  local union="$1" slug="$2" number="$3"
+  [[ -s "$union" ]] || return 0
+  jq -s -r --arg r "$slug" --argjson n "$number" '
+    [.[] | select((.event // "") == "approver-restale-unavailable"
+                  and (.repo // "") == $r
+                  and (.number // -1) == $n
+                  and (.result // "") == "unavailable-killed"
+                  and (.kill_reason // "") == "rate-limit"
+                  and (.resume_at // "") != "")]
+    | sort_by(.ts // "")
+    | if length == 0 then empty else (last.resume_at // "") end
+  ' "$union" 2>/dev/null || true
   return 0
 }
 
 # _approver_restale_dismiss SLUG PR_URL REVIEW_ID REASON
 # Requirement 46 (agent-ops#682), acceptance criterion 2: the fallback
 # `_approver_restale_sweep_repo` reaches for when `_approver_restale_review`
-# reports `unavailable` — self-dismissing the Approver's own stale review via
+# reports an `unavailable-*` outcome — self-dismissing the Approver's own stale review via
 # the dismissals endpoint, which needs no permission beyond what
 # `approver_post_review` already holds (both write under the same App
 # identity; `approver_dismiss_review`'s own header states the precondition).
@@ -1459,7 +1611,7 @@ _approver_sweep_claimed_pr_numbers() {
 # `approver-unreviewed-engaged` event any node has logged for PR_URL at
 # exactly HEAD. Prints `FIRST_TS<TAB>LAST_RESULT` — when the first
 # engagement at this head happened, and how the most recent one ended
-# (`posted`/`unavailable`) — or nothing at all when no node has engaged this
+# (`posted`/`unposted`/`unavailable-*`) — or nothing at all when no node has engaged this
 # head. Always exits 0: an unreadable or malformed union reads as "never
 # engaged", which re-engages rather than strands — the recoverable
 # direction, and the same one the sweep's own header already takes for a
@@ -1581,12 +1733,18 @@ UNREVIEWED_ESC_BODY
 # A stale review with a commit *authored* since it was submitted
 # (`approver_newest_commit_authored_at`) is genuine progress — a rebase alone
 # cannot produce one, since it reuses each replayed commit's own original
-# author date — and gets a real re-review (`_approver_restale_review`), whose
-# three-way outcome (agent-ops#988) decides what happens next: `posted`
+# author date — and, unless a prior recovery engagement for this same pull
+# request was killed by a rate limit still standing down
+# (`approver_restale_standdown_resume_at`, agent-ops#3019 acceptance
+# criterion 2, which skips straight past the rest of this paragraph and logs
+# why rather than retrying into it), gets a real re-review
+# (`_approver_restale_review`), whose five-way outcome (agent-ops#988,
+# #3019) decides what happens next: `posted`
 # (acceptance criterion 1's "unaffected" case, criterion 4) needs nothing
-# further — a fresh review now stands. `unavailable` falls back to a
-# self-dismissal (`_approver_restale_dismiss`, criterion 2) — the re-review
-# could not even be attempted. `unposted` — a verdict was reached (most often
+# further — a fresh review now stands. An `unavailable-*` outcome
+# (`unavailable-clone`, `unavailable-no-engage`, or `unavailable-killed`)
+# falls back to a self-dismissal (`_approver_restale_dismiss`, criterion 2) —
+# the re-review could not even be attempted. `unposted` — a verdict was reached (most often
 # an adjudication `escalate`) but it wrote nothing to GitHub, so the standing
 # review is exactly as stale as before — is neither dismissed (the
 # adjudicator declined to clear it) nor re-engaged again this cycle
@@ -1634,9 +1792,15 @@ UNREVIEWED_ESC_BODY
 # the fleet-wide `pr-<n>` claim (criterion 4, `_approver_sweep_claimed_pr_
 # numbers`), and the union-log engagement memory
 # (`approver_unreviewed_prior_engagement`) bounds the trigger (criterion 5):
-# one engagement per head — a `posted` verdict is never re-engaged (the
-# write's own retry machinery owns it from there), only an `unavailable` one
-# is retried — and once the first engagement at the current head is older
+# one engagement per head — a `posted` or `unposted` verdict is never
+# re-engaged (the write's own retry machinery owns a `posted` one from
+# there, and an `unposted` one is bounded by its own escalation clock
+# instead, agent-ops#988), only an `unavailable-*` one is retried — unless a
+# prior recovery engagement for this pull request was killed by a rate
+# limit still standing down (`approver_restale_standdown_resume_at`,
+# agent-ops#3019 acceptance criterion 2), which skips this cycle's
+# engagement and logs why rather than retrying into it — and once the first
+# engagement at the current head is older
 # than `approver_restale_escalate_after_hours` with still no standing
 # review, `_approver_unreviewed_escalate` hands the pull request to a human
 # instead. Like every count the union log backs, the memory is approximate
@@ -1710,6 +1874,7 @@ _approver_restale_sweep_repo() {
 
   local cand pr_url branch base number head title complexity standing state commit review_at
   local reviews_raw review_id item_ref newest cutoff unposted_first_at
+  local standdown_resume_at standdown_epoch
   # Issue #987: fetched once, lazily, for the whole pass — shared with the
   # unreviewed trigger further down rather than asked for twice — and only
   # when this trigger actually has a candidate to spend it on, the same
@@ -1784,6 +1949,23 @@ _approver_restale_sweep_repo() {
           _approver_restale_escalate "$slug" "$pr_url" "$number" "$item_ref" "$review_at" unposted
         fi
         continue
+      fi
+
+      # Agent-ops#3019 acceptance criterion 2: a prior recovery engagement
+      # for this pull request was killed by a rate limit that, by its own
+      # refusal's estimate, has not lifted yet — engaging again now would
+      # only re-collide with it on the sweep's ordinary cycle-to-cycle
+      # cadence, exactly the loop this issue was filed over. Skip this
+      # cycle's engagement and say why, rather than retry into it.
+      standdown_resume_at="$(approver_restale_standdown_resume_at "$union_log" "$slug" "$number")"
+      if [[ -n "$standdown_resume_at" ]]; then
+        standdown_epoch="$(date -u -d "$standdown_resume_at" +%s 2>/dev/null || true)"
+        if [[ -n "$standdown_epoch" ]] && (( standdown_epoch > $(date -u +%s) )); then
+          log_event "warning" "$(jq -nc --arg u "$pr_url" --arg r "$standdown_resume_at" \
+            --arg d "a prior Approver recovery engagement for $pr_url was killed by a rate limit standing down until $standdown_resume_at — skipping this cycle's recovery engagement rather than retrying into it (agent-ops#3019)" \
+            '{detail: $d, pr_url: $u, resume_at: $r}')"
+          continue
+        fi
       fi
 
       _approver_restale_review "$slug" "$pr_url" "$number" "$branch" "$complexity" "$title"
@@ -1885,6 +2067,22 @@ _approver_restale_sweep_repo() {
       # and splitting the two apart for the stale trigger's own bound must
       # not quietly turn this trigger's bound off for it.
       [[ "$last_result" != "posted" && "$last_result" != "unposted" ]] || continue
+    fi
+
+    # Agent-ops#3019 acceptance criterion 2: the same backoff the restale
+    # trigger above applies — a prior recovery engagement for this pull
+    # request was killed by a rate limit that, by its own refusal's
+    # estimate, has not lifted yet. Skip this cycle's engagement and say
+    # why, rather than retry into it on the sweep's ordinary cadence.
+    standdown_resume_at="$(approver_restale_standdown_resume_at "$union_log" "$slug" "$number")"
+    if [[ -n "$standdown_resume_at" ]]; then
+      standdown_epoch="$(date -u -d "$standdown_resume_at" +%s 2>/dev/null || true)"
+      if [[ -n "$standdown_epoch" ]] && (( standdown_epoch > $(date -u +%s) )); then
+        log_event "warning" "$(jq -nc --arg u "$pr_url" --arg r "$standdown_resume_at" \
+          --arg d "a prior Approver recovery engagement for $pr_url was killed by a rate limit standing down until $standdown_resume_at — skipping this cycle's recovery engagement rather than retrying into it (agent-ops#3019)" \
+          '{detail: $d, pr_url: $u, resume_at: $r}')"
+        continue
+      fi
     fi
 
     _approver_restale_review "$slug" "$pr_url" "$number" "$branch" "$complexity" "$title" unreviewed

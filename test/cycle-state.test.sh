@@ -772,7 +772,17 @@ cat > "$log" <<'EOF'
 {"ts":"2026-08-08T09:00:00Z","event":"void-object-closed","repo":"o/r","item":"198","kind":"issue","closed_by":"sweep"}
 EOF
 assert_eq "a closed void item is recorded" \
-  '[{"repo":"o/r","item":"198"}]' "$(void_object_closed_items "$log")"
+  '[{"repo":"o/r","item":"198","number":null}]' "$(void_object_closed_items "$log")"
+
+# A `pr-<n>-…` void carries the closed pull request's own number alongside
+# its item ref (agent-ops#2929) — the one key a finishing-source void's own
+# item string never shares with the claim branch it retires.
+cat > "$log" <<'EOF'
+{"ts":"2026-08-08T09:00:00Z","event":"void-object-closed","repo":"o/r","item":"pr-2913-abandoned-12c058202df8","kind":"pull-request","number":2913,"closed_by":"sweep"}
+EOF
+assert_eq "a pull-request void carries its own number" \
+  '[{"repo":"o/r","item":"pr-2913-abandoned-12c058202df8","number":2913}]' \
+  "$(void_object_closed_items "$log")"
 
 # Once actioned, an item stays actioned even if it recurs — there is no
 # clearing event for this fact, unlike item-void/unvoided.
@@ -1584,7 +1594,7 @@ assert_eq "the function itself does not special-case an issue-shaped ref" \
 
 decision_band_list="$(sed -n 's/^for decision_band in \(.*\); do$/\1/p' "$SCRIPT_DIR/lib/eligibility.sh")"
 assert_eq "every pre-fetched band but issues reaches exclude_decision_pending_items" \
-  "findings review_feedback abandoned_drafts merge_conflicts dequeued landing_refusals human_visibility tech_debt" \
+  "findings review_feedback abandoned_drafts merge_conflicts dequeued red_heads landing_refusals human_visibility tech_debt" \
   "$decision_band_list"
 
 # --- exclude_blocked_or_void_issues: void is dropped unconditionally ----------
@@ -1707,7 +1717,7 @@ assert_eq "an empty repo array — a cycle engaging nothing — keeps only fleet
 # narrower pass through exclude_blocked_or_void_issues.
 band_list="$(sed -n 's/^for eligibility_band in \(.*\); do$/\1/p' "$SCRIPT_DIR/lib/eligibility.sh")"
 assert_eq "every pre-fetched band but issues reaches exclude_blocked_or_void_items" \
-  "findings review_feedback abandoned_drafts merge_conflicts dequeued landing_refusals human_visibility tech_debt" \
+  "findings review_feedback abandoned_drafts merge_conflicts dequeued red_heads landing_refusals human_visibility tech_debt" \
   "$band_list"
 
 # --- coord_repo_input itself: no `void` key, and a trimmed `blocked` --------

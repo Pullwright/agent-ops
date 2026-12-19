@@ -166,6 +166,47 @@ assert_eq "an open page carries its assignees, so an owner-only page is visible 
 assert_eq "a malformed open-pages argument degrades to none rather than failing" \
   "0" "$(jq '.open_pages | length' <<<"$(monitor_digest_pager "$union" "$SINCE" 'not json')")"
 
+# --- Stuck pager evaluations (agent-ops#3032) -------------------------------
+# Mirrors the real incident this item reports: ockham-2 logged two
+# `pager-evaluation-skipped` events, five minutes apart, both carrying the
+# identical, frozen `last_ok_ts` from weeks earlier — its own peer-view fetch
+# never once succeeded in between.
+stuck_union="$tmp_dir/stuck.jsonl"
+cat > "$stuck_union" <<'EOF'
+{"ts":"2026-09-09T08:00:00Z","node":"old-node","event":"pager-evaluation-skipped","reason":"peer-view-stale","last_ok_ts":"2026-08-01T00:00:00Z"}
+{"ts":"2026-09-11T08:32:29Z","node":"ockham-2","event":"pager-evaluation-skipped","reason":"peer-view-stale","last_ok_ts":"2026-08-20T08:28:31Z"}
+{"ts":"2026-09-11T08:37:10Z","node":"ockham-2","event":"pager-evaluation-skipped","reason":"peer-view-stale","last_ok_ts":"2026-08-20T08:28:31Z"}
+{"ts":"2026-09-11T09:00:00Z","node":"ockham-2","event":"pager-evaluation-skipped","reason":"some-other-reason","last_ok_ts":"2026-09-11T08:55:00Z"}
+{"ts":"2026-09-11T09:30:00Z","node":"healthy-node","event":"pager-evaluation-skipped","reason":"peer-view-stale","last_ok_ts":"2026-09-11T08:00:00Z"}
+EOF
+stuck="$(monitor_digest_stuck_evaluations "$stuck_union" "$SINCE" "$NOW_EPOCH" 24)"
+assert_eq "a node stuck for weeks is named once, not once per skip event" \
+  "1" "$(jq 'length' <<<"$stuck")"
+assert_eq "...the node named is the stuck one" \
+  "ockham-2" "$(jq -r '.[0].node' <<<"$stuck")"
+assert_eq "...carrying the frozen last_ok_ts" \
+  "2026-08-20T08:28:31Z" "$(jq -r '.[0].last_ok_ts' <<<"$stuck")"
+assert_eq "...and how long, in minutes, it has not advanced" \
+  "31891" "$(jq -r '.[0].stale_minutes' <<<"$stuck")"
+assert_eq "an event older than the window contributes nothing, however stale" \
+  "0" "$(jq '[.[] | select(.node == "old-node")] | length' <<<"$stuck")"
+assert_eq "a later-timestamped skip for a different reason is never the one picked as 'latest'" \
+  "2026-08-20T08:28:31Z" "$(jq -r '.[] | select(.node == "ockham-2") | .last_ok_ts' <<<"$stuck")"
+assert_eq "a node whose last_ok_ts is recent stays below the default threshold" \
+  "0" "$(jq '[.[] | select(.node == "healthy-node")] | length' <<<"$stuck")"
+assert_eq "the existing single, recent skip in \$union stays below the default threshold too" \
+  "0" "$(jq 'length' <<<"$(monitor_digest_stuck_evaluations "$union" "$SINCE" "$NOW_EPOCH" 24)")"
+assert_eq "a lower threshold catches that same skip once it is old enough" \
+  "1" "$(jq 'length' <<<"$(monitor_digest_stuck_evaluations "$union" "$SINCE" "$NOW_EPOCH" 1)")"
+stuck_malformed="$tmp_dir/stuck-malformed.jsonl"
+cat > "$stuck_malformed" <<'EOF'
+{"ts":"2026-09-11T09:00:00Z","node":"n9","event":"pager-evaluation-skipped","reason":"peer-view-stale","last_ok_ts":"not-a-date"}
+EOF
+assert_eq "a malformed last_ok_ts contributes nothing rather than failing" \
+  "0" "$(jq 'length' <<<"$(monitor_digest_stuck_evaluations "$stuck_malformed" "$SINCE" "$NOW_EPOCH" 0)")"
+assert_eq "a missing log yields the empty shape, not a failure" \
+  "[]" "$(monitor_digest_stuck_evaluations "$tmp_dir/does-not-exist.jsonl" "$SINCE" "$NOW_EPOCH")"
+
 # --- Currently frozen providers (issue #2135) --------------------------------
 # A live-state read, like `monitor_digest_pager`'s own open-pages list — not
 # windowed by SINCE, since a stand-down that has run since yesterday is still
@@ -239,6 +280,10 @@ cat > "$state/.stage-health.json" <<'EOF'
  "stages":{"coordinator":{"verdict":"ok","last_success":"2026-09-11T10:00:00Z","consecutive_failures":0,"last_detail":null},
            "implementer":{"verdict":"failing","last_success":null,"consecutive_failures":4,"last_detail":"clone refused","last_failure":"2026-09-10T08:00:00Z"}}}
 EOF
+cat > "$state/.review-stage-health.json" <<'EOF'
+{"computed_at":"2026-09-11T11:05:00Z","threshold":3,"idle_after_hours":48,
+ "stages":{"project-reviewer":{"verdict":"failing","last_success":"2026-09-10T20:00:00Z","consecutive_failures":4,"last_detail":"reviewer returned no usable completion"}}}
+EOF
 cat > "$state/.doctor-status.json" <<'EOF'
 {"timestamp":"2026-09-11T11:30:00Z","verdict":"warn","fails":[],"warns":["one warning"]}
 EOF
@@ -263,11 +308,15 @@ assert_eq "every node in the fleet gets a row" "3" "$(jq 'length' <<<"$nodes")"
 assert_eq "self sorts first" "n1" "$(jq -r '.[0].node' <<<"$nodes")"
 assert_eq "self's own stage health comes from the file its heartbeat is folded from" \
   "failing" "$(jq -r '.[0].stage_health.stages.implementer.verdict' <<<"$nodes")"
+assert_eq "self's own review-pipeline stage health comes from its own file too (agent-ops#3033)" \
+  "failing" "$(jq -r '.[0].review_stage_health.stages["project-reviewer"].verdict' <<<"$nodes")"
 assert_eq "self's doctor verdict travels too" "warn" "$(jq -r '.[0].doctor.verdict' <<<"$nodes")"
 assert_eq "a peer's verdicts come from its own heartbeat, never derived here" \
   "drift" "$(jq -r '.[] | select(.node == "n2") | .compose.verdict' <<<"$nodes")"
 assert_eq "a peer's own stage health travels with it" \
   "failing" "$(jq -r '.[] | select(.node == "n2") | .stage_health.stages.reviewer.verdict' <<<"$nodes")"
+assert_eq "a node with no review_stage_health in its own heartbeat reads null rather than vanishing" \
+  "null" "$(jq -r '.[] | select(.node == "n2") | .review_stage_health' <<<"$nodes")"
 assert_eq "a node's host-facts record is carried whole" \
   "kubernetes" "$(jq -r '.[] | select(.node == "n2") | .host.driver' <<<"$nodes")"
 assert_eq "a node with no host-facts record reads null rather than vanishing" \
@@ -360,7 +409,8 @@ digest="$(monitor_digest_build \
        "$SCRIPT_DIR/docs/spec/monitor.md")" \
   "$promoted")"
 
-for section in window peers events pager nodes work forge gotchas promoted limits; do
+for section in window peers events pager nodes work forge gotchas promoted limits \
+               stuck_pager_evaluations; do
   assert_eq "the digest carries its $section section" "1" \
     "$(jq --arg s "$section" 'has($s) | if . then 1 else 0 end' <<<"$digest")"
 done
@@ -381,15 +431,19 @@ assert_contains "every open page is flagged as owed a triage verdict" \
   "owed a triage verdict" "$rendered"
 assert_contains "no LIMITS_JSON argument: the frozen-providers section renders _none_" \
   $'## Currently frozen providers\n\n_none_' "$rendered"
+assert_contains "no STUCK_JSON argument: the stuck-evaluations section renders _none_" \
+  $'## Stuck pager evaluations\n\n_none_' "$rendered"
 assert_contains "the node table names a failing stage" "implementer" "$rendered"
 assert_contains "and carries that stage's own detail, not just its name" \
-  "implementer (clone refused" "$rendered"
+  "implementer (4 consecutive: clone refused" "$rendered"
 assert_contains "issue #2547: a failing stage carrying last_failure names when its streak last failed" \
-  "implementer (clone refused, last failed 2026-09-10T08:00:00Z)" "$rendered"
+  "implementer (4 consecutive: clone refused, last failed 2026-09-10T08:00:00Z)" "$rendered"
 assert_contains "a failing stage with no last_detail falls back to an explicit label" \
-  "reviewer (no detail)" "$rendered"
+  "reviewer (3 consecutive: no detail)" "$rendered"
 assert_lacks "  ... and with no last_failure in its heartbeat, no 'last failed' suffix is added" \
-  "reviewer (no detail, last failed" "$rendered"
+  "reviewer (3 consecutive: no detail, last failed" "$rendered"
+assert_contains "agent-ops#3033: self's failing project-reviewer heartbeat (review_stage_health) is triageable from this table alone" \
+  "project-reviewer (4 consecutive: reviewer returned no usable completion)" "$rendered"
 assert_contains "the gotcha sections are present at rung 0" "## Known signatures" "$rendered"
 assert_contains "a real row of the implementation spec's Gotchas table reaches the digest" \
   "A \`--json\` field that is cheap to type and expensive to fetch" "$rendered"
@@ -413,6 +467,23 @@ assert_contains "a frozen provider with a known reset is named under the new hea
   "**anthropic** until 2026-09-12T00:00:00Z" "$rendered_with_limits"
 assert_contains "a second, simultaneously frozen provider gets its own line" \
   "**xai** with no stated reset" "$rendered_with_limits"
+
+# --- Stuck pager evaluations render into the digest (agent-ops#3032) -------
+digest_with_stuck="$(monitor_digest_build \
+  "$(jq -nc --arg f "$SINCE" --arg t "$NOW_ISO" '{from: $f, to: $t, hours: 24, node: "n1"}')" \
+  "$events" "$pager" "$nodes" "$work" "$forge" \
+  "$(monitor_digest_gotchas "$SCRIPT_DIR/docs/spec/implementation/gotchas.md" \
+       "$SCRIPT_DIR/docs/spec/monitor.md")" \
+  "$promoted" null '[]' "$stuck")"
+out_with_stuck="$tmp_dir/digest-with-stuck.md"
+monitor_digest_render "$digest_with_stuck" 0 "$out_with_stuck" > /dev/null
+rendered_with_stuck="$(cat "$out_with_stuck")"
+assert_contains "a node stuck for weeks is named under the new heading" \
+  "\`ockham-2\`" "$rendered_with_stuck"
+assert_contains "...with its frozen last_ok_ts" \
+  "2026-08-20T08:28:31Z" "$rendered_with_stuck"
+assert_contains "...and how long it has not advanced" \
+  "31891 min" "$rendered_with_stuck"
 
 # --- A stale peers view opens the digest saying so (agent-ops#2266) --------
 # The digest otherwise carries every section in full even when the peers
@@ -488,6 +559,9 @@ assert_contains "while the event counts it was protecting are still there" \
 escaped_nodes='[{"node":"n4","self":false,"ts":"2026-09-11T12:00:00Z","role":"active",
   "stage_health":{"stages":{"builder":{"verdict":"failing",
     "last_detail":"line one | line two\nline three"}}},
+  "updater":null,"compose":null,"image":null,"mirror":null,"doctor":null,"host":null},
+ {"node":"n5","self":false,"ts":"2026-09-11T12:00:00Z","role":"active",
+  "stage_health":null,"review_stage_health":null,
   "updater":null,"compose":null,"image":null,"mirror":null,"doctor":null,"host":null}]'
 escaped_digest="$(monitor_digest_build \
   "$(jq -nc '{from:"f",to:"t",hours:24,node:"n1"}')" '[]' '{}' "$escaped_nodes" '{}' '{}' '[]' '[]')"
@@ -496,7 +570,9 @@ escaped_rendered="$(cat "$tmp_dir/escaped.md")"
 assert_eq "the nodes table still has exactly one header separator row" \
   "1" "$(grep -c '^|---|---|---|---|---|---|---|---|---|---|---|$' <<<"$escaped_rendered")"
 assert_contains "a pipe inside last_detail is escaped rather than splitting the cell" \
-  'builder (line one \\| line two line three)' "$escaped_rendered"
+  'builder (? consecutive: line one \\| line two line three)' "$escaped_rendered"
+assert_contains "agent-ops#3033: a node with no review_stage_health data renders exactly as today — no spurious cell content" \
+  '| `n5` | false | 2026-09-11T12:00:00Z | active | — |' "$escaped_rendered"
 
 printf '\n'
 if (( failures )); then

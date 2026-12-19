@@ -35,7 +35,7 @@
     candidate iff **all** of:
     1. it appears in this cycle's pre-fetched source arrays — `findings`
        (`security`/`code-quality`), `review_feedback`, `abandoned_drafts`,
-       `merge_conflicts`, `dequeued`, `landing_refusals`,
+       `merge_conflicts`, `dequeued`, `red_heads`, `landing_refusals`,
        `issues`, `tech_debt`
        (requirement 3), the same arrays the Co-Ordinator reads, keyed the
        same way (`source`, `ref`), plus `project_review` and
