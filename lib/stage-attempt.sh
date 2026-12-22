@@ -413,8 +413,13 @@ handle_stage_failure() {  # <stage> <rc> <out-file> [pr-url] [extra-json]
     detail="$stage produced no output at all for its inactivity threshold and was stopped as wedged"
   elif [[ "$rc" == "124" && "$stage_kill_reason" == "rate-limit" ]]; then
     detail="$stage was stopped the moment the account reported a usage limit — nothing it did after that could have succeeded"
+  elif [[ "$rc" == "124" && "$stage_kill_reason" == "credits-required" ]]; then
+    detail="$stage was stopped the moment the account refused its model for usage credits — that one model needs purchased credits (or a different model), not anything else this account runs"
   elif [[ "$rc" == "124" ]]; then
     detail="$stage timed out"
+  elif [[ "$stage_kill_reason" == "credits-required-standdown" ]]; then
+    detail="$stage was not launched: its model is still refused for usage credits on this account and the retry window has not yet elapsed"
+    stage_reached_a_head=0
   elif grep -q '^run_model_stage: the .* stage was not launched: ' "$out_file.stderr" 2>/dev/null; then
     # Requirement 4k, read from this stage's own stderr, which the launcher
     # rewrites on every call. The file name and its keys stay out of `detail`,

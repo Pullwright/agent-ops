@@ -152,6 +152,37 @@ assert_eq "a plain wall-clock timeout carries the SHA-unchanged sentence too" \
   "The Reviewer stopped on this PR: reviewer timed out. This round pushed nothing — the head SHA is unchanged at abc1111 — so every comment it posted this round describes intent, not landed work. Recorded blocked; the pipeline's Enabler will re-examine it, and will raise an issue if a human is needed." \
   "$(sed -n '3p' <<<"$body")"
 
+# --- Issue #3034, agent-ops#3119 review: a live kill for `credits-required`
+# (the account refusing one model for usage credits, not an account-wide
+# rate limit) gets its own detail, distinct from "rate-limit"'s — before
+# this, the fifth kill reason requirement 4e's own edit documents fell
+# through to the generic "$stage timed out", which argues for the wrong
+# correction (a longer cap) over the real one (credits or a different
+# model). ---
+stage_kill_reason="credits-required"
+stage_pr_head_sha_at_start="abc1111"
+GH_KILL_SHA="abc1111"
+body="$(posted_body handle_stage_failure reviewer 124 "$out_file" "$pr_url")"
+assert_eq "a credits-required kill names the refusal, not a generic timeout" \
+  "The Reviewer stopped on this PR: reviewer was stopped the moment the account refused its model for usage credits — that one model needs purchased credits (or a different model), not anything else this account runs. This round pushed nothing — the head SHA is unchanged at abc1111 — so every comment it posted this round describes intent, not landed work. Recorded blocked; the pipeline's Enabler will re-examine it, and will raise an issue if a human is needed." \
+  "$(sed -n '3p' <<<"$body")"
+
+# --- The pre-launch standdown refusal (issue #3034): `run_model_stage`
+# refuses to launch at all while this (model, lane) pair is still inside
+# its retry-suppression window, leaving `.out.stderr` carrying "is still
+# refused for usage credits …" with no `.claude/` path in it — which, before
+# this, satisfied the generic "not launched" grep and was misreported as a
+# broken settings volume. Reported with rc=1 (a refusal to launch, not a
+# 124 kill), so no kill-time SHA lookup happens either. ---
+stage_kill_reason="credits-required-standdown"
+printf 'run_model_stage: the reviewer stage was not launched: claude-opus-5 is still refused for usage credits on this account'\''s subscription lane (issue #3034) — retried only once every credit_refusal_retry_interval_hours\n' \
+  >"$out_file.stderr"
+body="$(posted_body handle_stage_failure reviewer 1 "$out_file" "$pr_url")"
+assert_eq "a credits-required-standdown refusal-to-launch is not mistaken for a broken settings volume" \
+  "The Reviewer stopped on this PR: reviewer was not launched: its model is still refused for usage credits on this account and the retry window has not yet elapsed. Recorded blocked; the pipeline's Enabler will re-examine it, and will raise an issue if a human is needed." \
+  "$(sed -n '3p' <<<"$body")"
+rm -f "$out_file.stderr"
+
 if (( failures > 0 )); then
   printf '\n%d assertion(s) failed.\n' "$failures"
   exit 1

@@ -1383,14 +1383,17 @@ _approver_restale_review() {
         _approver_restale_review_result="unposted"
       fi
     elif [[ "$stage_kill_reason" != "$restale_unengaged_sentinel" \
-            && -n "$stage_kill_reason" && "$stage_kill_reason" != "no-open-lane" ]]; then
+            && -n "$stage_kill_reason" && "$stage_kill_reason" != "no-open-lane" \
+            && "$stage_kill_reason" != "credits-required-standdown" ]]; then
       # `run_model_stage` was invoked, actually started the model process,
-      # and that process was killed before it finished. Both of its own
+      # and that process was killed before it finished. Three of its own
       # pre-launch refusals are excluded above rather than counted here: a
       # project- or user-settings refusal (requirement 4k) deliberately
-      # leaves `stage_kill_reason` empty, and a missing lane (requirement 4d,
-      # D30) sets it to the one value `no-open-lane` that names a stage never
-      # launched — so both are grouped with "never engaged" below.
+      # leaves `stage_kill_reason` empty, a missing lane (requirement 4d,
+      # D30) sets it to the one value `no-open-lane`, and a model still
+      # inside its usage-credit retry-suppression window (issue #3034) sets
+      # it to `credits-required-standdown` — all three name a stage never
+      # launched, so all three are grouped with "never engaged" below.
       _approver_restale_review_result="unavailable-killed"
       restale_detail="recovery engagement for $pr_url was killed mid-run (kill_reason=$stage_kill_reason, provider=${stage_provider:-unknown})"
       if [[ "$stage_kill_reason" == "rate-limit" ]] \
