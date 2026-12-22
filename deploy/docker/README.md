@@ -180,12 +180,14 @@ turn a positive headroom into `over` too.
 `deploy/docker/.env.poetic-tier.example` is a ready-to-append override for
 that tier — `cat .env.poetic-tier.example >> .env` after step 2 above, before
 the first `docker compose up -d` — sizing this project's own ten services'
-declared sum at roughly 1.2 GiB and 1.95 CPUs instead of the WSL2
+declared sum at roughly 1.3 GiB and 1.95 CPUs instead of the WSL2
 reference's ~4.25 GiB / 8.0. Read its own header comment before applying
 it: shrinking a ceiling does not shrink what a container actually asks for,
 so watch for exit 137 ([When it misbehaves](#when-it-misbehaves)) afterwards
-and raise `AGENT_OPS_SCHEDULER_MEMORY` specifically if it shows up, rather
-than reverting the rest of the file. It also does not, by itself, clear the
+and raise whichever service died's own `AGENT_OPS_*_MEMORY` variable —
+`AGENT_OPS_SCHEDULER_MEMORY` if it is the scheduler, but any sidecar's own
+variable in the file if it is the one that died — rather than reverting the
+rest of the file. It also does not, by itself, clear the
 `[warn]` on poetic-1/poetic-2: the check sums every running container the
 host's Docker socket sees, not only this project's, and these two hosts
 also run a sibling Compose project's own containers (the shared-watchtower
