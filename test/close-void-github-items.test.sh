@@ -110,19 +110,40 @@ assert_eq "an empty reason still closes the issue" \
 assert_contains "and the evidence still reaches the comment" \
   "the fix merged in PR #206" "$calls"
 
-# --- Case 1c: an object-shaped evidence field does not crash the decode loop ------
-# and drop the candidates sorted at or after it (issue #1882). The structured
-# `{ref, path, expect, pattern}` evidence shape `lib/void-guard.sh` requires is a
-# JSON object, not a string — `@tsv` used to refuse to serialise an object, and
-# because the old jq pipeline streamed every candidate through one `.[] | @tsv`
-# expression, the object-evidence candidate and everything sorted after it in the
-# array were lost with no warning. This pins all three candidates — before, at,
-# and after the object-shaped one — as read and closed. The `pattern` carries a
+# --- Case 1c: a candidate jq cannot decode is a warning, not a silent drop --------
+# A candidate that is not the documented `{item, detail, evidence, stage}`
+# object at all — here a bare JSON string sorted ahead of a well-formed one —
+# fails `.item` outright: jq errors indexing a non-object, it does not treat
+# the index as merely absent, so the `// ""` default never applies. This pins
+# the failure as a `warning` carrying jq's own decode-error text rather than
+# vanishing with no output at all, and pins the well-formed candidate right
+# after it as still read and closed, not lost with it (agent-ops#2975 review).
+c="$tmp_dir/case1c"; mkdir -p "$c"
+out="$(run "$c" '["bogus",{"item":"198","detail":"already fixed elsewhere","stage":"coordinator"}]')"
+assert_eq "the undecodable candidate is reported as a warning naming it \"unknown\"" \
+  "unknown" "$(jq -r 'select(.action == "warning") | .item' <<<"$out")"
+assert_contains "...carrying the jq decode-error text" \
+  "could not decode candidate" \
+  "$(jq -r 'select(.action == "warning") | .detail' <<<"$out")"
+assert_eq "the candidate after it is still processed and closed" \
+  '{"action":"closed","item":"198","kind":"issue","closed_by":"sweep"}' \
+  "$(jq -c 'select(.item == "198")' <<<"$out")"
+
+# --- Case 1d: an object-shaped evidence field does not crash the decode loop ------
+# (issue #1882). The structured `{ref, path, expect, pattern}` evidence shape
+# `lib/void-guard.sh` requires is a JSON object, not a string — `@tsv` refuses
+# to serialise an object at all, which issue #3105's per-candidate decode
+# already reported as a `warning` rather than losing the candidates after it,
+# but still only ever as a warning: the object-evidence candidate itself was
+# never closed, even though it names a perfectly actionable void. This pins
+# all three candidates — before, at, and after the object-shaped one — as
+# read and closed rather than the middle one warned-and-dropped. The `pattern`
+# carries a
 # backslash-bearing regex deliberately: `@tsv` plus `tostring` used to quadruple
 # each backslash on the way into the close comment, so this also pins the
 # pattern reaching the comment with exactly the single layer of JSON escaping
 # `tojson` itself applies, not doubled again.
-c="$tmp_dir/case1c"; mkdir -p "$c"
+c="$tmp_dir/case1d"; mkdir -p "$c"
 out="$(run "$c" '[{"item":"220","detail":"a","evidence":"plain string evidence","stage":"coordinator"},
                   {"item":"221","detail":"b","evidence":{"ref":"x","path":"y","expect":"present","pattern":"\\bfoo\\b"},"stage":"coordinator"},
                   {"item":"222","detail":"c","evidence":"another plain string","stage":"coordinator"}]')"
@@ -148,10 +169,10 @@ recovered_pattern="$(printf '%s\n' "$log" | sed -n '/```json/,/```/p' | sed '1d;
 assert_eq "...and the pattern round-trips through the comment exactly, not doubled or quadrupled" \
   '\bfoo\b' "$recovered_pattern"
 
-# --- Case 1d: an array-shaped evidence field does not crash the decode loop either -
+# --- Case 1e: an array-shaped evidence field does not crash the decode loop either -
 # `@tsv` rejects an array exactly as it rejects an object, so the fix above must
 # cover any non-string `evidence`, not only the object shape #1882 itself hit.
-c="$tmp_dir/case1d"; mkdir -p "$c"
+c="$tmp_dir/case1e"; mkdir -p "$c"
 out="$(run "$c" '[{"item":"220","detail":"a","evidence":"plain string evidence","stage":"coordinator"},
                   {"item":"221","detail":"b","evidence":["x","y"],"stage":"coordinator"},
                   {"item":"222","detail":"c","evidence":"another plain string","stage":"coordinator"}]')"

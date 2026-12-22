@@ -177,13 +177,26 @@ close_comment() {  # close_comment REASON EVIDENCE OBSOLETE_LABELLED EVIDENCE_ST
 while IFS= read -r candidate; do
   # Each candidate is decoded from its own compact-JSON line, never
   # flattened through `@tsv`: `@tsv` refuses to serialise an array or object
-  # field at all — and because the surrounding jq pipeline used to stream
-  # every candidate through one `.[] | @tsv` expression, one bad field
-  # aborted the whole stream with everything sorted after it silently lost
-  # (issue #1882). Decoding one candidate at a time means a field that fails
-  # to decode only loses that candidate, never the ones after it.
+  # field at all, and before issue #3105 streaming every candidate through
+  # one `.[] | @tsv` expression meant one such field aborted jq's generator
+  # for the whole array, with everything sorted after the bad one silently
+  # lost. Decoding each field with its own jq call, one candidate at a time,
+  # means a field that fails to decode only loses that candidate, never the
+  # ones after it (issue #1882).
   [[ -n "$candidate" ]] || continue
-  item="$(jq -r '.item // ""' <<<"$candidate" 2>/dev/null)" || item=""
+  # A candidate that is not an object at all (a bare string or number, the
+  # array holding anything other than the documented shape) fails `.item`
+  # outright rather than falling through to the `// ""` default — jq errors
+  # indexing a non-object, it does not treat the index as absent. Reported as
+  # a `warning` carrying jq's own error text, exactly as any other decode
+  # failure is, so one malformed candidate is visible and dropped rather than
+  # silently disappearing with nothing to show the caller it was ever there.
+  if ! item="$(jq -r '.item // ""' <<<"$candidate" 2>&1)"; then
+    item_guess="$(jq -r '.item // "unknown"' <<<"$candidate" 2>/dev/null || echo "unknown")"
+    [[ -n "$item_guess" && "$item_guess" != "null" ]] || item_guess="unknown"
+    warn "$item_guess" "could not decode candidate: $item"
+    continue
+  fi
   [[ -n "$item" ]] || continue
   stage="$(jq -r '.stage // "-"' <<<"$candidate" 2>/dev/null)" || stage="-"
 
