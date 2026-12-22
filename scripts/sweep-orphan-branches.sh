@@ -324,18 +324,22 @@ if [[ -n "$union_log" && -r "$union_log" ]]; then
 fi
 
 # retirement_reason BRANCH — agent-ops#2923: told apart from an ordinary
-# human decline (which must fall through to the arms below unchanged), a
-# closed-and-unmerged pull request the pipeline itself judged unwanted.
+# human decline (which this check leaves for the arms below to answer — the
+# superseded-rival lookup first, then the generic declined-close check that
+# skips it, issue #1162), a closed-and-unmerged pull request the pipeline
+# itself judged unwanted.
 # Prints a short reason and returns 0 the moment BRANCH's most recent
 # closed, unmerged pull request either carries the `obsolete` label, or —
 # never labelled, but the retirement happened anyway — a logged
 # `draft-obsolete-flagged`/`void-object-closed` event already names this
 # branch's own item. Prints nothing and returns 1 for every other shape,
 # including "no closed PR" and "could not tell" — fail-closed exactly like
-# every guard above: an unanswered question here changes nothing about
-# today's behaviour, falling through to the ordinary recovery-draft/
-# superseded-rival flow unchanged, since that is already this walk's safe
-# default for a closed PR it cannot read.
+# every guard above: an unanswered question here deletes nothing, falling
+# through to the superseded-rival lookup and then the generic
+# closed-unmerged check, which asks GitHub for that same listing again and
+# so gets its own independent answer. A second failure there warns and
+# leaves the ref untouched, which is this walk's safe default for a closed
+# PR it cannot read.
 #
 # The label test lower-cases both sides, the same way `lib/void-guard.sh`
 # and `scripts/close-void-github-items.sh` read this very label: GitHub's
@@ -577,7 +581,7 @@ sweep_branch() {  # <branch> <tip-sha>
     return 0
   fi
   if (( rival_lookup_failed )); then
-    warn "$branch" "could not check for a rival branch that already merged this work — filing the recovery draft anyway"
+    warn "$branch" "could not check for a rival branch that already merged this work — carrying on to the declined-close check below anyway"
   fi
 
   # A human can decline a recovery just as readily by closing this branch's

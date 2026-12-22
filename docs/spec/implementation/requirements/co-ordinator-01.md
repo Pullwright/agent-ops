@@ -1210,7 +1210,10 @@
     every other guard here: skip the ref, warn, touch nothing. Actions are
     capped per run
     (three per repo per cycle, the overflow reported, never silent) —
-    `skipped` costs none, since it touches nothing — logged
+    `skipped` spends none of the three, since it touches nothing, but it is
+    still reached through the same cap gate every other arm is, so a run
+    that has already spent them reports this branch as `deferred` like any
+    other rather than skipping it, and the next cycle re-decides — logged
     as `orphan-branch-recovered` / `orphan-branch-released` /
     `orphan-branch-skipped` events, and
     every node may sweep concurrently: GitHub rejects a second open PR for
