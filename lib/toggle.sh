@@ -991,17 +991,19 @@ fleet_limit_resume_at() {
 # fleet_limit_resume_at, narrowed to PROVIDER via limit_flag_record_for
 # (lib/limit-detect.sh): empty unless the live flag's own record applies to
 # PROVIDER — it is PROVIDER's own, or it carries no provider at all. The live,
-# fast-path re-check lib/enabler.sh and lib/refinement.sh make right before
-# their own stage launches, scoped the same way the main stand-down check is
-# — both call this with 3 arguments, deliberately leaving LANE unset
+# fast-path re-check lib/coordinator-phase.sh's own per-item re-check (5d),
+# lib/enabler.sh and lib/refinement.sh each make right before their own
+# stage launches, scoped the same way the main stand-down check is — all
+# three call this with 3 arguments, deliberately leaving LANE unset
 # (issue #2242): a record scoped to one lane of PROVIDER still answers a
-# 3-argument call, so these two pre-launch checks stay conservative (idle on
+# 3-argument call, so these pre-launch checks stay conservative (idle on
 # any lane of their own provider standing down) rather than needing their own
 # lane-fallthrough logic — the stage launch itself (lib/stage-run.sh's
 # `stage_lane_draw`) is what actually falls through to the open lane. With
-# LANE given, also narrowed one level further, the same way
-# lib/coordinator-phase.sh's own per-item re-check (5d) and
-# lib/standdown.sh's main gate use it.
+# LANE given, also narrowed one level further — no production caller passes
+# it here today (lib/standdown.sh's main gate narrows the same way but reads
+# `limit_flag_record_for` directly rather than through this function); the
+# 4-argument form is exercised directly by test/toggle.test.sh.
 fleet_limit_resume_at_for() {
   local raw
   raw="$(fleet_flag_fetch "$1" "$2" limit)"

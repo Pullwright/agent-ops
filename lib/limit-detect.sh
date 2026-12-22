@@ -616,7 +616,8 @@ limit_union_frozen_providers() {
 # for, one compact `{"provider":…,"lane":…,"record":…}` object per line
 # (issue #2242) — the lane-scoped counterpart of limit_union_frozen_providers
 # above, for a caller that wants to name which lane is frozen rather than
-# only which provider (scripts/node-health.sh's own `--metrics`). The
+# only which provider (scripts/node-health.sh's own `--ready`, requirement
+# 58's `usage-limit-freeze` cause). The
 # lane-wildcard bucket is printed with `lane: ""`, exactly as
 # limit_union_frozen_providers prints a provider-wildcard record with
 # `provider: ""` — a caller that cares to tell "every lane of this provider"
