@@ -611,6 +611,21 @@
     the `resume_at` computed from that kill's own refusal, with the whole
     run surviving under `set -euo pipefail` and writing nothing to stderr.
 
+    A fourth harness in the same file (agent-ops#3119 review, issue #3034)
+    pins the one case none of the first three can produce: a pre-launch
+    usage-credit standdown, which spends nothing and never starts the model
+    process at all. Its stubbed `run_approver_stage` sets `stage_kill_reason`
+    to `credits-required-standdown` directly, the same split the second
+    harness draws, rather than re-running the real `run_model_stage`/
+    `credit_refusal_should_skip` machinery `test/credit-refusal.test.sh`
+    already covers on its own terms. The call reports `unavailable-no-engage`
+    — grouped with "never engaged", never with the `unavailable-killed` a
+    real kill reports, which would misleadingly claim money was spent when
+    nothing was — and its logged `approver-restale-unavailable` event carries
+    no `kill_reason` at all, exactly as the no-engage branch's other causes
+    leave it, with the whole run surviving under `set -euo pipefail` and
+    writing nothing to stderr.
+
 46a. <a id="impl-ac-46a"></a>**A newer authored commit whose diff is unchanged is not genuine
     progress (requirement 46a, agent-ops#1806).** `test/rebase-only.test.sh`
     exercises `lib/rebase-only.sh`'s `diff_patch_id`/`rebase_only_push`

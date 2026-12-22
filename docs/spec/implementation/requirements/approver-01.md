@@ -234,21 +234,23 @@ with the Reviewer's own.
       is ever called; `unavailable-no-engage` when `run_approver_stage` was
       called but never launched a model at all (the stage disabled at this
       level, the kill switch, the credential or login absent, the refuse
-      streak unreadable, no model resolved for the tier, no open lane, a
+      streak unreadable, no model resolved for the tier, no open lane, a model
+      still inside its usage-credit retry-suppression window (issue #3034), a
       project-settings refusal) or launched one that ended without being
       killed and left nothing usable (a runner that exited non-zero on its
-      own, an unparseable result, a token re-mint failure); and
-      `unavailable-killed` when `run_model_stage` actually started the model
-      process for this recovery engagement and it was killed mid-run — a
-      rate limit, the backstop, the watchdog, or a lane mismatch. Told apart
-      by a sentinel: `_approver_restale_review` sets `stage_kill_reason` to a
-      value nothing else produces immediately before the one call that can
-      change it (`run_model_stage`, reached from inside `run_approver_stage`,
-      resets it to `""` the instant it is invoked), so a value still equal to
-      that sentinel once `run_approver_stage` returns proves the model
-      process was never launched at all, and any other value (other than the
-      `no-open-lane` `run_model_stage` itself returns before launching one)
-      proves it was launched and then killed. The three-way split replaced a
+      own, an unparseable result, a token re-mint failure); and `unavailable-
+      killed` when `run_model_stage` actually started the model process for
+      this recovery engagement and it was killed mid-run — a rate limit, a
+      usage-credit refusal (issue #3034), the backstop, the watchdog, or a
+      lane mismatch. Told apart by a sentinel: `_approver_restale_review` sets
+      `stage_kill_reason` to a value nothing else produces immediately before
+      the one call that can change it (`run_model_stage`, reached from inside
+      `run_approver_stage`, resets it to `""` the instant it is invoked), so a
+      value still equal to that sentinel once `run_approver_stage` returns
+      proves the model process was never launched at all, and any other value
+      (other than `no-open-lane` or `credits-required-standdown`, both of
+      which `run_model_stage` itself returns before launching one) proves it
+      was launched and then killed. The three-way split replaced a
       single undiagnosable `unavailable` that left #3019's own ten-plus
       hours of identical `approver-unreviewed-engaged` results with no way
       to tell "the recovery mechanism itself cannot run right now" apart
