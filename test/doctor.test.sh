@@ -2745,6 +2745,8 @@ assert_contains "an unrestricted parent memory.swap.max warns, never ok" \
 assert_contains "...naming the parent's memory.high" "1400 MiB" "$mc_swap_out"
 assert_contains "...naming the parent's memory.max" "2048 MiB" "$mc_swap_out"
 assert_contains "...naming this container's own ceiling" "1536 MiB" "$mc_swap_out"
+assert_contains "...and stating the parent's high reclaims before, and its max sits above, this ceiling (not the reverse)" \
+  "its memory.high (1400 MiB) reclaims before, and its memory.max (2048 MiB) sits above, this container's own 1536 MiB ceiling" "$mc_swap_out"
 assert_not_contains "...and never the plain parented ok line" \
   "[ ok ] container memory" "$mc_swap_out"
 

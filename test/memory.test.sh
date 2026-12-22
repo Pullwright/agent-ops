@@ -392,6 +392,8 @@ assert_contains "memory_cgroup_swap_describe names the parent's high" "1400 MiB"
 assert_contains "memory_cgroup_swap_describe names the parent's own max" "2048 MiB" "$desc"
 assert_contains "memory_cgroup_swap_describe names this container's own ceiling" "1536 MiB" "$desc"
 assert_contains "memory_cgroup_swap_describe names what is held now" "750 MiB" "$desc"
+assert_contains "memory_cgroup_swap_describe states the parent's high reclaims before, and its max sits above, this ceiling (not the reverse)" \
+  "its memory.high (1400 MiB) reclaims before, and its memory.max (2048 MiB) sits above, this container's own 1536 MiB ceiling" "$desc"
 assert_contains "memory_cgroup_swap_describe says swap is unrestricted" \
   "memory.swap.max left unrestricted" "$desc"
 assert_contains "memory_cgroup_swap_describe points at the fix" \
