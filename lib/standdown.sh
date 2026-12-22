@@ -1011,6 +1011,8 @@ if ! (( DRY_RUN )); then
           "$(jq -c --arg r "$sweep_slug" '{repo: $r} + del(.action)' <<<"$sweep_action")" ;;
         released)  log_event "orphan-branch-released" \
           "$(jq -c --arg r "$sweep_slug" '{repo: $r} + del(.action)' <<<"$sweep_action")" ;;
+        skipped)   log_event "orphan-branch-skipped" \
+          "$(jq -c --arg r "$sweep_slug" '{repo: $r} + del(.action)' <<<"$sweep_action")" ;;
         deferred|warning) log_event "warning" "$(jq -c --arg r "$sweep_slug" \
           '{detail: ("orphan-branch sweep (" + $r + "): " + (del(.repo) | tostring))}' \
           <<<"$sweep_action")" ;;

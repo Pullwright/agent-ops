@@ -628,13 +628,21 @@
    pull request number the event carries against the number of this
    branch's own most recent closed pull request (agent-ops#2929) — and the
    same holds for a label differing only in case; a run given no union-log
-   argument reads no events and leaves its own stdin unread. A ref whose
-   most recent closed pull request carries neither signal — an ordinary
-   human decline — yields a `skipped` action (`reason: "declined"`) rather
-   than a new recovery draft, with the ref itself left untouched (issue
-   #1162), rather than reaching the rival-branch search; and a failure to
-   determine that leaves the ref alone and says so; and a backlog past the
-   per-run cap acts on the cap's worth and reports the
+   argument reads no events and leaves its own stdin unread. The
+   rival-branch search above is checked ahead of the declined-close check
+   below, not instead of it: a ref whose most recent closed pull request
+   was closed without merging, with neither the retirement signals above
+   nor a merged same-stem rival, yields a `skipped` action
+   (`reason: "declined"`) rather than a new recovery draft, with the ref
+   itself left untouched (issue #1162); but a ref carrying *both* that
+   same closed-unmerged pull request and a merged same-stem rival still
+   yields the rival-branch search's own `released` action
+   (`reason: "superseded"`), never `skipped`, since the superseded-rival
+   signal is checked first and takes priority over the weaker ordinary-
+   decline signal (agent-ops#2979's own review round); and a failure to
+   determine whether the closed pull request exists leaves the ref alone
+   and says so; and a backlog past the per-run cap acts on the cap's worth
+   and reports the
    remainder (`deferred`) rather than flooding or staying silent. For the `td-record/*` namespace
    (TD-PPagop-26082310): a stale record branch whose only pull request was
    closed without merging yields a ref delete carrying

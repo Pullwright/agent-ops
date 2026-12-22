@@ -887,18 +887,25 @@ What exists, and the requirements each part answers to:
    log argument, via `lib/cycle-state.sh`) already names, is likewise
    deleted rather than recovered (`reason: "retired"`, agent-ops#2923) — a
    deliberate pipeline retirement, told apart from an ordinary human
-   decline. A branch whose own most recent pull request was closed without
-   merging but carries neither the `obsolete` label nor a matching event —
-   an ordinary human decline, distinct from a merged PR (issue #302) or a
-   merged rival branch sharing the same stem (issue #500), both of which
-   release the ref — is left untouched rather than recovered into a new
-   draft (`action: "skipped"`, `reason: "declined"`, issue #1162): a human
-   declined that recovery, so filing an identical one again would hand back
-   exactly what they declined; unlike the `td-record/*` case, the ref
-   itself is not deleted, since a human is expected to delete it by hand
-   when they mean to discard it for good. A branch with no closed pull
-   request of its own at all still falls through to the ordinary
-   recovery/superseded-rival flow unchanged. Fail-closed on every
+   decline. Checked next, before the generic declined-close arm below gets
+   the chance to apply: a branch's own head never merged (issue #302's
+   check, above, already ruled that out), but the *work* it carries landed
+   anyway via a merged rival branch sharing the same stem (issue #500) —
+   that ref is released too (`reason: "superseded"`), even when this
+   branch's own most recent pull request was *also* closed without
+   merging, since a merged rival is the stronger of the two signals and
+   must not be shadowed by the weaker one. Only once neither the retirement
+   nor the superseded-rival arm applies does a branch whose own most recent
+   pull request was closed without merging but carries neither the
+   `obsolete` label nor a matching event — an ordinary human decline — get
+   left untouched rather than recovered into a new draft (`action:
+   "skipped"`, `reason: "declined"`, issue #1162): a human declined that
+   recovery, so filing an identical one again would hand back exactly what
+   they declined; unlike the `td-record/*` case, the ref itself is not
+   deleted, since a human is expected to delete it by hand when they mean
+   to discard it for good. A branch with no closed pull request of its own
+   at all still falls through to the ordinary recovery-draft flow
+   unchanged. Fail-closed on every
    unanswered question; `SWEEP_GH` stubs `gh` and `AGENT_OPS_CONFIG`
    overrides the config for tests. Unit-tested
    (`test/sweep-orphan-branches.test.sh`); must pass `shellcheck`.

@@ -39,15 +39,6 @@
 #                                         commits never leave `ahead_by`
 #                                         positive and the ref is just a
 #                                         leftover the claim gc didn't clean up
-#   ahead, never merged, but a rival
-#   branch sharing the same item ref
-#   merged after this branch's first
-#   commit                                delete the ref: this branch lost a
-#                                         race and its work already landed
-#                                         under a different head, so a
-#                                         recovery draft would resurrect
-#                                         superseded — sometimes regressed —
-#                                         code (issue #500)
 #   ahead, never merged, but the branch's
 #   most recent closed pull request was a
 #   deliberate pipeline retirement — it
@@ -63,6 +54,33 @@
 #                                         signal present, is unaffected and
 #                                         still falls through to the arms
 #                                         below
+#   ahead, never merged, not a deliberate
+#   retirement, but a rival branch sharing
+#   the same item ref merged after this
+#   branch's first commit                 delete the ref (`reason: "superseded"`):
+#                                         this branch lost a race and its work
+#                                         already landed under a different
+#                                         head, so a recovery draft would
+#                                         resurrect superseded — sometimes
+#                                         regressed — code (issue #500);
+#                                         checked before the ordinary-decline
+#                                         arm below, so a merged rival still
+#                                         releases the ref even when this
+#                                         branch's own PR was also closed
+#                                         unmerged
+#   ahead, never merged, no signal above
+#   applies, but the branch's most recent
+#   closed pull request was an ordinary
+#   human decline — no `obsolete` label,
+#   no retirement event, no merged rival   leave the ref untouched
+#                                         (`action: "skipped"`,
+#                                         `reason: "declined"`, issue #1162):
+#                                         a human declined that recovery, so
+#                                         filing an identical one again would
+#                                         hand back exactly what they
+#                                         declined; a human is expected to
+#                                         delete the ref by hand when they
+#                                         mean to discard it for good
 #   a `td-record/<id>` branch whose only
 #   pull request was closed without
 #   merging                               delete the ref: a human declined
@@ -93,6 +111,9 @@
 #   {"action":"released","branch":…,"reason":"superseded","superseded_by":…}
 #   {"action":"released","branch":…,"reason":"retired"}
 #   {"action":"released","branch":…,"reason":"filing-declined"}
+#   {"action":"skipped","branch":…,"reason":"declined"}     (issue #1162: an
+#                                            ordinary human decline, left
+#                                            untouched rather than recovered)
 #   {"action":"deferred","remaining":N}     (the per-run cap, so a pathological
 #                                            backlog surfaces over several
 #                                            cycles instead of as a PR flood)
@@ -486,8 +507,8 @@ sweep_branch() {  # <branch> <tip-sha>
   # would re-file exactly the work just retired, so this is checked, and
   # deleted on a match, before the rival-branch lookup below gets the chance
   # to file one. An ordinary declined close — neither signal present — is
-  # untouched here and falls through to the generic closed-unmerged check
-  # below.
+  # untouched here and falls through to the rival-branch lookup, then the
+  # generic closed-unmerged check, below.
   retired_reason="$(retirement_reason "$branch")"
   if [[ -n "$retired_reason" ]]; then
     if "$GH" api -X DELETE "repos/$slug/git/refs/heads/$branch" >/dev/null 2>&1; then
@@ -499,27 +520,6 @@ sweep_branch() {  # <branch> <tip-sha>
     return 0
   fi
 
-  # A human can decline a recovery just as readily by closing this branch's
-  # own PR without merging it, without either of the signals above ever
-  # being present — the generic analogue of `sweep_record_branch`'s
-  # closed-unmerged skip for `td-record/` branches (TD-PPagop-26082310), same
-  # signal, different namespace, different action: that arm deletes the ref;
-  # this one must not (issue #369's action item 1 leaves deletion to a human).
-  # `merged` above is already known to be "0", so any closed PR this finds is
-  # necessarily unmerged — a plain non-zero count is enough, no need to sort
-  # for "most recent".
-  closed="$("$GH" pr list -R "$slug" --head "$branch" --state closed \
-              --json state --jq '[.[] | select(.state == "CLOSED")] | length' \
-              2>/dev/null)" || closed=""
-  if [[ -z "$closed" ]]; then
-    warn "$branch" "could not check for a closed pull request — leaving it alone"
-    return 0
-  fi
-  if [[ "$closed" != "0" ]]; then
-    jq -nc --arg b "$branch" '{action: "skipped", branch: $b, reason: "declined"}'
-    return 0
-  fi
-
   # This branch's own head never merged (just ruled out above), but the
   # *work* it carries may have landed anyway, on a rival branch that raced it
   # and won (issue #500, PR #370): a cycle that loses a race dies with commits
@@ -527,12 +527,18 @@ sweep_branch() {  # <branch> <tip-sha>
   # reintroduce code a rival PR already superseded — sometimes with a
   # regression, since the rival kept moving after the loser stopped. Look for
   # a different branch sharing this one's item-ref stem that merged after
-  # this branch's first commit. Unlike every guard above, an unanswered
+  # this branch's first commit. Checked before the generic declined-close
+  # check below — never after — so that a branch whose own PR was declined
+  # *and* whose work landed anyway via a merged rival still gets the ref
+  # released as superseded, rather than left alone as merely declined: the
+  # two signals are not mutually exclusive, and superseding is the stronger
+  # claim of the two (issue #500 predates issue #1162's decline check, and
+  # must not be shadowed by it). Unlike every guard above, an unanswered
   # question here does not leave the ref untouched: it changes nothing about
-  # today's behaviour, so the recovery draft still gets filed — a clean "no
-  # rival found" says nothing at all, but a lookup that actually failed still
-  # warns, naming the branch, so the gap is visible without being noise on
-  # every ordinary recovery.
+  # today's behaviour, so the generic declined check (and, failing that, the
+  # recovery draft) still runs — a clean "no rival found" says nothing at
+  # all, but a lookup that actually failed still warns, naming the branch, so
+  # the gap is visible without being noise on every ordinary recovery.
   my_stem="$(stem "$branch")"
   first_commit_date="$(jq -r '.commits[0].commit.committer.date // empty' \
     <<<"$compare_json" 2>/dev/null)"
@@ -572,6 +578,29 @@ sweep_branch() {  # <branch> <tip-sha>
   fi
   if (( rival_lookup_failed )); then
     warn "$branch" "could not check for a rival branch that already merged this work — filing the recovery draft anyway"
+  fi
+
+  # A human can decline a recovery just as readily by closing this branch's
+  # own PR without merging it, without any of the signals above ever being
+  # present — the generic analogue of `sweep_record_branch`'s closed-unmerged
+  # skip for `td-record/` branches (TD-PPagop-26082310), same signal,
+  # different namespace, different action: that arm deletes the ref; this one
+  # must not (issue #369's action item 1 leaves deletion to a human). Checked
+  # only once the rival-branch lookup above has cleared the ref of a merged
+  # rival's supersede claim, so this never shadows that stronger signal
+  # (agent-ops#2979's own review round). `merged` above is already known to be
+  # "0", so any closed PR this finds is necessarily unmerged — a plain
+  # non-zero count is enough, no need to sort for "most recent".
+  closed="$("$GH" pr list -R "$slug" --head "$branch" --state closed \
+              --json state --jq '[.[] | select(.state == "CLOSED")] | length' \
+              2>/dev/null)" || closed=""
+  if [[ -z "$closed" ]]; then
+    warn "$branch" "could not check for a closed pull request — leaving it alone"
+    return 0
+  fi
+  if [[ "$closed" != "0" ]]; then
+    jq -nc --arg b "$branch" '{action: "skipped", branch: $b, reason: "declined"}'
+    return 0
   fi
 
   body_file="$(mktemp)"

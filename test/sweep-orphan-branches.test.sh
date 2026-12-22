@@ -469,6 +469,33 @@ assert_eq "a closed-PR check that errors warns rather than guessing" \
   '{"action":"warning","branch":"agent/closed-check-fails","detail":"could not check for a closed pull request — leaving it alone"}' \
   "$(jq -c 'select(.branch == "agent/closed-check-fails")' <<<"$out")"
 
+# --- Case 13a: a declined own PR and a merged rival both apply — superseded wins --
+# PR #2979's own review round: the two signals are not mutually exclusive.
+# A branch whose own PR was closed unmerged (issue #1162's decline check)
+# might still have had its work land anyway via a same-stem rival that
+# merged (issue #500) — the rival lookup is checked first, so the ref is
+# still released as superseded rather than left alone as merely declined.
+c="$tmp_dir/declined-and-superseded"; mkdir -p "$c"
+: > "$c/refs-td_tsv"
+printf 'agent/declined-and-superseded-16d187652d3f\tsha-both\n' > "$c/refs-agent_tsv"
+echo "$stale" > "$c/date-sha-both"
+compare_fixture "$c" agent/declined-and-superseded-16d187652d3f 2 2026-08-13T21:39:00Z
+echo 1 > "$c/prs-closed-agent_declined-and-superseded-16d187652d3f"
+jq -n '[{head: {ref: "agent/declined-and-superseded-1a87f76d0cd3"},
+         merged_at: "2026-08-13T21:47:49Z",
+         html_url: "https://github.com/x/y/pull/359"}]' > "$c/rivals.json"
+
+out="$(run_sweep "$c")"
+calls="$(cat "$c/calls.log")"
+assert_eq "a branch with both a declined own PR and a merged rival is released as superseded" \
+  '{"action":"released","branch":"agent/declined-and-superseded-16d187652d3f","reason":"superseded","superseded_by":"https://github.com/x/y/pull/359"}' \
+  "$(jq -c 'select(.branch == "agent/declined-and-superseded-16d187652d3f")' <<<"$out")"
+assert_not_contains "and it is never reported merely skipped as declined" \
+  '"action":"skipped"' \
+  "$(jq -c 'select(.branch == "agent/declined-and-superseded-16d187652d3f")' <<<"$out")"
+assert_contains "by deleting the ref" \
+  "api -X DELETE repos/x/y/git/refs/heads/agent/declined-and-superseded-16d187652d3f" "$calls"
+
 # --- Case 14: td-record/ delete-only — a declined filing releases both refs -----
 # TD-PPagop-26082310: a human closed the filing pull request without merging,
 # so the record was declined. Recovering it as a draft would hand back
