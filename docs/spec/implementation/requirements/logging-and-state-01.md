@@ -434,12 +434,14 @@
     metering record carries on the matching `stage-end`, which is what the
     run *actually* used — read off the stage's own stream rather than
     assumed, so the two may disagree. A `stage-end` carries `kill_reason` —
-    `inactivity`, `backstop`, `rate-limit` or `lane-mismatch` when
-    requirement 4e stopped the stage, and `no-open-lane` when requirement
-    4d's own draw left it unlaunched entirely; its absence means the stage
-    ran and ended on its own, well or badly. `exit_code` is 124 for every
-    kill and 1 for the refusal, so neither tells them apart, and they are
-    different findings. A `labels-ensured` carries the `repo`, its `role`,
+    `inactivity`, `backstop`, `rate-limit`, `credits-required` (issue #3034)
+    or `lane-mismatch` when requirement 4e stopped the stage, and
+    `no-open-lane` when requirement 4d's own draw left it unlaunched
+    entirely or `credits-required-standdown` when a model still inside its
+    usage-credit retry-suppression window (issue #3034) was refused before
+    launch; its absence means the stage ran and ended on its own, well or
+    badly. `exit_code` is 124 for every kill and 1 for either refusal, so
+    neither tells them apart, and they are different findings. A `labels-ensured` carries the `repo`, its `role`,
     and the labels `created`, `updated`, `deleted` and `failed` (requirement
     6a) — `updated`/`deleted` are ever non-empty only for a `label_prefix`-named
     label reconciled by `labels_reconcile_role`'s own full CRUD (`target`'s

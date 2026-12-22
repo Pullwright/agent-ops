@@ -1270,6 +1270,8 @@ $node_name
 #                           streak unreadable, no model resolved for the
 #                           tier) or launched one that ended without being
 #                           killed and left nothing usable (no open lane, a
+#                           model still inside its usage-credit
+#                           retry-suppression window (issue #3034), a
 #                           project-settings refusal, a runner that exited
 #                           non-zero on its own, an unparseable result, a
 #                           token re-mint failure) — see
@@ -1278,10 +1280,12 @@ $node_name
 #   `unavailable-killed`    `run_model_stage` actually started the model
 #                           process for this recovery engagement and it was
 #                           killed mid-run — the rate limit this issue exists
-#                           for, or the backstop/watchdog/lane-mismatch caps
-#                           beside it. The one case means the account was
-#                           live enough to spend before being stopped; the
-#                           other means nothing was ever spent. Logged as its
+#                           for, a usage-credit refusal of the model itself
+#                           (issue #3034), or the backstop/watchdog/
+#                           lane-mismatch caps beside it. This bucket means
+#                           the account was live enough to spend before
+#                           being stopped; the no-engage one above means
+#                           nothing was ever spent. Logged as its
 #                           own `approver-restale-unavailable` event, with
 #                           `kill_reason`, `provider` and — for a `rate-limit`
 #                           kill — the `resume_at` this engagement's own

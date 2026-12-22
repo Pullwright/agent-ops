@@ -247,10 +247,15 @@ with the Reviewer's own.
       the one call that can change it (`run_model_stage`, reached from inside
       `run_approver_stage`, resets it to `""` the instant it is invoked), so a
       value still equal to that sentinel once `run_approver_stage` returns
-      proves the model process was never launched at all, and any other value
-      (other than `no-open-lane` or `credits-required-standdown`, both of
-      which `run_model_stage` itself returns before launching one) proves it
-      was launched and then killed. The three-way split replaced a
+      proves the model process was never launched at all, and any other
+      *non-empty* value (other than `no-open-lane` or
+      `credits-required-standdown`, both of which `run_model_stage` itself
+      returns before launching one) proves it was launched and then killed.
+      An empty value is neither, and falls to the no-engage bucket above:
+      `run_model_stage` was reached — which is what emptied it — but either
+      refused before launch without naming a reason (requirement 4k's
+      project- or user-settings refusal) or launched a model that ended
+      without ever being killed. The three-way split replaced a
       single undiagnosable `unavailable` that left #3019's own ten-plus
       hours of identical `approver-unreviewed-engaged` results with no way
       to tell "the recovery mechanism itself cannot run right now" apart
