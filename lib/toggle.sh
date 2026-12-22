@@ -991,10 +991,10 @@ fleet_limit_resume_at() {
 # fleet_limit_resume_at, narrowed to PROVIDER via limit_flag_record_for
 # (lib/limit-detect.sh): empty unless the live flag's own record applies to
 # PROVIDER — it is PROVIDER's own, or it carries no provider at all. The live,
-# fast-path re-check lib/coordinator-phase.sh's own per-item re-check (5d),
-# lib/enabler.sh and lib/refinement.sh each make right before their own
-# stage launches, scoped the same way the main stand-down check is — all
-# three call this with 3 arguments, deliberately leaving LANE unset
+# fast-path re-check lib/coordinator-phase.sh (5d, per item), lib/enabler.sh
+# and lib/refinement.sh each make right before their own stage launches,
+# scoped the same way the main stand-down check is — all three
+# call this with 3 arguments, deliberately leaving LANE unset
 # (issue #2242): a record scoped to one lane of PROVIDER still answers a
 # 3-argument call, so these pre-launch checks stay conservative (idle on
 # any lane of their own provider standing down) rather than needing their own
