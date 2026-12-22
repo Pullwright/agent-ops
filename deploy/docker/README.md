@@ -161,6 +161,60 @@ exported, or explicitly `unset` them first** (e.g. `unset GH_TOKEN` before the
 compose command, or `docker compose up -d` from a fresh shell). This matters
 for any per-node credential rotation, not just initial setup.
 
+### 2b. Resource ceilings on a smaller host
+
+`compose.yaml`'s own `AGENT_OPS_*_MEMORY`/`_CPUS` defaults (see its "Resource
+ceilings (D14)" comment, and the "Resource ceilings" section of
+`.env.example`) are tuned for the 6 GiB WSL2 VM they were measured on,
+running two nodes side by side — a host materially smaller than that, such
+as the ~1.87 GiB / 2 vCPU tier `poetic-1` and `poetic-2` run on, declares
+more memory and CPU across its containers than it physically has.
+`scripts/doctor.sh`'s host-budget check reports this as a `[warn]` when the
+declared sum plus its configured reserve
+(`host_budget_reserved_memory_bytes`/`_cpus`, `config.schema.json`) exceeds
+the host's own totals — not simply whenever
+`budget.mem_headroom_bytes`/`cpu_headroom_nanos`
+(`docs/reference/host-facts-schema.md`) reads negative, since the reserve can
+turn a positive headroom into `over` too.
+
+`deploy/docker/.env.poetic-tier.example` is a ready-to-append override for
+that tier — `cat .env.poetic-tier.example >> .env` after step 2 above, before
+the first `docker compose up -d` — sizing this project's own ten services'
+declared sum at roughly 1.3 GiB and 1.95 CPUs instead of the WSL2
+reference's ~4.25 GiB / 8.0. Read its own header comment before applying
+it: shrinking a ceiling does not shrink what a container actually asks for,
+so watch for exit 137 ([When it misbehaves](#when-it-misbehaves)) afterwards
+and raise whichever service died's own `AGENT_OPS_*_MEMORY` variable —
+`AGENT_OPS_SCHEDULER_MEMORY` if it is the scheduler, but any sidecar's own
+variable in the file if it is the one that died — rather than reverting the
+rest of the file. It also does not, by itself, clear the
+`[warn]` on poetic-1/poetic-2: the check sums every running container the
+host's Docker socket sees, not only this project's, and these two hosts
+also run a sibling Compose project's own containers (the shared-watchtower
+cross-project load agent-ops#1944 documents) that this file cannot shrink —
+see the template's own header comment for the arithmetic, and
+agent-ops#3134 for what is left of the `[warn]` once this file is applied.
+
+The complementary, host-level alternative — setting `memory.high` on the
+scheduler's parent cgroup directly, rather than (or alongside) its
+container-level ceiling — is
+`AGENT_OPS_SCHEDULER_CGROUP_HIGH`/`_MAX`/`_EVENTS`, documented in the same
+"Resource ceilings" section of `.env.example`; `scripts/doctor.sh`'s
+`memory_cgroup_verdict` (`lib/memory.sh`) reports whether a node reads
+`parented`, `unbounded` or `livelocked` against it. That knob governs a
+different failure mode (cgroup throttling, not the host-budget sum above)
+and `AGENT_OPS_MEMORY_CGROUP_ACCEPTED` right below it is how a node records
+a deliberate `unbounded` reading instead of setting a parent ceiling at all
+— the trade-off poetic-1 and poetic-2 both currently make, per
+agent-ops#2861.
+
+**Applying either one is a per-host operator action, not something merging
+a change to this repository does.** Neither file reaches a running node by
+itself — `.env` is host-local and outside this git repository, and even a
+merged `compose.yaml` change only deploys once the node's own reconciler or
+a manual `docker compose up -d` applies it (see [Keeping the compose file
+current](#keeping-the-compose-file-current)).
+
 ### 3. Start it
 
 ```bash
