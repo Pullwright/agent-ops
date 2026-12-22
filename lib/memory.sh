@@ -499,7 +499,7 @@ memory_cgroup_swap_describe() {
   [[ "$max" =~ ^[0-9]+$ ]] || max=0
   [[ "$parent_high" =~ ^[0-9]+$ ]] || parent_high=0
   [[ "$parent_max" =~ ^[0-9]+$ ]] && parent_max_mib=$(( parent_max / 1048576 ))
-  printf 'this container'"'"'s parent cgroup has memory.swap.max left unrestricted, even though its memory.high (%d MiB) and memory.max (%d MiB) already sit safely above this container'"'"'s own %d MiB ceiling — a cgroup held at that ceiling swaps the host rather than being reclaimed or killed, which took 100%% of host swap on a 5.8 GiB VM (agent-ops#1305); holding %d MiB now, re-run scripts/cgroup-parent-setup.sh with a --swap of 0' \
+  printf 'this container'"'"'s parent cgroup has memory.swap.max left unrestricted, even though its memory.high (%d MiB) reclaims before, and its memory.max (%d MiB) sits above, this container'"'"'s own %d MiB ceiling — a cgroup held at that ceiling swaps the host rather than being reclaimed or killed, which took 100%% of host swap on a 5.8 GiB VM (agent-ops#1305); holding %d MiB now, re-run scripts/cgroup-parent-setup.sh with a --swap of 0' \
     $(( parent_high / 1048576 )) "$parent_max_mib" $(( max / 1048576 )) $(( current / 1048576 ))
 }
 

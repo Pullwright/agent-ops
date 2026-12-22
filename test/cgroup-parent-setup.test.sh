@@ -296,6 +296,8 @@ assert_contains "…memory.max too" \
   "AGENT_OPS_SCHEDULER_CGROUP_MAX=$parent_path/memory.max" "$out"
 assert_contains "…and the events file used for the livelock counter" \
   "AGENT_OPS_SCHEDULER_CGROUP_EVENTS=$parent_path/memory.events" "$out"
+assert_contains "…and the swap window read by memory_cgroup_verdict (agent-ops#1322)" \
+  "AGENT_OPS_SCHEDULER_CGROUP_SWAP=$parent_path/memory.swap.max" "$out"
 
 # --- systemd driver: to_ceiling's `max` passthrough, and systemd_ceiling's ---
 # --- max → infinity translation ----------------------------------------------
@@ -347,6 +349,8 @@ assert_contains "…the .env parent line carries no .slice suffix on cgroupfs" \
   "AGENT_OPS_SCHEDULER_CGROUP_PARENT=agentops-4" "$out"
 assert_eq "…and the .env line is never suffixed .slice on cgroupfs" \
   "0" "$( [[ "$out" == *"agentops-4.slice"* ]] && echo 1 || echo 0 )"
+assert_contains "…and the swap window's .env line carries the same derived path" \
+  "AGENT_OPS_SCHEDULER_CGROUP_SWAP=$parent_dir/memory.swap.max" "$out"
 
 # --- cgroupfs driver: to_ceiling's `max` passthrough, unmodified by ----------
 # --- systemd_ceiling (that translation belongs to the systemd case alone) ----
