@@ -474,6 +474,17 @@ the badge's own job is "is anything here worth a human's attention", and a
 provider with one lane down and one running normally answers that no more
 urgently than one with neither frozen at all.
 
+**A lane closed by a spend cap, a balance floor or a stale balance (issue
+#2243) carries no `limit-hit` record at all** — `lane_closure`
+(`lib/limit-detect.sh`) computes it live, every cycle, from each node's own
+config and the fleet's cost ledger, and never logs it as an event. This
+badge, built entirely from `limit_governing_record_for`'s own reading of the
+union and the flag, cannot see such a closure: a provider reported healthy
+here may still have a lane the draw is quietly falling through around for a
+ledger reason this section's own readers never fold. Giving this badge (and
+the dashboard generally) a view of a ledger closure is issue #2245's own
+scope, not this section's.
+
 Each entry carries the raw fields `limit_reset_known`/`limit_describe`
 (`lib/limit-detect.sh`) need — `resume_at`, `class`, `reset_known` (itself
 computed by `limit_reset_known`, which reads the superseded `needs_human` on

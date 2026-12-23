@@ -772,6 +772,79 @@ limit_lane_configured_open() {
   lane_effective_open "$lanes_json" "$lane" "$present_api" "$present_sub"
 }
 
+# _standdown_lane_closure_escalation — issue #2243's immediate owner-page: a
+# lane closed for a cause only the owner can clear — a balance floor, a
+# stale balance, or the provider's own credit exhaustion — pages at once,
+# whether or not its sibling lane is open, rather than waiting on 2.1c's own
+# aged escalation below, which never fires at all unless *every* lane of the
+# provider has no open lane left. Run ahead of 2.1
+# (`_standdown_usage_limit_cooldown`) in `run_standdown_checks`, deliberately:
+# that check exits the cycle outright the moment every lane of
+# `check_provider` is closed, and an exhaustion that closes both lanes at
+# once must still page immediately rather than being silently absorbed into
+# 2.1c's aged mechanism (or, worse, never reaching it at all because the
+# cycle has already exited).
+#
+# Scoped to `check_provider` alone — the Co-Ordinator's own resolved
+# provider — the same deliberate narrowing 2.1 itself takes ("the
+# Implementer... re-check covers their own provider conservatively"): a
+# provider this cycle's Co-Ordinator never resolves to still gets its ledger
+# folded the first time anything of its own calls `lane_closure`
+# (`stage_lane_frozen`, at that stage's own launch), just not proactively
+# here. Never exits the cycle itself — filing an issue is a side effect, not
+# a stand-down — so it always falls through to whatever runs next.
+#
+# De-duplicated by `create_escalation_issue`'s own open-issue guard
+# (`escalation_dedup_match`), keyed on `lane-closure:<provider>/<lane>:
+# <cause>` — stable, not time-stamped like 2.1c's own `since`-keyed ref,
+# because a ledger closure carries no event-log history of when it first
+# began the way a `limit-hit` does: it is a live fact, recomputed fresh every
+# cycle from config and the union, not an accumulating record. One open
+# issue per (provider, lane, cause) is enough to stop re-filing while the
+# owner has not yet acted; once they close it, a closure that recurs later
+# files a fresh one.
+_standdown_lane_closure_escalation() {
+  declare -F lane_closure >/dev/null 2>&1 || return 0
+  [[ -n "${state_repo:-}" ]] || return 0
+  (( DRY_RUN )) && return 0
+  [[ -n "${crash_loop_repo:-}" && -n "${enabler_assignee:-}" ]] || return 0
+  local lc_provider="${MODEL_PROVIDER[${coordinator_model:-}]:-anthropic}" lc_lane lc_closure lc_cause
+  for lc_lane in api subscription; do
+    lc_closure="$(lane_closure "$lc_provider" "$lc_lane" "$state_repo" "${state_dir:-}" "${union_log:-}" 2>/dev/null)" \
+      || continue
+    [[ "$(jq -r '.state // "open"' <<<"${lc_closure:-{\}}" 2>/dev/null)" == "closed" ]] || continue
+    lc_cause="$(jq -r '.cause // ""' <<<"$lc_closure" 2>/dev/null)"
+    case "$lc_cause" in
+      balance-floor|balance-stale|exhausted) ;;
+      *) continue ;;
+    esac
+    local lc_item="lane-closure:${lc_provider}/${lc_lane}:${lc_cause}"
+    local lc_body="$cycle_dir/lane-closure-${lc_lane}-${lc_cause}.md"
+    # shellcheck disable=SC2016  # the backticks are the issue body's Markdown, not expansions
+    {
+      printf '## %s/%s is closed (%s) and needs an owner act to clear\n\n' "$lc_provider" "$lc_lane" "$lc_cause"
+      case "$lc_cause" in
+        balance-floor)
+          printf 'The estimated remaining balance (the declared `balance_usd` minus the lane'\''s own spend since `balance_as_of`) has reached `balance_floor_usd`. It clears only when the operator restates the balance — a config change, or `agent-cycle.sh --mix %s.balance_usd=<n>`.\n\n' "$lc_lane" ;;
+        balance-stale)
+          printf 'The declared balance is older than `analytics_retained_days` lets this node trust, so the lane closed rather than compute a remaining figure that might understate real spend. Restating the balance (a config change, or `agent-cycle.sh --mix %s.balance_usd=<n>`) clears it.\n\n' "$lc_lane" ;;
+        exhausted)
+          printf 'The provider refused a request against this lane for lack of credit. It clears on its own the moment a probe (requirement 2.1b) sees the account answer again — a top-up is what makes that happen.\n\n' ;;
+      esac
+      printf '```json\n%s\n```\n\n' "$lc_closure"
+      printf -- '---\nItem: `%s` · raised by the Script · cycle `%s` · node `%s`\n' "$lc_item" "${cycle_id:-}" "${node_name:-}"
+    } > "$lc_body"
+    if lc_created="$(create_escalation_issue "$crash_loop_repo" "$lc_item" "$enabler_escalation_label" \
+         "Credit mix: ${lc_provider}/${lc_lane} is closed (${lc_cause}) and needs an owner act to clear" "$lc_body")" \
+       && [[ -n "$lc_created" ]]; then
+      log_event "lane-closure-escalated" "$(jq -nc --arg p "$lc_provider" --arg l "$lc_lane" --arg c "$lc_cause" \
+        --argjson n "${lc_created%%$'\t'*}" --arg u "${lc_created#*$'\t'}" \
+        '{provider: $p, lane: $l, cause: $c, issue_number: $n, issue_url: $u}')"
+    fi
+  done
+  return 0
+}
+
 _standdown_usage_limit_cooldown() {
 # 2.1 Usage-limit cooldown, scoped to the (provider, lane) that hit it (issue
 # #2135, scoped one level finer to the lane by issue #2242): every node
@@ -1904,6 +1977,7 @@ run_standdown_checks() {
   _standdown_cgroup_memory_throttle
   _standdown_host_budget
   _standdown_model_credential_check
+  _standdown_lane_closure_escalation
   _standdown_usage_limit_cooldown
   _standdown_claim_gc
   _standdown_orphan_branch_sweep

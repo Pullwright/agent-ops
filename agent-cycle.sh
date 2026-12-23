@@ -1183,6 +1183,15 @@ disable_default_ttl_hours="$(cfg '.disable_default_ttl')"
 # person who set one does not need to be paged about their own decision.
 limit_escalate_after_hours="$(cfg '.limit_escalate_after_hours')"
 [[ "$limit_escalate_after_hours" =~ ^[0-9]+$ ]] || limit_escalate_after_hours=24
+# How long a credit-mix lane's own declared `balance_usd`/`balance_as_of` may
+# be trusted before `lane_closure` (lib/limit-detect.sh, issue #2243) closes
+# the lane as `balance-stale` rather than compute a remaining figure the
+# union can no longer fully account the spend behind — requirement 2.6d's own
+# retention policy, read here as its first actual enforcement (narrowly, for
+# this one purpose; `log.jsonl`/`review-log.jsonl` pruning remains unenforced
+# by this key). 0 (the default) means trust a declared balance indefinitely.
+analytics_retained_days="$(cfg '.analytics_retained_days')"
+[[ "$analytics_retained_days" =~ ^[0-9]+$ ]] || analytics_retained_days=0
 # How long to wait before retrying a model the account has refused with a
 # credits-required error before trying it again (issue #3034) — read by
 # `credit_refusal_should_skip` (lib/credit-refusal.sh) on every stage launch.
