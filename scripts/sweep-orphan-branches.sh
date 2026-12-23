@@ -99,11 +99,13 @@
 # Fail-closed everywhere: any answer this script cannot get (a PR list that
 # errors, a registry read that fails with anything but 404, an undatable tip)
 # skips that branch with a `warning` action rather than touching it, and the
-# rival-branch check specifically falls back to filing the recovery draft, as
-# if the check had never run, on any unreadable or ambiguous answer. Two nodes
-# sweeping at once is safe by the same shape claim.sh relies on: GitHub
-# rejects a second open PR for the same head, and a second ref delete is a
-# no-op.
+# rival-branch check specifically falls through to the generic declined-close
+# check below — and, failing that, the recovery draft — as if the check had
+# never run, on any unreadable or ambiguous answer; a declined-close finding
+# still leaves the ref untouched (`action: "skipped"`) rather than filing a
+# draft. Two nodes sweeping at once is safe by the same shape claim.sh relies
+# on: GitHub rejects a second open PR for the same head, and a second ref
+# delete is a no-op.
 #
 # Output: one JSON object per action on stdout —
 #   {"action":"recovered","branch":…,"pr_url":…,"ahead_by":…}
