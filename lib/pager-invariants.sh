@@ -2267,9 +2267,14 @@ pager_remedy_approver_liveness_stale() {
         union_log_file="${PAGER_REMEDY_UNION_LOG_FILE:-}" log_file="${PAGER_REMEDY_LOG_FILE:-}" \
         node="${PAGER_REMEDY_NODE:-}" cycle="${PAGER_REMEDY_CYCLE:-}"
   [[ -n "$log_file" ]] || { printf 'no PAGER_REMEDY_LOG_FILE — nothing to enqueue'; return 1; }
-  local hits repo number url head last engaged=0
+  local hits repo number url head engaged=0
   hits="$(_pager_approver_liveness_stale_candidates "$repos_json" "$pr_label" "$days" "$union_log_file")"
-  while IFS=$'\t' read -r repo number url head last; do
+  # The fifth field (the stale last-touch timestamp) is evidence for the
+  # eval function's own verdict, not something this remedy needs — read and
+  # discarded along with anything else a future field would add, the same
+  # "ignore the rest" `read` already does for any line with more fields than
+  # names.
+  while IFS=$'\t' read -r repo number url head _; do
     [[ -n "$url" ]] || continue
     pager_log_event "$log_file" "$node" "$cycle" "approver-unreviewed-engaged" \
       "$(jq -nc --arg u "$url" --arg r "$repo" --arg h "$head" \

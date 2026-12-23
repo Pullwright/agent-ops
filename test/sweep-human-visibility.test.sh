@@ -60,15 +60,29 @@ assert_contains() {
 
 # --- The config the sweep reads --------------------------------------------------
 config="$tmp_dir/config.json"
-write_config() {  # <enabler_assignee> <human_nudge_idle_hours> [<merge_queue_dequeue_notice_max_age_hours>]
+# write_config <enabler_assignee> <human_nudge_idle_hours>
+#              [<merge_queue_dequeue_notice_max_age_hours>]
+#              [<human_review_escalate_after_hours>]
+# The fourth parameter defaults to an effectively-infinite window
+# (issue #3138 rule 4) rather than the schema's own 48h default: every
+# fixture's own `review()` helper (below) stamps a fixed 2026-08-03 date
+# regardless of when the suite actually runs, which read against the real
+# clock `_sweep_human_review_escalate` uses is already months stale — every
+# existing self-heal assertion below would otherwise also exercise (and, with
+# no `gh issue list`/`issue create` stubbing for it, warn about) the
+# escalation path it was never written to cover. The escalation's own tests,
+# further down, pass this explicitly instead.
+write_config() {
+  local escalate_after="${4:-87600}"
   if [[ -n "${3:-}" ]]; then
-    jq -n --arg a "$1" --argjson h "$2" --argjson d "$3" \
+    jq -n --arg a "$1" --argjson h "$2" --argjson d "$3" --argjson e "$escalate_after" \
       '{pr_label: "autonomous-agent", enabler_assignee: $a, human_nudge_idle_hours: $h,
-        merge_queue_dequeue_notice_max_age_hours: $d}' \
+        merge_queue_dequeue_notice_max_age_hours: $d, human_review_escalate_after_hours: $e}' \
       > "$config"
   else
-    jq -n --arg a "$1" --argjson h "$2" \
-      '{pr_label: "autonomous-agent", enabler_assignee: $a, human_nudge_idle_hours: $h}' \
+    jq -n --arg a "$1" --argjson h "$2" --argjson e "$escalate_after" \
+      '{pr_label: "autonomous-agent", enabler_assignee: $a, human_nudge_idle_hours: $h,
+        human_review_escalate_after_hours: $e}' \
       > "$config"
   fi
 }
@@ -154,6 +168,41 @@ if [[ "$1 $2" == "pr view" ]]; then
   fi
   [[ -f "$d/view-fail" ]] && exit 1
   cat "$d/idle-view.json"
+  exit 0
+fi
+
+if [[ "$1 $2" == "issue list" ]]; then
+  # Issue #3138 rule 4's own escalation filer: `escalation_issue_lookup`
+  # (lib/escalation-lookup.sh) calls this twice per lookup (label-scoped,
+  # then a label-less fallback only read when the first comes back empty) —
+  # served from $d/issue-list-open.json / $d/issue-list-closed.json, keyed
+  # on the caller's own `--state`, each defaulting to `[]` (no matching
+  # issue at all), which is every existing self-heal test's own case.
+  [[ -f "$d/issue-list-fail" ]] && exit 1
+  state="open"
+  prev=""
+  for a in "$@"; do
+    [[ "$prev" == "--state" ]] && state="$a"
+    prev="$a"
+  done
+  cat "$d/issue-list-$state.json" 2>/dev/null || printf '[]'
+  exit 0
+fi
+
+if [[ "$1 $2" == "issue create" ]]; then
+  [[ -f "$d/issue-create-fail" ]] && exit 1
+  n="$(cat "$d/issue-create-n" 2>/dev/null || echo 0)"; n=$(( n + 1 )); printf '%s' "$n" > "$d/issue-create-n"
+  printf '%s\n' "$*" >> "$d/issue-creates"
+  # The body travels as `--body-file <tmp path>`, never inline — append its
+  # own content too, so a test asserting on what the escalation actually
+  # says (the item ref, a prior issue's url) has something to grep.
+  body_file="" prev=""
+  for a in "$@"; do
+    [[ "$prev" == "--body-file" ]] && body_file="$a"
+    prev="$a"
+  done
+  [[ -n "$body_file" ]] && cat "$body_file" >> "$d/issue-creates"
+  printf 'https://github.com/o/r/issues/9%s\n' "$n"
   exit 0
 fi
 
@@ -410,7 +459,9 @@ reset_stub() {
   rm -f "$tmp_dir/api-fail" "$tmp_dir/api-fail-msg" "$tmp_dir/api-fail-pending" \
         "$tmp_dir/post-fail" "$tmp_dir/list-fail" \
         "$tmp_dir/view-fail" "$tmp_dir/comment-fail" "$tmp_dir/pages" "$tmp_dir/mq-fail" \
-        "$tmp_dir/hq-calls"
+        "$tmp_dir/hq-calls" \
+        "$tmp_dir/issue-list-fail" "$tmp_dir/issue-list-open.json" "$tmp_dir/issue-list-closed.json" \
+        "$tmp_dir/issue-create-fail" "$tmp_dir/issue-create-n" "$tmp_dir/issue-creates"
   set_merge_queue false
   idle_view "" "" "" "" no
 }
@@ -519,6 +570,77 @@ set_issue_comments "$(issue_comment "2020-01-01T00:00:00Z" "$implementer_reply")
 idle_view CHANGES_REQUESTED MERGEABLE yes "2020-01-01T00:00:00Z" no
 out="$(run_sweep)"
 assert_eq "a reply predating the blocking review does not self-heal" "" "$out"
+
+# --- Issue #3138 rule 4: the escalation past human_review_escalate_after_hours
+# `review()`'s own fixed 2026-08-03 timestamp (above) reads as months old
+# against the real clock `_sweep_human_review_escalate` uses — the same
+# "already stale against a fixed fixture date" shape `write_config`'s own
+# header note explains, deliberately reused here rather than built fresh.
+write_config warwickallen 24 "" 1
+reset_stub
+set_reviews "$(review Warwick-Allen CHANGES_REQUESTED)"
+set_issue_comments "$(issue_comment "2026-08-03T10:05:00Z" "$implementer_reply")"
+idle_view CHANGES_REQUESTED MERGEABLE yes "2020-01-01T00:00:00Z" no
+out="$(run_sweep)"
+assert_eq "an answered round whose review is older than the threshold also escalates" \
+  "$(printf 'human-review-escalated\nhuman-review-requested')" \
+  "$(jq -r '.action' <<<"$out" | sort)"
+assert_eq "  ... naming the filed issue's own number" "91" \
+  "$(jq -r 'select(.action == "human-review-escalated") | .issue_number' <<<"$out")"
+assert_eq "  ... and url" "https://github.com/o/r/issues/91" \
+  "$(jq -r 'select(.action == "human-review-escalated") | .issue_url' <<<"$out")"
+assert_eq "  ... filing exactly one issue" "1" "$(cat "$tmp_dir/issue-create-n" 2>/dev/null || echo 0)"
+assert_contains "  ... naming the item ref in the body" "pr-1-human-changes-requested" \
+  "$(cat "$tmp_dir/issue-creates")"
+
+# An already-open matching escalation is never duplicated. `pending` is
+# cleared first — test 1 just POSTed it, so without this the re-request
+# half reads back as `already` (silently no-op) rather than `requested`,
+# which is a fact about this fixture reusing the same stub state across
+# calls, not something this case means to exercise.
+rm -f "$tmp_dir/issue-creates" "$tmp_dir/issue-create-n"
+: > "$tmp_dir/pending"
+# shellcheck disable=SC2016  # the backtick is literal Markdown in the fixture body, not command substitution
+printf '[{"number":91,"url":"https://github.com/o/r/issues/91","body":"Item: `pr-1-human-changes-requested`"}]' \
+  > "$tmp_dir/issue-list-open.json"
+out="$(run_sweep)"
+assert_eq "an already-open matching escalation is not re-filed" "human-review-requested" \
+  "$(jq -r '.action' <<<"$out")"
+assert_eq "  ... no fresh issue created" "0" "$(cat "$tmp_dir/issue-create-n" 2>/dev/null || echo 0)"
+rm -f "$tmp_dir/issue-list-open.json"
+
+# A closed match within the refile window, with no human-review-escalated
+# event logged since the close, still owes its one immediate re-escalation
+# (the identical requirement 8c re-filing guard approver_escalate applies).
+rm -f "$tmp_dir/issue-creates" "$tmp_dir/issue-create-n"
+: > "$tmp_dir/pending"
+closed_recent="$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+# shellcheck disable=SC2016  # the backtick is literal Markdown in the fixture body, not command substitution
+printf '[{"number":80,"url":"https://github.com/o/r/issues/80","body":"Item: `pr-1-human-changes-requested`","closedAt":"%s"}]' \
+  "$closed_recent" > "$tmp_dir/issue-list-closed.json"
+out="$(run_sweep)"
+assert_eq "a recent close with the owed re-escalation unspent still files" \
+  "$(printf 'human-review-escalated\nhuman-review-requested')" \
+  "$(jq -r '.action' <<<"$out" | sort)"
+assert_contains "  ... naming the prior issue" "https://github.com/o/r/issues/80" \
+  "$(cat "$tmp_dir/issue-creates")"
+
+# The same close, but this round's own owed re-escalation was already spent
+# (a human-review-escalated event for this pull request logged at or after
+# the close): suppressed under the ordinary refile window.
+jq -nc --arg u "$URL" --arg t "$closed_recent" \
+  '{ts: $t, event: "human-review-escalated", pr_url: $u, issue_number: 80,
+    issue_url: "https://github.com/o/r/issues/80"}' > "$tmp_dir/union-log.jsonl"
+rm -f "$tmp_dir/issue-creates" "$tmp_dir/issue-create-n"
+: > "$tmp_dir/pending"
+out="$(run_sweep)"
+assert_eq "the owed re-escalation, once already spent, is suppressed" "human-review-requested" \
+  "$(jq -r '.action' <<<"$out")"
+assert_eq "  ... no fresh issue created" "0" "$(cat "$tmp_dir/issue-create-n" 2>/dev/null || echo 0)"
+rm -f "$tmp_dir/issue-list-closed.json"
+: > "$tmp_dir/union-log.jsonl"
+
+write_config warwickallen 24
 
 # An unmarked comment — a human chiming in, or an unrelated bot — never counts.
 reset_stub

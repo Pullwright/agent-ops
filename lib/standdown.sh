@@ -1458,7 +1458,12 @@ _standdown_human_visibility_sweep() {
 # guarantee requirement 38a keeps at the moment of handoff: every open, ready
 # pull request this system raised gets a live review request whether or not
 # any stage touched it this cycle, and an approved, mergeable, green one idle
-# past `human_nudge_idle_hours` gets one nudge comment. Fleet-wide like the
+# past `human_nudge_idle_hours` gets one nudge comment. An answered, green
+# round whose human `CHANGES_REQUESTED` review is still standing past
+# `human_review_escalate_after_hours` files one escalation too (issue #3138
+# rule 4, logged as `human-review-escalated`) — the sweep's own
+# cycle-to-cycle re-request (above) is necessary but was not sufficient
+# (agent-ops#2975/#3088). Fleet-wide like the
 # sweeps above and for the same reason — a review request or a comment either
 # lands or it does not, so two nodes sweeping at once cost nothing but a
 # redundant read. Skipped on --dry-run: the sweep requests reviews and posts
@@ -1488,6 +1493,8 @@ if ! (( DRY_RUN )); then
       [[ -n "$sweep_action" ]] || continue
       case "$(jq -r '.action // ""' <<<"$sweep_action" 2>/dev/null || true)" in
         human-review-requested) log_event "human-review-requested" \
+          "$(jq -c --arg r "$sweep_slug" '{repo: $r} + del(.action)' <<<"$sweep_action")" ;;
+        human-review-escalated) log_event "human-review-escalated" \
           "$(jq -c --arg r "$sweep_slug" '{repo: $r} + del(.action)' <<<"$sweep_action")" ;;
         nudged) log_event "human-nudged" "$(jq -c --arg r "$sweep_slug" \
           '{repo: $r} + del(.action)' <<<"$sweep_action")" ;;

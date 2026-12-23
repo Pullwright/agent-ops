@@ -794,7 +794,16 @@
     `_handoff_pr_approved` gate holds it off regardless, since the same
     reviews fixture is still `CHANGES_REQUESTED`); a reply
     predating the blocking review, or one carrying no marker at all, does not
-    self-heal it; a round this cannot read (`handoff_round_answered`
+    self-heal it; issue #3138 rule 4's own escalation, against a fixture
+    whose fixed review date reads as months old by construction: an answered,
+    green round whose standing review is past `human_review_escalate_after_
+    hours` both re-requests and files one escalation (naming the item ref
+    `pr-<n>-human-changes-requested` in the body), an already-open matching
+    escalation is never duplicated, a closed match within `escalation_refile_
+    after_hours` with no `human-review-escalated` event logged since the
+    close still owes and files its one immediate re-escalation (naming the
+    prior issue), and that same owed re-escalation, once a matching event is
+    on the union log at or after the close, is suppressed; a round this cannot read (`handoff_round_answered`
     returning `unknown`) is a `warning`, never a guessed request; a listing
     the stub splits across two pages — the shape `--paginate` produces — still
     self-heals when answered and is still silent when unanswered, which is
