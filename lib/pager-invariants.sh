@@ -293,8 +293,37 @@
 #                           alongside on the ordinary hysteresis terms every
 #                           pipeline-act remedy files under, is never the
 #                           only place this is visible.
+#   approver-liveness-stale issue #3138 rule 5: a ready, non-draft, pr_label
+#                           pull request whose own most recent Approver
+#                           engagement (approver-verdict,
+#                           approver-unreviewed-engaged or
+#                           approver-restale-unposted-engaged, for its own
+#                           pr_url) is older than
+#                           approver_liveness_stale_days, *while* at least
+#                           one of those same event types has landed for a
+#                           *different* pr_url inside that same window —
+#                           proof the Approver mechanism is alive, so this
+#                           pull request's own staleness is not merely "the
+#                           whole fleet is down" (already this invariant's
+#                           own reason never to fire: no proof of liveness
+#                           elsewhere, no page). Complementary to
+#                           pr-unreviewed immediately above, never
+#                           overlapping with it: a pull request with no
+#                           engagement at all is pr-unreviewed's own #1081
+#                           signature, not this one, which requires a prior
+#                           touch to have gone stale. Caught (replayed):
+#                           agent-ops#3137/#3034's own six pull requests
+#                           (#2979, #2980, #2981, #2982, #2985, #3016),
+#                           stuck re-escalating every cycle on
+#                           `first_engaged_at` from 2026-11-19 while
+#                           pr-unreviewed's own old `approver-unreviewed-
+#                           engaged` event kept it from ever firing.
+#                           pipeline-act: the remedy logs the same
+#                           synthetic approver-unreviewed-engaged event
+#                           pr-unreviewed's own remedy does, restarting the
+#                           per-pull-request clock the ordinary sweep reads.
 #
-# All three read the union log and the forge alone — never a clone, never a
+# All four read the union log and the forge alone — never a clone, never a
 # host — on the compatibility the issue's own acceptance names for the
 # orchestrated-container target.
 #
@@ -2134,6 +2163,122 @@ pager_remedy_pr_unreviewed() {
   printf 'enqueued %d ready pull request(s) into requirement 46'\''s own retry/escalate memory (approver-unreviewed-engaged, result: unavailable-no-engage)' "$engaged"
 }
 
+# --- Issue #3138 rule 5: approver-liveness-stale -----------------------------
+
+# _pager_approver_liveness_stale_candidates REPOS_JSON PR_LABEL STALE_DAYS
+#                                            UNION_LOG_FILE -> "<repo>\t
+# <number>\t<url>\t<last_touch_ts>" lines, one per ready, non-draft, PR_LABEL
+# pull request whose own most recent Approver engagement is older than
+# STALE_DAYS, *while* some other pull request's own engagement landed inside
+# that same window — the liveness proof this invariant exists to require
+# (see the module header above for why). "Most recent Approver engagement"
+# is the latest of `approver-verdict`, `approver-unreviewed-engaged` or
+# `approver-restale-unposted-engaged` logged anywhere in UNION_LOG_FILE for
+# the pull request's own `pr_url`; a pull request with none at all is
+# pr-unreviewed's own candidate, not this one (`select($last != ""`) below),
+# so the two invariants never double-fire on the same silence. Never fires
+# at all when nothing shows Approver activity inside the window for *any*
+# pull request — the recoverable reading of "the whole mechanism looks dark"
+# is "say nothing new", since every other invariant already owns that
+# broader class (a credits refusal, a node gone stale); this one exists
+# only for the pull request a demonstrably live Approver still missed.
+_pager_approver_liveness_stale_candidates() {
+  local repos_json="$1" pr_label="$2" stale_days="$3" union_log_file="$4"
+  [[ -n "$repos_json" && -n "$pr_label" ]] || return 0
+  [[ -f "$union_log_file" ]] || return 0
+  if [[ ! "$stale_days" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v d="$stale_days" 'BEGIN{exit !(d>0)}' 2>/dev/null; then
+    pager_log_event "${PAGER_REMEDY_LOG_FILE:-}" "${PAGER_REMEDY_NODE:-}" "${PAGER_REMEDY_CYCLE:-}" "warning" \
+      "$(jq -nc --arg k "pager_approver_liveness_stale_days" --arg v "$stale_days" \
+        --arg fn "_pager_approver_liveness_stale_candidates" \
+        --arg d "schema-illegal or non-positive pager_approver_liveness_stale_days=$stale_days in _pager_approver_liveness_stale_candidates — the approver-liveness-stale pager invariant is skipped this evaluation" \
+        '{detail: $d, key: $k, value: $v, fn: $fn}')"
+    return 0
+  fi
+  local raw stale_cutoff last_touch recent_activity
+  raw="$(_pager_ready_pr_candidates "$repos_json" "$pr_label" 0 "pager_approver_liveness_stale_days")"
+  [[ -n "$raw" ]] || return 0
+  stale_cutoff="$(jq -n -r --arg d "$stale_days" \
+    '(now - ($d|tonumber)*86400) | strftime("%Y-%m-%dT%H:%M:%SZ")' 2>/dev/null || true)"
+  [[ -n "$stale_cutoff" ]] || return 0
+  last_touch="$(jq -c -R -n '
+    [ inputs | select(length > 0) | (fromjson? // empty)
+      | select(.event == "approver-verdict" or .event == "approver-unreviewed-engaged"
+               or .event == "approver-restale-unposted-engaged")
+      | select((.pr_url // "") != "" and (.ts // "") != "")
+      | {pr_url: .pr_url, ts} ]
+    | group_by(.pr_url) | map({pr_url: .[0].pr_url, last_ts: (map(.ts) | max)})
+  ' < "$union_log_file" 2>/dev/null)"
+  [[ -n "$last_touch" ]] || last_touch='[]'
+  recent_activity="$(jq -r --arg c "$stale_cutoff" '[.[] | select(.last_ts >= $c)] | length' \
+    <<<"$last_touch" 2>/dev/null || echo 0)"
+  [[ "$recent_activity" =~ ^[0-9]+$ ]] && (( recent_activity > 0 )) || return 0
+  jq -R -r --argjson touch "$last_touch" --arg cutoff "$stale_cutoff" '
+    (split("\t")) as $f
+    | select(($f | length) == 4)
+    | ($f[2]) as $url
+    | (($touch | map(select(.pr_url == $url)) | first | .last_ts) // "") as $last
+    | select($last != "" and $last < $cutoff)
+    | [$f[0], $f[1], $f[2], $f[3], $last] | @tsv
+  ' <<<"$raw" 2>/dev/null
+}
+
+# pager_eval_approver_liveness_stale FLEET_NODES_JSON UNION_LOG_FILE
+# Issue #3138 rule 5: fires when at least one ready, non-draft,
+# PAGER_EVAL_PR_LABEL pull request's own most recent Approver engagement is
+# older than PAGER_EVAL_APPROVER_LIVENESS_STALE_DAYS while the Approver
+# demonstrably engaged some *other* pull request inside that same window —
+# the gap neither requirement 46's own escalation clocks (rule 1/3's own
+# fix, lib/approver.sh) nor pr-unreviewed above would catch on their own:
+# a stuck pull request re-escalating every cycle on a frozen first-
+# engagement timestamp still carries an old approver-unreviewed-engaged
+# event, which is exactly what kept pr-unreviewed from ever firing for
+# agent-ops#3137/#3034's own six (#2979, #2980, #2981, #2982, #2985,
+# #3016) between 2026-12-06 (the credits outage's own fix, #3036) and
+# 2026-12-19 (a human sweep's own by-hand release).
+pager_eval_approver_liveness_stale() {
+  local _fleet_nodes_json="$1" union_log_file="$2"
+  local repos_json="${PAGER_EVAL_REPOS_JSON:-}" pr_label="${PAGER_EVAL_PR_LABEL:-}" \
+        days="${PAGER_EVAL_APPROVER_LIVENESS_STALE_DAYS:-}"
+  local hits
+  hits="$(_pager_approver_liveness_stale_candidates "$repos_json" "$pr_label" "$days" "$union_log_file")"
+  [[ -n "$hits" ]] || { printf '{"firing":false}'; return 0; }
+  jq -Rsc '
+    (split("\n") | map(select(length > 0) | split("\t")) | map({repo: .[0], number: .[1], last: .[4]})) as $rows
+    | {firing: true, nodes: [],
+       evidence: ("\($rows | length) ready pull request(s) with no Approver engagement for the configured window while the Approver engaged other targets in it (issue #3138 rule 5): "
+         + ($rows | map("\(.repo)#\(.number) (last touched \(.last))") | join(", ")))}
+  ' <<<"$hits" 2>/dev/null || printf '{"firing":false}'
+}
+
+# pager_remedy_approver_liveness_stale KEY EVIDENCE
+# Pipeline act: the identical remedy pr-unreviewed's own `pager_remedy_pr_
+# unreviewed` applies — re-derive the same candidates and log a synthetic
+# `approver-unreviewed-engaged` event (`result: "unavailable-no-engage"`)
+# for each, restarting the per-pull-request clock
+# `approver_unreviewed_prior_engagement`/`approver_unreviewed_verdict_prior_
+# engagement` read. The ordinary sweep (any node, its own next cycle) then
+# either posts a real review or, once a verdict-reaching engagement of its
+# own ages past `approver_restale_escalate_after_hours` (rule 1), escalates
+# for real — this never escalates or posts anything itself.
+pager_remedy_approver_liveness_stale() {
+  local _key="$1" _evidence="$2"
+  local repos_json="${PAGER_EVAL_REPOS_JSON:-}" pr_label="${PAGER_EVAL_PR_LABEL:-}" \
+        days="${PAGER_EVAL_APPROVER_LIVENESS_STALE_DAYS:-}" \
+        union_log_file="${PAGER_REMEDY_UNION_LOG_FILE:-}" log_file="${PAGER_REMEDY_LOG_FILE:-}" \
+        node="${PAGER_REMEDY_NODE:-}" cycle="${PAGER_REMEDY_CYCLE:-}"
+  [[ -n "$log_file" ]] || { printf 'no PAGER_REMEDY_LOG_FILE — nothing to enqueue'; return 1; }
+  local hits repo number url head last engaged=0
+  hits="$(_pager_approver_liveness_stale_candidates "$repos_json" "$pr_label" "$days" "$union_log_file")"
+  while IFS=$'\t' read -r repo number url head last; do
+    [[ -n "$url" ]] || continue
+    pager_log_event "$log_file" "$node" "$cycle" "approver-unreviewed-engaged" \
+      "$(jq -nc --arg u "$url" --arg r "$repo" --arg h "$head" \
+        '{pr_url: $u, repo: $r, head: $h, result: "unavailable-no-engage"}')"
+    engaged=$(( engaged + 1 ))
+  done <<<"$hits"
+  printf 'enqueued %d stale pull request(s) into requirement 46'\''s own retry/escalate memory (approver-unreviewed-engaged, result: unavailable-no-engage)' "$engaged"
+}
+
 # --- agent-ops#1641/#1647: void-extract retirement --------------------------
 
 # pager_eval_void_extract_nearing_arg_max_cap FLEET_NODES_JSON UNION_LOG_FILE
@@ -2407,6 +2552,12 @@ pager_register_builtin_invariants() {
   pager_register pr-unreviewed pager_eval_pr_unreviewed \
     pipeline-act pager_remedy_pr_unreviewed
   pager_declare_events pr-unreviewed approver-verdict approver-unreviewed-engaged warning
+  # Issue #3138 rule 5: approver-liveness-stale, complementary to
+  # pr-unreviewed immediately above — see both invariants' own headers.
+  pager_register approver-liveness-stale pager_eval_approver_liveness_stale \
+    pipeline-act pager_remedy_approver_liveness_stale
+  pager_declare_events approver-liveness-stale approver-verdict approver-unreviewed-engaged \
+    approver-restale-unposted-engaged
   pager_register void-extract-nearing-arg-max-cap pager_eval_void_extract_nearing_arg_max_cap \
     owner-only \
     "The void extract is nearing or past the 131072-byte MAX_ARG_STRLEN cap even after this cycle's own retirement ran (requirement 34n) — the shape of fault that took the whole fleet offline on 2026-08-12. agent-ops#1641's own audit confirmed the retirement wiring itself is sound (test/void-retire-wiring.test.sh, test/cycle-state.test.sh both green): this is an accrual-vs-retirement-rate problem, not a wiring one, so the remaining choice is between two options with different operator-visible effects: (a) lowering void_retire_after_days, which shortens how long a retired-but-still-referenced id stays covered by dedup against being re-voided; or (b) raising this warning's own byte safety margin, which only changes when the warning fires, not retention. Decide between them; do not pick one by default. Re-check requirements 34k/34n and retire_void_items (lib/cycle-state.sh) directly if the audit's conclusion no longer holds by the time this pages."

@@ -1334,6 +1334,19 @@
         }
       }
     },
+    "pager_approver_liveness_stale_days": {
+      "description": "Days. How long a ready, non-draft, pr_label pull request may go with no Approver engagement (approver-verdict, approver-unreviewed-engaged or approver-restale-unposted-engaged for its own pr_url) while the Approver demonstrably engaged some other pull request in that same window, before the dashboard's approver-liveness-stale pager invariant (issue #3138 rule 5) fires. Complementary to pr-unreviewed, which only fires on a pull request the Approver has never once touched at all; this one is for the pull request whose own stranding a live Approver mechanism still missed. 0 (or an unset/non-numeric value) disables this invariant.",
+      "type": "number",
+      "minimum": 0,
+      "default": 3,
+      "x-docs": {
+        "readme": "Days. How long a ready pull request may carry no Approver engagement while the Approver demonstrably engaged some other pull request in that window before the dashboard's `approver-liveness-stale` pager invariant fires — the liveness check for a pull request a live Approver mechanism still missed, not merely one it has never touched at all (that's `pr-unreviewed`). `0` disables this invariant.",
+        "spec": "`approver-liveness-stale`'s own threshold (issue #3138 rule 5): the days, within which some other pull request's own Approver engagement must have landed, that a given pull request's own most recent Approver engagement may age before this invariant fires. `0` disables it.",
+        "value": {
+          "spec": "3 days"
+        }
+      }
+    },
     "pager_void_retirement_stall_hours": {
       "description": "Hours lib/pager-invariants.sh's `void-retirement-stalled` invariant (agent-ops#3047) tolerates no `void-retired` event being logged fleet-wide while the void extract's own size warning (`void-extract-nearing-arg-max-cap`) is active in the same trailing 24h, before firing — distinct from that size invariant, which watches the symptom alone and cannot tell a retirement sweep merely losing the accrual race from one that has stopped dead. 0 (or an unset/non-numeric value) disables this invariant.",
       "type": "number",

@@ -870,11 +870,47 @@
       remedy text, performed by the sweep this remedy hands the baton to
       rather than reimplemented here.
 
-    Configuration for the three: `pager_landing_armed_within_days` (default
-    7 days) is new; `landing-refused-unknown` reads no new configuration of
-    its own (fixed constants only); `pr-unreviewed` reuses `pr_label` and
-    `approver_unreviewed_engage_after_hours`, needing no key of their own.
-    All three read the union log and the forge alone — never a clone, never a
+    - **`approver-liveness-stale`** (pipeline-act, issue #3138 rule 5).
+      Fires when at least one ready, non-draft, `pr_label` pull request's own
+      most recent Approver engagement — the latest of `approver-verdict`,
+      `approver-unreviewed-engaged` or `approver-restale-unposted-engaged`
+      logged anywhere for its own `pr_url` — is older than
+      `pager_approver_liveness_stale_days`, *while* one of those same event
+      types has landed for a *different* pull request's own `pr_url` inside
+      that same window: proof the Approver mechanism itself is alive, so this
+      pull request's own staleness is not merely the whole fleet looking
+      dark (a credits refusal, a stale node — every other invariant's own
+      class already), which is also why this one never fires at all when no
+      pull request shows any Approver activity in the window. Complementary
+      to `pr-unreviewed` immediately above, never overlapping with it: a
+      pull request with no matching event at all is `pr-unreviewed`'s own
+      candidate (the #1081 signature), never this one, which requires a
+      prior touch to have gone stale (`select($last != ""` in
+      `_pager_approver_liveness_stale_candidates`, `lib/pager-invariants.sh`).
+      Caught, replayed against the fleet log: agent-ops#3137/#3034's own six
+      pull requests (#2979, #2980, #2981, #2982, #2985, #3016), each left
+      re-escalating every cycle on a frozen `first_engaged_at` from
+      2026-11-19 by the bug requirement 46's own rule-1 fix (above) closes,
+      and which kept `pr-unreviewed` from ever firing for them because each
+      still carried an old `approver-unreviewed-engaged` event. A `pager_
+      approver_liveness_stale_days` that fails the same numeric-format guard
+      `_pager_pr_unreviewed_candidates` applies logs its own `warning`
+      (naming the key, the raw value and the failing function) and never
+      fires, the identical contract. The pipeline-act remedy logs the
+      identical synthetic `approver-unreviewed-engaged` event (`result:
+      "unavailable-no-engage"`, carrying the stale pull request's own head)
+      `pr-unreviewed`'s own remedy logs, restarting the identical clock —
+      this never escalates or posts anything itself, any more than that
+      remedy does.
+
+    Configuration for the four: `pager_landing_armed_within_days` (default
+    7 days) and `pager_approver_liveness_stale_days` (default 3 days) are
+    new; `landing-refused-unknown` reads no new configuration of
+    its own (fixed constants only); `pr-unreviewed` and
+    `approver-liveness-stale` reuse `pr_label`, and `approver_unreviewed_
+    engage_after_hours` respectively, needing no key of their own beyond
+    their own staleness windows named above.
+    All four read the union log and the forge alone — never a clone, never a
     host — the compatibility this issue's own acceptance names for the
     orchestrated-container target.
 
