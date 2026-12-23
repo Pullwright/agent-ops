@@ -692,12 +692,20 @@
    future, drops one whose `resume_at` has passed with no `unblocked` event
    anywhere in the log, fails closed (keeps the block) when `resume_at` does
    not parse, and leaves a block of any other `kind` (or none) untouched by
-   its own `resume_at` field. `test/enabler-eligibility.test.sh` passes the
+   its own `resume_at` field. It also treats a *minute-precision* `resume_at`
+   — the form `limit_decide`'s own seconds-optional scan admits and
+   `limit_sanitize_resume_at` passes through unchanged — as the time it
+   states rather than as a malformed value, expiring the block when that time
+   is past and keeping it when it is not.
+   `test/enabler-eligibility.test.sh` passes the
    other half: such a block stays ineligible after ten coordinator cycles —
    well past the ordinary `threshold` boundary requirement 35a's own section
    of that file asserts a *different* block crosses at three — and once its
    `resume_at` has passed it is not merely ineligible but not blocked at all,
-   so it never reaches the eligibility rule to begin with.
+   so it never reaches the eligibility rule to begin with; while a block of
+   the same `kind` whose `resume_at` no widening rescues keeps the ordinary
+   `threshold` reason after those same ten cycles, since a clock that cannot
+   clear it must not cost it the escalation path as well.
    `test/stage-attempt-usage-limit-block.test.sh` passes the producing half:
    `handle_stage_failure` tags exactly this shape — and only this shape, never
    a refusal of any other kind, and never a refusal the stage ran into

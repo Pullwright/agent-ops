@@ -1152,20 +1152,37 @@
       value elsewhere. The item simply stops being reported as blocked,
       exactly as if a human or the Co-Ordinator had appended `unblocked` —
       except nothing did, because nothing needed to confirm what the clock
-      alone already answers. A `resume_at` that fails to parse is treated as
-      still in the future — fails closed, keeping the block — rather than
-      dropped: the one case a malformed record must not read as license to
-      release a block that may still be live.
+      alone already answers. Reading that time is the one place in this
+      repository that parses a `resume_at` with jq rather than `date -d`, and
+      so the one place that must widen by hand what `date -d` widens for
+      free: `limit_decide`'s own scan matches a stated reset with its seconds
+      optional and `limit_sanitize_resume_at` passes that match through
+      unchanged, so a minute-precision `resume_at` is normalised to whole
+      seconds before parsing rather than read as malformed. A `resume_at` no
+      such widening rescues is treated as still in the future — fails closed,
+      keeping the block — rather than dropped: the one case a malformed
+      record must not read as license to release a block that may still be
+      live.
     - **Requirement 35a's eligibility never offers one of these blocks to
       the Enabler, independent of the clock above.** Any such entry
       `enabler_eligible_items` sees at all has — by the previous bullet — not
-      yet passed its own `resume_at`, so it is excluded unconditionally,
-      regardless of how many coordinator cycles have elapsed since it was
-      recorded. Relying on the first bullet alone would still let the
-      ordinary `threshold` reason fire while the window is still open (a
-      usage limit can run for hours, long enough for several coordinator
-      cycles to pass), spending the Enabler on precisely the condition this
-      requirement exists to stop spending it on.
+      yet passed its own `resume_at`, so it is excluded regardless of how
+      many coordinator cycles have elapsed since it was recorded. Relying on
+      the first bullet alone would still let the ordinary `threshold` reason
+      fire while the window is still open (a usage limit can run for hours,
+      long enough for several coordinator cycles to pass), spending the
+      Enabler on precisely the condition this requirement exists to stop
+      spending it on.
+
+      That exclusion is gated on the same `resume_at` reading as a time,
+      because that premise is what the whole bullet rests on. A block whose
+      `resume_at` no widening rescues is one the first bullet can never
+      expire either, so excluding it here as well would leave nothing
+      automatic able to clear it at all — permanently blocked, in silence,
+      where an ordinary block of the same age would at least have reached the
+      Enabler on the `threshold` reason. Failing closed on the clock must not
+      also mean failing closed on the escalation path, so such a block falls
+      through to the ordinary eligibility rules instead.
 
     The PR comment `handle_stage_failure` posts for this shape (when a pull
     request already exists to comment on) says so plainly — naming the

@@ -128,10 +128,13 @@
     second, since the log is fleet-wide and `log_event`'s timestamps are
     whole-second, so the phantom set is matched on the whole
     `{repo, item, ts}` triple rather than on `ts` alone. A block carrying
-    `kind: "usage-limit-expiring"` (requirement 34q, agent-ops#2993) stays
+    `kind: "usage-limit-expiring"` and a readable `resume_at` (requirement
+    34q, agent-ops#2993) stays
     ineligible however many coordinator cycles have logged a clean `stage-end`
     since it — the same fixture past the ordinary `threshold` boundary of the
-    first assertion above, but excluded on this clause regardless.
+    first assertion above, but excluded on this clause regardless. One whose
+    `resume_at` cannot be read at all is not excluded, and crosses that
+    boundary like any other block.
 11a. <a id="impl-ac-11a"></a>**The fingerprint wakes a quiet fleet at the threshold, and lets it go
     quiet again (requirement 35b).** In `test/noop-skip.test.sh`, per the same
     discipline as the abandoned-drafts trap: an item entering the eligible set

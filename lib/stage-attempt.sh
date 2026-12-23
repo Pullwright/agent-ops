@@ -493,8 +493,16 @@ handle_stage_failure() {  # <stage> <rc> <out-file> [pr-url] [extra-json]
   # because that is the class a 429 carrying a limit phrase's own
   # `terminal_reason` already gets (`stage_api_refusal_class`'s `$r == ""`
   # guard) — this never widens to a connection-level fault.
+  #
+  # Read with a `:-` default because `limit_hit_resume_at` is initialised in
+  # `agent-cycle.sh` — the only script that calls this function today — while
+  # `monitor-cycle.sh` sources this module too and carries its *own*
+  # `detect_and_log_limit_hit`, which does not set it. Under `set -u` a bare
+  # read would abort the whole failure handler the first time that changed,
+  # and it would abort it on a usage-limit refusal: the one moment the
+  # handler's own record matters most.
   if [[ "$stage_reached_a_head" == "0" && "$refusal_class" == "refused" && "$limit_hit_rc" == "0" ]]; then
-    usage_limit_resume_at="$limit_hit_resume_at"
+    usage_limit_resume_at="${limit_hit_resume_at:-}"
   fi
   log_attempt_failed "$stage" "$detail" \
     "$(jq -nc --arg u "$pr_url" --arg r "$refusal" --arg m "$refusal_msg" --arg c "$refusal_class" \

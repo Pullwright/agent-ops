@@ -188,6 +188,18 @@ coord_cycles 10 >> "$log"
 assert_eq "an expired usage-limit-expiring block is not blocked, so it is not eligible either" \
   "0" "$(eligible | jq 'length')"
 
+# The exclusion above rests on that `resume_at` reading as a time: a block
+# whose `resume_at` no widening rescues is one BLOCKED_ITEMS_JQ can never
+# expire either, so excluding it here as well would leave nothing automatic
+# able to clear it — permanently blocked, in silence, where an ordinary block
+# of the same age reaches the Enabler. Failing closed on the clock must not
+# also mean failing closed on the escalation path.
+usage_limit_unparseable_line='{"ts":"2026-07-22T09:00:00Z","cycle":"c0","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD3","detail":"implementer was refused by the API before it could run: api_error_429","kind":"usage-limit-expiring","resume_at":"not-a-timestamp"}'
+printf '%s\n' "$usage_limit_unparseable_line" > "$log"
+coord_cycles 10 >> "$log"
+assert_eq "a usage-limit-expiring block whose resume_at cannot be read keeps the ordinary escalation path" \
+  "threshold" "$(reason_for TD3)"
+
 # --- The refinement threshold (requirement 35a, TD-PPagop-26072604) ---
 #
 # A block whose `kind` is `needs-refinement` ages on REFINEMENT_MIN instead of
