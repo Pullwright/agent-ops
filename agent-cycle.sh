@@ -1130,6 +1130,11 @@ disable_default_ttl_hours="$(cfg '.disable_default_ttl')"
 # person who set one does not need to be paged about their own decision.
 limit_escalate_after_hours="$(cfg '.limit_escalate_after_hours')"
 [[ "$limit_escalate_after_hours" =~ ^[0-9]+$ ]] || limit_escalate_after_hours=24
+# How long to wait before retrying a model the account has refused with a
+# credits-required error before trying it again (issue #3034) — read by
+# `credit_refusal_should_skip` (lib/credit-refusal.sh) on every stage launch.
+credit_refusal_retry_interval_hours="$(cfg '.credit_refusal_retry_interval_hours')"
+[[ "$credit_refusal_retry_interval_hours" =~ ^[0-9]+([.][0-9]+)?$ ]] || credit_refusal_retry_interval_hours=6
 # The GitHub API budget a cycle must find before it is worth starting one
 # (requirement 2.0). Two floors because GitHub meters two pools separately and
 # either can be the binding one — on 2026-08-12 the fleet exhausted `graphql`

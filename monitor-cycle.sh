@@ -315,6 +315,13 @@ log_shared_limit_hit() {
 
 detect_and_log_limit_hit() {
   local out_file="$1" text resume_at class reset_known
+  # Issue #3034: a `credits-required`(-standdown) kill is a refusal of one
+  # *model*, never of the account — see lib/candidate-select.sh's copy of
+  # this guard for why it must come ahead of the structured branch below,
+  # whose own `rate_limit_info` would otherwise freeze the whole provider
+  # over a refusal every other model on the account is untouched by.
+  [[ "${stage_kill_reason:-}" != "credits-required" && "${stage_kill_reason:-}" != "credits-required-standdown" ]] \
+    || return 1
   if [[ -n "${stage_rate_limit_json:-}" ]] \
      && IFS=$'\t' read -r resume_at class reset_known \
           < <(limit_decide_structured "$stage_rate_limit_json" "$limit_cooldown_default_hours"); then

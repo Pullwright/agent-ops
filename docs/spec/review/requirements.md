@@ -622,7 +622,11 @@ R7b. <a id="rev-r7b"></a>**One stage launcher, shared, provider-neutral.** `run_
    hours. The same requirement's third stop applies too: a stream reporting
    the account refused stops the Reviewer-Agent at once, and
    `detect_and_log_limit_hit` derives the stand-down from the runner's own
-   record rather than from prose the stopped stage never wrote.
+   record rather than from prose the stopped stage never wrote — except for
+   that requirement's fifth stop, a model-scoped `credits-required` refusal
+   (issue #3034), which this copy excludes exactly as the implementation
+   pipeline's does, since one model's exhausted credits must not stand the
+   whole provider down.
    Both caps are *derived* rather than configured, by requirement 4f and
    through the same `lib/stage-budget.sh` the implementation pipeline uses:
    the Reviewer-Agent is the cell `(project-reviewer, <repo>, <model>)`, and

@@ -941,6 +941,66 @@ assert_contains "  ... and the provider the kill happened against" \
 assert_contains "  ... and the resume_at this kill's own refusal computed, so a future cycle can back off" \
   '"resume_at":"2286-11-20T17:46:39Z"' "$kill_events"
 
+# --- agent-ops#3119 review (issue #3034): a pre-launch usage-credit standdown
+#     is "never engaged", not "killed mid-run" --------------------------------
+# `run_model_stage`'s own pre-launch refusal while a (model, lane) pair is
+# still inside its retry-suppression window (`credit_refusal_should_skip`,
+# lib/credit-refusal.sh) sets `stage_kill_reason` to `credits-required-
+# standdown` without ever starting the model process — nothing is spent.
+# Before this, `_approver_restale_review` excluded only `no-open-lane` from
+# its "killed mid-run" classification, so this pre-launch refusal was
+# bucketed as `unavailable-killed` exactly like a real kill that did spend
+# tokens before being stopped. This harness stubs `run_approver_stage`
+# directly (the same split the lightweight harness above draws) rather than
+# re-running the real `run_model_stage`/`credit_refusal_should_skip`
+# machinery test/credit-refusal.test.sh already covers on its own terms —
+# what is under test here is only `_approver_restale_review`'s own
+# classification of the kill reason it is handed back.
+cat >"$tmp_dir/standdown-harness.sh" <<'SHARNESS'
+set -euo pipefail
+
+workspace_root="$T/ws"
+cycle_id="cyc-standdown"
+cycle_dir="$T/cycdir-standdown"
+mkdir -p "$workspace_root" "$cycle_dir"
+
+assert_in_workspace() { case "$1" in "$workspace_root"/*) return 0 ;; *) exit 1 ;; esac; }
+clone_repo() { mkdir -p "$2"; return 0; }
+git() { return 0; }
+log_event() { printf '%s\t%s\n' "$1" "$2" >>"$T/review-events"; }
+limit_cooldown_default_hours=3
+
+approver_stage_verdict=""
+approver_stage_posted="false"
+run_approver_stage() {
+  stage_kill_reason="credits-required-standdown"
+  approver_stage_verdict=""
+}
+SHARNESS
+{
+  printf '%s\n' "$(extract _approver_restale_review)"
+  cat <<'STAIL'
+_approver_restale_review "acme/widgets" "https://github.com/acme/widgets/pull/11" 11 "agent/3034" "high" "feat: thing"
+printf 'result=%s\n' "$_approver_restale_review_result"
+STAIL
+} >>"$tmp_dir/standdown-harness.sh"
+
+: >"$tmp_dir/review-events"
+env -i PATH="$PATH" HOME="$HOME" T="$tmp_dir" \
+  bash "$tmp_dir/standdown-harness.sh" >"$tmp_dir/standdown-stdout" 2>"$tmp_dir/standdown-stderr"
+standdown_rc=$?
+standdown_out="$(cat "$tmp_dir/standdown-stdout")"
+standdown_events="$(cat "$tmp_dir/review-events")"
+
+assert_eq "a pre-launch usage-credit standdown survives the sweep's own context" "0" "$standdown_rc"
+assert_eq "  ... with no unbound-variable death on the way" "" "$(cat "$tmp_dir/standdown-stderr")"
+assert_contains "a standdown that never launched is grouped with 'never engaged', not 'killed mid-run'" \
+  "result=unavailable-no-engage" "$standdown_out"
+assert_eq "  ... never misclassified as unavailable-killed, which would claim money was spent when nothing was" \
+  "0" "$(grep -c 'unavailable-killed' <<<"$standdown_events" || true)"
+assert_eq "  ... and the logged event carries no kill_reason — the no-engage branch never adds one" \
+  "0" "$(grep -c 'kill_reason' <<<"$standdown_events" || true)"
+
 # --- issue #1366: a schema-illegal cutoff-hours value (reaching jq's `tonumber`
 #     and erroring, e.g. "2h") still fails safe at each of the three sweep
 #     sites that guard on it, but now logs a warning naming the config key and
