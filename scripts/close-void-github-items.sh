@@ -81,7 +81,11 @@
 #   {"item": "198", "detail": "…", "evidence": "…", "stage": "coordinator"}
 # (the shape `void_items` in lib/cycle-state.sh already produces, filtered by
 # the caller to this repo and to items requirement 34k's exclusion set —
-# `void_object_closed_items` — has not already processed).
+# `void_object_closed_items` — has not already processed). `evidence` is
+# usually a string, but may instead be the structured `{ref, path, expect,
+# pattern}` object lib/void-guard.sh's corroboration accepts; this script
+# renders that object as fenced JSON text in the close comment rather than
+# requiring it be a string.
 #
 # Output: one JSON object per action on stdout —
 #   {"action":"closed","item":"198","kind":"issue","closed_by":"sweep"}
@@ -148,13 +152,22 @@ warn() { jq -nc --arg i "$1" --arg d "$2" '{action: "warning", item: $i, detail:
 # invisible skip would have made it misreport as a stall on every cycle.
 skip() { jq -nc --arg i "$1" --arg r "$2" '{action: "ineligible", item: $i, reason: $r}'; }
 
-close_comment() {  # close_comment REASON EVIDENCE OBSOLETE_LABELLED
-  local reason="$1" evidence="$2" obsolete_labelled="${3:-false}"
+close_comment() {  # close_comment REASON EVIDENCE OBSOLETE_LABELLED EVIDENCE_STRUCTURED
+  local reason="$1" evidence="$2" obsolete_labelled="${3:-false}" evidence_structured="${4:-false}"
   printf '%s\n\n' "$(pipeline_comment_header script "$node_name")"
   printf 'This pipeline recorded this as void — there is no work here, because:\n\n'
   printf '%s\n' "$reason"
   if [[ -n "$evidence" && "$evidence" != "$reason" ]]; then
-    printf '\n%s\n' "$evidence"
+    if [[ "$evidence_structured" == "true" ]]; then
+      # A structured `{ref, path, expect, pattern}` claim is JSON text; GitHub
+      # would otherwise render characters common in a `pattern` (`*`, `_`,
+      # backticks) as Markdown emphasis or HTML instead of literal evidence.
+      # A fenced block shows it exactly as evaluated.
+      # shellcheck disable=SC2016  # the backticks are literal Markdown, not command substitution
+      printf '\n```json\n%s\n```\n' "$evidence"
+    else
+      printf '\n%s\n' "$evidence"
+    fi
   fi
   if [[ "$obsolete_labelled" == "true" ]]; then
     # shellcheck disable=SC2016  # the backticks are literal Markdown, not command substitution
@@ -164,39 +177,31 @@ close_comment() {  # close_comment REASON EVIDENCE OBSOLETE_LABELLED
   printf '%s' "$(pipeline_comment_marker "$cycle_id" script)"
 }
 
-while IFS= read -r candidate_json; do
-  [[ -n "$candidate_json" ]] || continue
-
-  # Decoded one candidate at a time, not as a single jq call over the whole
-  # array: jq's `.[] | expr` generator aborts on the first element where
-  # `expr` errors — an `evidence` field that is an object rather than a
-  # string failing `@tsv`'s own type check, for example — and never reaches
-  # the elements after it, which previously zeroed out an entire
-  # 223-candidate sweep from one malformed candidate, with the error sent to
-  # /dev/null (issue #3103). A decode failure here is reported as a
-  # `warning` carrying the jq error text, and drops only the one candidate
-  # that failed.
-  if row="$(jq -r '[.item,
-                     ((.detail // "") | if . == "" then "-" else . end),
-                     ((.evidence // "") | if . == "" then "-" else . end),
-                     (.stage // "-")] | @tsv' <<<"$candidate_json" 2>&1)"; then
-    IFS=$'\t' read -r item detail evidence stage <<<"$row"
-  else
-    item_guess="$(jq -r '.item // "unknown"' <<<"$candidate_json" 2>/dev/null || echo "unknown")"
+while IFS= read -r candidate; do
+  # Each candidate is decoded from its own compact-JSON line, never
+  # flattened through `@tsv`: `@tsv` refuses to serialise an array or object
+  # field at all, and before issue #3105 streaming every candidate through
+  # one `.[] | @tsv` expression meant one such field aborted jq's generator
+  # for the whole array, with everything sorted after the bad one silently
+  # lost. Decoding each field with its own jq call, one candidate at a time,
+  # means a field that fails to decode only loses that candidate, never the
+  # ones after it (issue #1882).
+  [[ -n "$candidate" ]] || continue
+  # A candidate that is not an object at all (a bare string or number, the
+  # array holding anything other than the documented shape) fails `.item`
+  # outright rather than falling through to the `// ""` default — jq errors
+  # indexing a non-object, it does not treat the index as absent. Reported as
+  # a `warning` carrying jq's own error text, exactly as any other decode
+  # failure is, so one malformed candidate is visible and dropped rather than
+  # silently disappearing with nothing to show the caller it was ever there.
+  if ! item="$(jq -r '.item // ""' <<<"$candidate" 2>&1)"; then
+    item_guess="$(jq -r '.item // "unknown"' <<<"$candidate" 2>/dev/null || echo "unknown")"
     [[ -n "$item_guess" && "$item_guess" != "null" ]] || item_guess="unknown"
-    warn "$item_guess" "could not decode candidate: $row"
+    warn "$item_guess" "could not decode candidate: $item"
     continue
   fi
-
-  # bash's `read` collapses consecutive IFS-whitespace delimiters (tab
-  # included) even when IFS is narrowed to just "\t", so an empty `detail`
-  # (or, now that a column follows it, an empty `evidence`) would shift the
-  # later fields into the earlier places. jq emits "-" for an empty middle
-  # field specifically to keep the four columns aligned — the same guard
-  # scripts/sweep-closed-issues.sh keeps over its own five.
-  [[ "$detail" == "-" ]] && detail=""
-  [[ "$evidence" == "-" ]] && evidence=""
   [[ -n "$item" ]] || continue
+  stage="$(jq -r '.stage // "-"' <<<"$candidate" 2>/dev/null)" || stage="-"
 
   # The corroboration gate (see header): every stage's voids pass requirement
   # 34d's guard (issue #243), so all three writers are eligible here, and so
@@ -248,6 +253,17 @@ while IFS= read -r candidate_json; do
     continue
   fi
 
+  # `detail` normally carries prose, and `evidence` either prose or the
+  # structured `{ref, path, expect, pattern}` object lib/void-guard.sh
+  # accepts — `tojson` renders either field as JSON text instead of
+  # aborting when it is an array, an object, or anything else non-string.
+  # `evidence_structured` records whether `evidence` needed that rendering,
+  # so the close comment below can fence it rather than let GitHub read a
+  # `pattern`'s own characters (`*`, `_`, backticks) as Markdown.
+  detail="$(jq -r '(.detail // "") | if type == "string" then . else tojson end' <<<"$candidate" 2>/dev/null)" || detail=""
+  evidence_structured="$(jq -r '(.evidence // "") | if type == "string" then "false" else "true" end' <<<"$candidate" 2>/dev/null)" || evidence_structured="false"
+  evidence="$(jq -r '(.evidence // "") | if type == "string" then . else tojson end' <<<"$candidate" 2>/dev/null)" || evidence=""
+
   # bash's `[[ =~ ]]` is POSIX ERE and cannot compile WORK_GONE_PR_RE's named
   # group (it is written for jq's Oniguruma engine); `grep -P` understands the
   # same syntax bash cannot, so the shape test below reuses the constants
@@ -264,7 +280,7 @@ while IFS= read -r candidate_json; do
       continue
     fi
     if "$GH" issue close "$item" -R "$slug" \
-        --comment "$(close_comment "$detail" "$evidence")" >/dev/null 2>&1; then
+        --comment "$(close_comment "$detail" "$evidence" "false" "$evidence_structured")" >/dev/null 2>&1; then
       jq -nc --arg i "$item" '{action: "closed", item: $i, kind: "issue", closed_by: "sweep"}'
       actions=$(( actions + 1 ))
     else
@@ -297,7 +313,7 @@ while IFS= read -r candidate_json; do
       continue
     fi
     if "$GH" pr close "$n" -R "$slug" \
-        --comment "$(close_comment "$detail" "$evidence" "$obsolete_labelled")" >/dev/null 2>&1; then
+        --comment "$(close_comment "$detail" "$evidence" "$obsolete_labelled" "$evidence_structured")" >/dev/null 2>&1; then
       jq -nc --arg i "$item" --argjson n "$n" \
         '{action: "closed", item: $i, kind: "pull-request", number: $n, closed_by: "sweep"}'
       actions=$(( actions + 1 ))
