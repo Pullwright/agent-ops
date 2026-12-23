@@ -129,9 +129,26 @@ limit_narrow_to_phrase() {
 # `monthly` so the Console message — which never says "monthly" itself, but
 # would otherwise fall to `other` the way the 2026-10-17 incident observed —
 # is graded by what it actually is rather than by the word it happens to omit.
+#
+# xAI's own three exhaustion texts ("resource has been exhausted", "used all
+# available credits", "spending limit" — `XAI_LIMIT_PHRASE_REGEX` above,
+# issue #2135) grade `exhausted` for the same reason, which issue #2243's own
+# Exhaustion clause names alongside the Anthropic pair: each is a drained
+# account rather than a window that rolls, so the short default cooldown
+# would retry a lane that cannot answer until someone acts. xAI's fourth
+# phrase, "too many requests", is deliberately absent — it also opens xAI's
+# transient 429 text, so grading it `exhausted` would turn an ordinary retry
+# into a long stand-down and a page.
+#
+# Unscoped by provider, like the rest of this function, and safe to be: the
+# prose path reaches it only through `limit_phrase_in`, whose tables *are*
+# provider-scoped and deliberately disjoint, so an Anthropic stage's text is
+# never graded against xAI's phrases (nor the reverse). `monthly` is not
+# shadowed either — "hit your monthly spend limit" does not contain
+# "spending limit".
 limit_class_of() {
   local text="$1"
-  if grep -qiE 'credit balance is too low|reached your specified workspace .* usage limits' <<<"$text"; then
+  if grep -qiE 'credit balance is too low|reached your specified workspace .* usage limits|resource has been exhausted|used all available credits|spending limit' <<<"$text"; then
     echo exhausted
   elif grep -qiE 'weekly' <<<"$text"; then
     echo weekly
@@ -818,10 +835,11 @@ limit_describe() {
   if [[ "$class" == "weekly" || "$class" == "monthly" ]]; then
     printf "%s" "; it clears at the plan's rollover — the next probe notices on its own — or sooner if you raise the cap; 'agent-cycle.sh --clear-limit' remains the manual override"
   elif [[ "$class" == "exhausted" ]]; then
-    # Issue #2243: an exhausted account-wide credit balance has no plan
-    # rollover and no cap to raise — the only exit is a top-up, which the
-    # next probe (requirement 2.1b) notices the moment it happens.
-    printf "%s" "; it clears once the account's credit balance is topped up — the next probe notices on its own, and there is no cap to raise"
+    # Issue #2243: an exhausted account has no plan rollover to wait for —
+    # the exit is an act on the account itself, a top-up or (for an xAI
+    # spending limit) a raised limit, which the next probe (requirement
+    # 2.1b) notices the moment it happens.
+    printf "%s" "; it clears once the account's own credit is restored — topped up, or its spending limit raised — and the next probe notices on its own"
   fi
 }
 

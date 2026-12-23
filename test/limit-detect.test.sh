@@ -162,6 +162,26 @@ assert_eq "limit_class_of classifies the credit-balance-too-low fixture as exhau
 assert_eq "limit_class_of classifies the workspace-usage-limit fixture as exhausted" \
   "exhausted" "$(limit_class_of "$workspace_limit_text")"
 
+# …and so do xAI's own three exhaustion texts, which issue #2243's Exhaustion
+# clause names alongside the Anthropic pair: each is a drained account, not a
+# window that rolls, so the short default cooldown would retry a lane that
+# cannot answer until someone acts on the account.
+assert_eq "limit_class_of classifies xAI's resource-exhausted text as exhausted" \
+  "exhausted" "$(limit_class_of "Error: resource has been exhausted, try again later")"
+assert_eq "limit_class_of classifies xAI's used-all-credits text as exhausted" \
+  "exhausted" "$(limit_class_of "You have used all available credits for this account.")"
+assert_eq "limit_class_of classifies xAI's spending-limit text as exhausted" \
+  "exhausted" "$(limit_class_of "Your team has reached its spending limit.")"
+# But not xAI's fourth phrase: "too many requests" also opens its transient
+# 429 text, so grading it exhausted would turn an ordinary retry into a long
+# stand-down and an immediate page.
+assert_eq "limit_class_of leaves xAI's too-many-requests text out of exhausted" \
+  "other" "$(limit_class_of "Too many requests: Rate limit exceeded")"
+# And the Anthropic monthly fixture is not shadowed by the new "spending
+# limit" alternative — "monthly spend limit" is not "spending limit".
+assert_eq "limit_class_of still classifies the monthly fixture as monthly, not exhausted" \
+  "monthly" "$(limit_class_of "$monthly_text")"
+
 # --- limit_parse_console_reset ----------------------------------------------
 # The Console's own "on <date> at <time> UTC" clause parses straight to the
 # same ISO-8601 shape every other resume_at in this system uses — no year
@@ -759,19 +779,24 @@ assert_eq "no limit is ever described as needing a human before it can clear" \
 assert_eq "an unstated reset says the cycle's probe is watching for the lift" \
   "yes" "$(contains "$guess_note" "probe")"
 
-# Issue #2243: an exhausted account with no stated reset names its own exit
-# (a top-up) rather than the weekly/monthly pair's "rollover or raise the
-# cap" — there is no cap to raise here, and saying so would mislead an
-# operator into looking for one.
+# Issue #2243: an exhausted account with no stated reset names its own exit —
+# an act on the account itself, a top-up or a raised spending limit — rather
+# than the weekly/monthly pair's "plan's rollover", which an exhausted account
+# does not have and which would leave an operator waiting for one.
 exhausted_note="$(limit_describe "2030-01-01T00:00:00Z" exhausted false)"
 assert_eq "an exhausted account is marked as an estimate" \
   "yes" "$(contains "$exhausted_note" "estimated")"
 assert_eq "an exhausted account is not presented as a deadline" \
   "no" "$(contains "$exhausted_note" "until ")"
-assert_eq "an exhausted account's note names a top-up, not a rollover" \
+assert_eq "an exhausted account's note names a top-up" \
   "yes" "$(contains "$exhausted_note" "topped up")"
-assert_eq "an exhausted account's note says plainly there is no cap to raise" \
-  "yes" "$(contains "$exhausted_note" "no cap to raise")"
+# Both exits, because `exhausted` now covers xAI's spending-limit text too
+# (issue #2135's phrases, graded by limit_class_of above) as well as
+# Anthropic's drained credit balance.
+assert_eq "…and a raised spending limit, xAI's own form of the same exit" \
+  "yes" "$(contains "$exhausted_note" "spending limit raised")"
+assert_eq "an exhausted account's note never sends the operator to a plan rollover" \
+  "no" "$(contains "$exhausted_note" "rollover")"
 assert_eq "an exhausted account with a KNOWN reset (the Console's own stated date) is still a deadline" \
   "until 2026-11-01T00:00:00Z" "$(limit_describe "2026-11-01T00:00:00Z" exhausted true)"
 
