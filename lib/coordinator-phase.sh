@@ -715,8 +715,8 @@ if [[ -n "$preflight_defer" ]]; then
   exit 0
 fi
 
-# --- 5d. Usage-limit stand-down, scoped to this item's own provider (issue
-# #2135) ---
+# --- 5d. Usage-limit stand-down, scoped to this item's own provider and lane
+# (issue #2135, narrowed to the lane by issue #3141) ---
 # The top-of-cycle gate (lib/standdown.sh's 2.1) only ever checked the
 # Co-Ordinator's own provider — the Co-Ordinator always runs first, so that
 # check decides whether this cycle can start at all, but a work order's own
@@ -726,31 +726,56 @@ fi
 # specific item's Implementer from starting — the same reasoning
 # lib/enabler.sh's and lib/refinement.sh's own late re-checks already rest on
 # for their own stage, extended to the one stage whose provider varies by
-# item rather than by node config. Read live, the fast carrier
-# (`fleet_limit_resume_at_for`), the same scope the Enabler/Refiner checks use
-# rather than the heavier union-log read the top-of-cycle gate makes: a
-# limit missed here for lack of a union fetch is caught at worst a fetch
-# interval later, by this same check on a future cycle, or by
-# `detect_and_log_limit_hit` the moment this very Implementer attempt hits it.
+# item rather than by node config.
+#
+# Unlike those two stages, though, deferring here is not the only way this
+# item can still proceed: `run_model_stage`'s own launch (`stage_lane_draw`,
+# lib/stage-run.sh) falls through to a frozen lane's open, unfrozen sibling by
+# itself. A plain 3-argument `fleet_limit_resume_at_for` read, scoped to the
+# provider alone, cannot tell "every lane of this provider is down" apart from
+# "the lane this item would have drawn is down, but its sibling is open and
+# unfrozen" — the second case is exactly the fallthrough the launch would
+# still succeed at. Reading it that way deferred every item of a provider the
+# moment one lane closed by hand (`--close-lane`), not just the items that
+# would actually have drawn the closed lane (issue #3141).
+#
+# So this item defers only when *neither* lane of its provider is both open
+# and unfrozen — the same two predicates lib/standdown.sh's own 2.1 gate and
+# `stage_lane_draw` already compose for that per-lane openness test:
+# `limit_lane_configured_open` (lib/standdown.sh — open by credential presence
+# and `lanes` configuration alone) and `stage_lane_frozen` (lib/stage-run.sh —
+# currently frozen by a live usage-limit stand-down, reading the union log
+# behind the single-record fast-path flag so a second lane's own freeze is
+# never lost to the first overwriting it there).
 #
 # Deferred exactly like 5c's stale-open-PR signal above, not voided: the item
 # itself is not done and not wrong, only untimely, and the provider's own
 # freeze is the one fact here that can become false again. The claim is
-# released so a fresh digest re-judges the item once this provider's account
-# recovers, rather than this cycle forcing an attempt it already knows will
-# re-hit the same limit.
+# released so a fresh digest re-judges the item once an open lane of this
+# provider recovers, rather than this cycle forcing an attempt it already
+# knows will re-hit the same limit. `impl_live_resume` below, read only once
+# neither lane is open, still comes from the provider-wide flag alone (not a
+# particular lane) purely to word the deferral's own log line with an "until
+# when" a human can read at a glance.
 impl_model="$(jq -r '.model' <<<"$work_order_json")"
 impl_provider="${MODEL_PROVIDER[$impl_model]:-anthropic}"
-impl_live_resume="$(fleet_limit_resume_at_for "$state_repo" "$state_dir" "$impl_provider" 2>/dev/null || true)"
-if [[ -n "$impl_live_resume" ]]; then
-  impl_live_epoch="$(date -d "$impl_live_resume" +%s 2>&1)" \
-    || { guard_warn "coordinator:impl_live_epoch" "$impl_live_epoch"; impl_live_epoch=0; }
-  if (( impl_live_epoch > $(date +%s) )); then
-    log_event "warning" "$(jq -nc \
-      --arg d "pre-flight deferred $selected_repo $selected_item — the $impl_provider provider is standing down until $impl_live_resume; claim released, the item is re-judged against a fresh digest next cycle" \
-      '{detail: $d}')"
-    release_claim no-pr
-    exit 0
+impl_lane_open=0
+limit_lane_configured_open "$impl_provider" api && ! stage_lane_frozen "$impl_provider" api \
+  && impl_lane_open=1
+limit_lane_configured_open "$impl_provider" subscription && ! stage_lane_frozen "$impl_provider" subscription \
+  && impl_lane_open=1
+if (( ! impl_lane_open )); then
+  impl_live_resume="$(fleet_limit_resume_at_for "$state_repo" "$state_dir" "$impl_provider" 2>/dev/null || true)"
+  if [[ -n "$impl_live_resume" ]]; then
+    impl_live_epoch="$(date -d "$impl_live_resume" +%s 2>&1)" \
+      || { guard_warn "coordinator:impl_live_epoch" "$impl_live_epoch"; impl_live_epoch=0; }
+    if (( impl_live_epoch > $(date +%s) )); then
+      log_event "warning" "$(jq -nc \
+        --arg d "pre-flight deferred $selected_repo $selected_item — the $impl_provider provider is standing down until $impl_live_resume; claim released, the item is re-judged against a fresh digest next cycle" \
+        '{detail: $d}')"
+      release_claim no-pr
+      exit 0
+    fi
   fi
 fi
 
