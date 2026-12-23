@@ -613,9 +613,12 @@
    and a tech-debt id's own eight-hex-digit numeric suffix (`TD-PPagop-
    26081403`) is never mistaken for the twelve-character random one, so
    neither collapses two unrelated same-scope items to one stem — both still
-   yield the ordinary recovery draft, silently; and a failed or unparseable
-   rival lookup also still yields the ordinary recovery draft, but with a
-   `warning` naming the branch, distinct from the silent no-match case. A stale
+   fall through to the arms below silently, yielding the ordinary recovery
+   draft for a branch with no closed pull request of its own; and a failed or
+   unparseable rival lookup falls through the same way, reaching the
+   declined-close check below rather than the recovery draft directly, but
+   with a `warning` naming the branch, distinct from the silent no-match
+   case. A stale
    ref with commits ahead, no merged PR of its own, whose most recent
    closed pull request carries the `obsolete` label yields a ref delete and
    a `released` action carrying `reason: "retired"`, with **no** `pr

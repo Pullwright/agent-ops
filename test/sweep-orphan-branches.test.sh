@@ -368,7 +368,9 @@ assert_eq "a rival that merged before this branch started does not supersede it"
 # --- Case 9: the rival lookup itself fails ----------------------------------------
 # Unlike every guard above this one does not leave the ref untouched on an
 # unanswered question — it changes nothing about *today's* behaviour, so the
-# recovery draft still gets filed — but a lookup that actually failed still
+# declined-close check below still runs and, this branch having no closed
+# pull request of its own, the recovery draft still gets filed — but a
+# lookup that actually failed still
 # warns, naming the branch, distinct from a clean "no rival found" which
 # stays silent (case 1's "agent/moved" and case 3's "agent/unlabelled" both
 # exercise that silent path already).
