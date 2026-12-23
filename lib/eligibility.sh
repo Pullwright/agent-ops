@@ -80,8 +80,14 @@ for eligibility_band in findings review_feedback abandoned_drafts merge_conflict
       || { guard_warn "eb_write:$eb_slug:$eligibility_band" "$eb_write"; eb_write=""; }
     # TD-PPagop-26081407: passes test 2 -- a write-back failure logs via
     # guard_warn above (naming the repo and band) and falls back to the
-    # unchanged prior aggregate, not a fabricated empty.
-    [[ -n "$eb_write" ]] && ordered_repos_json="$eb_write"
+    # unchanged prior aggregate, not a fabricated empty. An `if`, not
+    # `[[ ]] && …`: this loop sits at a function tail in the sibling
+    # iss_write/db_write loops below, and under `set -euo pipefail` a false
+    # `&&` there would propagate out of the function itself, not just the
+    # statement (agent-ops#2985 review).
+    if [[ -n "$eb_write" ]]; then
+      ordered_repos_json="$eb_write"
+    fi
   done < <(jq -r --arg f "$eligibility_band" \
            '[.[] | select(((.[$f] // []) | length) > 0) | .slug] | unique[]' \
            <<<"$ordered_repos_json" 2>/dev/null || true)
@@ -102,8 +108,13 @@ while IFS= read -r iss_slug; do
     || { guard_warn "iss_write:$iss_slug" "$iss_write"; iss_write=""; }
   # TD-PPagop-26081407: passes test 2 -- a write-back failure logs via
   # guard_warn above (naming the repo) and falls back to the unchanged prior
-  # aggregate, not a fabricated empty.
-  [[ -n "$iss_write" ]] && ordered_repos_json="$iss_write"
+  # aggregate, not a fabricated empty. An `if`, not `[[ ]] && …`: this loop
+  # is the final statement of apply_blocked_void_band_exclusions, so under
+  # `set -euo pipefail` a false `&&` here would return 1 from the function
+  # itself and abort the cycle (agent-ops#2985 review).
+  if [[ -n "$iss_write" ]]; then
+    ordered_repos_json="$iss_write"
+  fi
 done < <(jq -r '[.[] | select(((.issues // []) | length) > 0) | .slug] | unique[]' \
          <<<"$ordered_repos_json" 2>/dev/null || true)
 }
@@ -292,8 +303,14 @@ for decision_band in findings review_feedback abandoned_drafts merge_conflicts d
       || { guard_warn "db_write:$db_slug:$decision_band" "$db_write"; db_write=""; }
     # TD-PPagop-26081407: passes test 2 -- a write-back failure logs via
     # guard_warn above (naming the repo and band) and falls back to the
-    # unchanged prior aggregate, not a fabricated empty.
-    [[ -n "$db_write" ]] && ordered_repos_json="$db_write"
+    # unchanged prior aggregate, not a fabricated empty. An `if`, not
+    # `[[ ]] && …`: this loop is the final statement of
+    # compute_band_eligibility's `refiner_model` branch, so under
+    # `set -euo pipefail` a false `&&` here would return 1 from the function
+    # itself and abort the cycle (agent-ops#2985 review).
+    if [[ -n "$db_write" ]]; then
+      ordered_repos_json="$db_write"
+    fi
   done < <(jq -r --arg f "$decision_band" \
            '[.[] | select(((.[$f] // []) | length) > 0) | .slug] | unique[]' \
            <<<"$ordered_repos_json" 2>/dev/null || true)

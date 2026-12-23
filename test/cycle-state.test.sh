@@ -743,6 +743,82 @@ cve_escalated='[{"repo":"o/r","item":"53"}]'
   compute_band_eligibility
   printf '%s' "$ordered_repos_json" > "$tmp_dir/band-write-back-oversized.json"
 
+  # --- a write-back failure survives the caller, not just the statement ---
+  # (agent-ops#2985 review, PR #2985). Before the fix, `[[ -n "$x_write" ]]
+  # && ordered_repos_json="$x_write"` was the final statement of
+  # apply_blocked_void_band_exclusions (the issues loop's `iss_write`) and of
+  # compute_band_eligibility's own `refiner_model` branch (the decision_band
+  # loop's `db_write`) — so a write-back failure there returned 1 out of the
+  # *function*, not just the `&&`, and under agent-cycle.sh's
+  # `set -euo pipefail` that would have aborted the whole cycle. Each case
+  # below forces the exact write-back jq program to fail (never the real
+  # MAX_ARG_STRLEN fixtures above — that failure mode is covered; this one
+  # needs a failure the old code could not already have survived some other
+  # way) inside a nested `set -e` subshell standing in for agent-cycle.sh's
+  # own, then asserts: the forced failure is logged, the prior aggregate for
+  # that band is kept unchanged, and the subshell itself exits 0 — proof the
+  # caller survived, not just that the loop iteration did.
+  wb_force_fail_pattern=''
+  # shellcheck disable=SC2317  # invoked indirectly via the jq() override below
+  jq_force_fail() {
+    if [[ -n "$wb_force_fail_pattern" && "$*" == *"$wb_force_fail_pattern"* ]]; then
+      return 1
+    fi
+    command jq "$@"
+  }
+  # shellcheck disable=SC2317
+  jq() { jq_force_fail "$@"; }
+  # shellcheck disable=SC2317
+  guard_warn() { printf '%s\t%s\n' "$1" "$2" >> "$tmp_dir/band-write-back-forced-fail-guard-warn.log"; }
+  : > "$tmp_dir/band-write-back-forced-fail-guard-warn.log"
+
+  # issues band: iss_write, apply_blocked_void_band_exclusions's own tail.
+  # shellcheck disable=SC2016  # the literal jq program text, matched verbatim
+  wb_force_fail_pattern='input as $repos | input as $iss | $repos | map(if .slug == $r then .issues = $iss else . end)'
+  (
+    set -e
+    ordered_repos_json='[{"slug":"o/wb","issues":[{"ref":"keep-me"}]}]'
+    blocked_json='[]' void_json='[]' void_refusal_escalated_json='[]'
+    apply_blocked_void_band_exclusions
+    printf '%s' "$ordered_repos_json" > "$tmp_dir/band-write-back-forced-fail-iss.json"
+  )
+  printf '%s' "$?" > "$tmp_dir/band-write-back-forced-fail-iss.rc"
+
+  # eligibility_band: eb_write — not itself at a function tail (the issues
+  # loop follows it), but fixed identically so the three sites do not differ
+  # by accident of position; still asserted here so a future reordering
+  # cannot silently undo that.
+  # shellcheck disable=SC2016  # the literal jq program text, matched verbatim
+  wb_force_fail_pattern='input as $repos | input as $v | $repos | map(if .slug == $r then .[$f] = $v else . end)'
+  (
+    set -e
+    ordered_repos_json='[{"slug":"o/wb","tech_debt":[{"ref":"keep-me"}]}]'
+    blocked_json='[]' void_json='[]' void_refusal_escalated_json='[]'
+    apply_blocked_void_band_exclusions
+    printf '%s' "$ordered_repos_json" > "$tmp_dir/band-write-back-forced-fail-eb.json"
+  )
+  printf '%s' "$?" > "$tmp_dir/band-write-back-forced-fail-eb.rc"
+
+  # decision_band: db_write, compute_band_eligibility's own refiner_model
+  # tail. Populating `tech_debt` (not, say, `findings`) matters here: the
+  # decision_band for-loop walks a fixed band order ending in `tech_debt`,
+  # and a `while` loop that iterates zero times (an unpopulated band) exits
+  # 0 regardless of what an earlier band's iteration left behind — so a
+  # failure on any band but the list's last would be silently diluted by
+  # every subsequent empty band resetting the for-loop's own exit status
+  # back to 0 before the function ends, hiding the exact regression this
+  # case exists to catch.
+  (
+    set -e
+    ordered_repos_json='[{"slug":"o/wb","tech_debt":[{"ref":"keep-me"}]}]'
+    blocked_json='[]' void_json='[]' void_refusal_escalated_json='[]'
+    refinement_policy_json='[]' refiner_model="some-model" enabler_assignee=""
+    compute_band_eligibility
+    printf '%s' "$ordered_repos_json" > "$tmp_dir/band-write-back-forced-fail-db.json"
+  )
+  printf '%s' "$?" > "$tmp_dir/band-write-back-forced-fail-db.rc"
+  unset -f jq
+
   # --- candidate_void_or_escalated (requirement 4g's selection-side
   # --- backstop, issue #2876): refuses a composed candidate still in the
   # --- void or 34p set, whatever let it reach selection -------------------
@@ -794,6 +870,27 @@ assert_eq "...and drops the blocked entry with no fresh evidence" "false" \
 assert_eq "...and drops the 34p-escalated entry" "false" \
   "$(jq '[.[] | select(.slug == "o/a") | .issues[].ref] | any(. == "escalated-me-iss")' \
      "$tmp_dir/band-write-back-oversized.json")"
+
+assert_eq "a forced iss_write failure is logged" "iss_write:o/wb" \
+  "$(cut -f1 "$tmp_dir/band-write-back-forced-fail-guard-warn.log" | grep '^iss_write:' | head -1)"
+assert_eq "...keeps the unchanged prior issues aggregate" '["keep-me"]' \
+  "$(jq -c '[.[] | select(.slug == "o/wb") | .issues[].ref]' "$tmp_dir/band-write-back-forced-fail-iss.json")"
+assert_eq "...and the caller survives under set -e" "0" \
+  "$(cat "$tmp_dir/band-write-back-forced-fail-iss.rc")"
+
+assert_eq "a forced eb_write failure is logged" "eb_write:o/wb:tech_debt" \
+  "$(cut -f1 "$tmp_dir/band-write-back-forced-fail-guard-warn.log" | grep '^eb_write:' | head -1)"
+assert_eq "...keeps the unchanged prior tech_debt aggregate" '["keep-me"]' \
+  "$(jq -c '[.[] | select(.slug == "o/wb") | .tech_debt[].ref]' "$tmp_dir/band-write-back-forced-fail-eb.json")"
+assert_eq "...and the caller survives under set -e" "0" \
+  "$(cat "$tmp_dir/band-write-back-forced-fail-eb.rc")"
+
+assert_eq "a forced db_write failure is logged" "db_write:o/wb:tech_debt" \
+  "$(cut -f1 "$tmp_dir/band-write-back-forced-fail-guard-warn.log" | grep '^db_write:' | head -1)"
+assert_eq "...keeps the unchanged prior tech_debt aggregate" '["keep-me"]' \
+  "$(jq -c '[.[] | select(.slug == "o/wb") | .tech_debt[].ref]' "$tmp_dir/band-write-back-forced-fail-db.json")"
+assert_eq "...and the caller survives under set -e" "0" \
+  "$(cat "$tmp_dir/band-write-back-forced-fail-db.rc")"
 
 assert_eq "a void item (fleet-wide entry) is refused" "true" "$(cat "$tmp_dir/cve-void-fleet-wide.flag")"
 assert_eq "a 34p-escalated item (repo-scoped entry) is refused" "true" \
