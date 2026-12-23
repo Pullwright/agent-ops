@@ -1065,10 +1065,15 @@ pager_eval_dashboard_unreadable() {
 # node's own parent cgroup, exactly what #1579 did — never something this
 # pipeline can perform on its own behalf.
 #
-# `bounded`/`unconfirmed`/`unlimited`/absent never fire this: `bounded` and
-# `unlimited` are already reclaimed or uncapped, and `unconfirmed` is a
-# measurement gap, not a known-bad configuration — the issue this invariant
-# answers names only `unbounded`/`livelocked`.
+# `bounded`/`parented`/`swap-unbounded`/`unconfirmed`/`unlimited`/absent never
+# fire this: `bounded` and `unlimited` are already reclaimed or uncapped,
+# `parented` and `swap-unbounded` both close the livelock band the same way
+# (the parent's own `memory.high`/`memory.max` add headroom the kernel can
+# reclaim into) and `swap-unbounded`'s own gap — the parent's `memory.swap.max`
+# left unrestricted — warns via `doctor.sh` but is not a wedge the way a
+# livelock is, and `unconfirmed` is a measurement gap, not a known-bad
+# configuration — the issue this invariant answers names only
+# `unbounded`/`livelocked`.
 #
 # An `unbounded` node whose heartbeat carries `doctor.memory_cgroup_accepted:
 # true` is exempt (agent-ops#2885): `doctor.sh`'s own `memory_cgroup_accepted_
