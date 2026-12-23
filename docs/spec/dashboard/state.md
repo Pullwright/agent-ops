@@ -497,7 +497,10 @@ instead of questioned — which is how a lifted spend cap kept the fleet down
 for a further 22 hours on 2026-07-26 — so an unstated reset is labelled as
 such and names both ways out (the plan's rollover, which needs nobody, and
 raising the cap then running `agent-cycle.sh --clear-limit <provider>`, which
-needs a human and only if sooner is wanted), while a `manual` record renders
+needs a human and only if sooner is wanted) — except for an `exhausted`
+class (issue #2243), which has neither a rollover nor a cap to raise, so the
+banner names the one way out it does have: a top-up, which the next probe
+notices on its own — while a `manual` record renders
 in the operator's voice ("set by … (manual)", never probed, `--clear-limit
 <provider>` lifts it early) rather than the detector's estimated-retry
 phrasing. `actor` falls back to the older `node` field on a record that

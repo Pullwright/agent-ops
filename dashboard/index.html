@@ -3987,6 +3987,13 @@
         : "Retrying after " + lim.resume_at + " (estimated — no reset time was given)" + by +
           (lim.class === "weekly" || lim.class === "monthly"
             ? " It clears at the plan's rollover, or sooner if you raise the cap and run " + clearCmd + "."
+            // `exhausted` (issue #2243) has neither a rollover nor a cap to
+            // raise: the account is out of credit, so a top-up is the only
+            // way out and the next probe notices it on its own. Mirrors
+            // `limit_describe`'s own exhausted arm (lib/limit-detect.sh) so
+            // this banner and the CLI say the identical thing.
+            : lim.class === "exhausted"
+            ? " It clears once the account's credit balance is topped up — the next probe notices on its own, and there is no cap to raise."
             : "");
       banners.appendChild(el("div", {class:"banner amber"}, [
         el("span", {text: "⏸ Usage-limit stand-down (" + provName + ")."}),

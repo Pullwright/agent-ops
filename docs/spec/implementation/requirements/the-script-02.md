@@ -1005,12 +1005,12 @@
       `balance_as_of` older than `analytics_retained_days`, which closes
       the lane `balance-stale` rather than compute a possibly-wrong
       remaining figure. `lane_closure` (`lib/limit-detect.sh`) folds this
-      requirement's frozen-record check with those thresholds, memoised per
-      (provider, lane) so the fold runs at most once per lane per cycle;
-      `stage_lane_frozen` (`lib/stage-run.sh`) calls it in place of a bare
+      requirement's frozen-record check with those thresholds, once per
+      call (agent-ops#3191); `stage_lane_frozen`
+      (`lib/stage-run.sh`) calls it in place of a bare
       `limit_governing_record_for` read, excluding a cap/floor-closed lane
-      from the draw exactly as a freeze already does. Neither threshold is
-      read when a lane's config sets neither.
+      from the draw exactly as a freeze already does.
+      Neither threshold is read when a lane's config sets neither.
 
       **The Console's own monthly workspace-limit refusal** ("You have
       reached your specified workspace API usage limits. You will regain
