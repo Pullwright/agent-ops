@@ -1388,7 +1388,9 @@ _standdown_orphan_branch_sweep() {
 # reads it as "claimed, skip" — the item is wedged and nothing has said so.
 # The sweep turns each provable orphan back into a state the pipeline already
 # handles: a draft PR the abandoned-drafts source recovers, or (for a ref
-# with nothing on it) no ref at all. Every node runs it, like the gc and for
+# with nothing on it) no ref at all — or, for a branch a human has already
+# declined (issue #1162), leaves the ref in place and says so (`skipped`)
+# rather than wedging the item silently. Every node runs it, like the gc and for
 # the same reason: GitHub rejects a second PR for the same head and a second
 # ref delete is a no-op, so the worst race outcome is a warning. Fleet-wide
 # like the gc, regardless of --repo. Skipped on --dry-run: the sweep opens
@@ -1402,6 +1404,8 @@ if ! (( DRY_RUN )); then
         recovered) log_event "orphan-branch-recovered" \
           "$(jq -c --arg r "$sweep_slug" '{repo: $r} + del(.action)' <<<"$sweep_action")" ;;
         released)  log_event "orphan-branch-released" \
+          "$(jq -c --arg r "$sweep_slug" '{repo: $r} + del(.action)' <<<"$sweep_action")" ;;
+        skipped)   log_event "orphan-branch-skipped" \
           "$(jq -c --arg r "$sweep_slug" '{repo: $r} + del(.action)' <<<"$sweep_action")" ;;
         deferred|warning) log_event "warning" "$(jq -c --arg r "$sweep_slug" \
           '{detail: ("orphan-branch sweep (" + $r + "): " + (del(.repo) | tostring))}' \

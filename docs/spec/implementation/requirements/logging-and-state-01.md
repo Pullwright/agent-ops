@@ -22,7 +22,7 @@
     `crash-loop-escalated`, `void-refusal-escalated`,
     `enabler-void-refusal-escalated-skipped`, `provider-unreachable`,
     `labels-ensured`, `labels-minted`, `limit-hit`, `limit-cleared`,
-    `orphan-branch-recovered`, `orphan-branch-released`,
+    `orphan-branch-recovered`, `orphan-branch-released`, `orphan-branch-skipped`,
     `issue-closed-post-merge`, `void-object-closed`, `void-retired`,
     `dependabot-rebase-requested`,
     `disabled`, `enabled`,

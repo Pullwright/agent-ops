@@ -1187,12 +1187,35 @@
     rival-branch search is the one guard that does not fail closed: it cannot make the
     ref *safer* to delete, only safer to leave as unrecovered work, so on no
     match, or on any failure to get an answer, nothing about today's
-    behaviour changes and the ordinary recovery draft still gets filed —
-    quietly on a clean "no rival found", but with a `warning` naming the
+    behaviour changes and the next guard still runs — quietly on a clean "no
+    rival found", but with a `warning` naming the
     branch when the lookup itself failed, so that gap stays visible without
-    adding noise to every ordinary recovery. Actions are capped per run
-    (three per repo per cycle, the overflow reported, never silent), logged
-    as `orphan-branch-recovered` / `orphan-branch-released` events, and
+    adding noise to every ordinary recovery. One guard remains before the
+    recovery draft is filed: **the branch's own most recent closed pull
+    request was an ordinary human decline** — carrying neither the
+    `obsolete` label nor a matching retirement event, and its work not
+    superseded by a rival's merge either — in which case the ref is left
+    untouched rather than recovered into a new draft (`action: "skipped"`,
+    `reason: "declined"`, issue #1162): a human already declined that
+    recovery, so filing an identical one again would hand back exactly what
+    they declined, and, unlike the `td-record/<ID>` case above, the ref
+    itself is not deleted, since a human is expected to delete it by hand
+    when they mean to discard it for good. This guard runs last among the
+    delete/skip checks, not first, so that either of the stronger signals
+    above — a deliberate pipeline retirement or a merged superseding
+    rival — still takes the ref even when this same branch's own most
+    recent pull request was also closed without merging (agent-ops#2979's
+    own review round, following issue #1162's original landing). A failure
+    to read this branch's own closed pull requests fails the same way as
+    every other guard here: skip the ref, warn, touch nothing. Actions are
+    capped per run
+    (three per repo per cycle, the overflow reported, never silent) —
+    `skipped` spends none of the three, since it touches nothing, but it is
+    still reached through the same cap gate every other arm is, so a run
+    that has already spent them reports this branch as `deferred` like any
+    other rather than skipping it, and the next cycle re-decides — logged
+    as `orphan-branch-recovered` / `orphan-branch-released` /
+    `orphan-branch-skipped` events, and
     every node may sweep concurrently: GitHub rejects a second open PR for
     the same head and a second ref delete is a no-op, so the worst race
     outcome is a warning. Skipped on `--dry-run`. One priced residual: a
