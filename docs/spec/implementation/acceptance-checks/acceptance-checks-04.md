@@ -1179,7 +1179,18 @@
     all. Each failure path returns 0 having posted nothing and logged a
     `warning`: the stage disabled (`approver_model_default` empty), the
     credential absent, a verdict that would not parse, a verdict the Script
-    does not recognise, and a review GitHub refused. An adjudication `refuse`
+    does not recognise, and a review GitHub refused. A verdict that would not
+    parse (`rc != 0` or an empty `status_json` even after the shared
+    `stage_salvage_result` salvage, issue #2994) is itself diagnosed rather
+    than collapsed into one string: the warning (and a matching
+    `attempt-failed` with `stage_failure: true`, so the failure is retried
+    through the ordinary bookkeeping rather than silently repeating) names an
+    API refusal (carrying `api_refusal`/`api_message`/`api_refusal_class` from
+    the shared `stage_api_refusal*` classifiers), an inactivity-kill, a
+    rate-limit kill, a plain timeout, a non-zero exit (naming the code), an
+    empty final message, or — the residual case — a non-empty, unparseable
+    final message; an adjudication engagement hitting any of these still
+    escalates exactly as the unrecognised-verdict case does. An adjudication `refuse`
     below the recurrence threshold posts `REQUEST_CHANGES` and escalates
     nothing on its own; at the threshold (a refuse streak of four — the third
     consecutive adjudication `refuse`) it also escalates, and an adjudication
