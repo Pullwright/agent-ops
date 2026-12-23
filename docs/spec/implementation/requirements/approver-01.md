@@ -123,12 +123,30 @@ with the Reviewer's own.
     becomes the body of the GitHub review the Script posts on a refusal, and
     the evidence an escalation issue carries on adjudication, so it is
     written for a reader with no other context, never merely "looks risky."
-    An unrecognised or missing `verdict`, or a stage that failed to launch or
-    produced no parseable JSON at all, is never read as either verdict: the
-    Script logs a `warning` and posts no review this round (requirement 8b)
-    — on adjudication specifically, it is treated the same as an explicit
-    `escalate` (requirement 8c), since "cannot settle" is not "nothing
-    wrong."
+    An unrecognised or missing `verdict` on a stage that *did* return
+    parseable JSON is never read as either verdict: the Script logs a
+    `warning` naming the unrecognised value and posts no review this round
+    (requirement 8b) — on adjudication specifically, it is treated the same
+    as an explicit `escalate` (requirement 8c), since "cannot settle" is not
+    "nothing wrong."
+
+    A stage that failed to launch, was refused by the API outright, timed
+    out, exited non-zero, or produced no parseable JSON at all even after
+    the bare-object salvage every stage shares (`extract_json_result`/
+    `stage_salvage_result`, `lib/stage-attempt.sh`) is a distinct case
+    (agent-ops#2994): the Script still logs a `warning` and posts no review
+    this round, but the warning's own `detail` now names *which* of five
+    causes applies — an API refusal (`stage_api_refusal`/`_message`/`_class`,
+    the same classifiers requirement 4i's own failure handling shares), an
+    inactivity or rate-limit kill, a plain timeout, a non-zero exit, or the
+    final message itself being empty versus non-empty-but-unparseable —
+    rather than one undifferentiated string. It additionally logs
+    `attempt-failed` with `stage: "approver"` and that same `detail`
+    (`stage_failure: true`), which feeds requirement 2.7's own Approver
+    crash-loop class — the same bookkeeping path a Co-Ordinator, Reviewer or
+    Implementer failure already uses, so a run of these is visible to
+    `lib/stage-health.sh` and to a fleet-wide escalation. On adjudication,
+    this still escalates exactly as the unrecognised-verdict case above.
 44. <a id="impl-44"></a>**One-shot, no resumption, same foreground-wait discipline every other
     stage in this pipeline follows.** The Approver is launched exactly once
     per Reviewer-`ready` round via `run_model_stage` (requirement 4d, the same

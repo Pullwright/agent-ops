@@ -730,7 +730,7 @@ approver_stage_complexity() {
 run_approver_stage() {
   local pr_url="$1" complexity="$2"
   local level login streak tier model="" mode="" adjudicating=0 kill_json
-  local prompt out rc status_json verdict="" reasons_json="[]"
+  local prompt out rc status_json raw_result verdict="" reasons_json="[]"
   approver_stage_posted="false"
   approver_stage_verdict=""
   approver_stage_adjudicating=0
@@ -976,15 +976,58 @@ $node_name
     stage_lane_mismatch_standdown "${state_dir:-}" approver || true
     (( ONCE )) && dump_stage_output "$out"
 
-    status_json="$(extract_json_result "$(jq -r '.result // empty' "$out" 2>/dev/null || true)" 2>/dev/null || true)"
+    raw_result="$(jq -r '.result // empty' "$out" 2>/dev/null || true)"
+    status_json="$(extract_json_result "$raw_result" 2>/dev/null || true)"
     if (( rc == 0 )) && [[ -z "$status_json" ]]; then
       status_json="$(stage_salvage_result approver "$out" "$model" "$clone_dir" || true)"
     fi
 
+    # Issue #2994: before this diagnosed which of five distinct causes left
+    # no verdict — empty output, non-JSON prose the salvage above could not
+    # recover, a timeout/wedge, a non-zero exit, or the API refusing the
+    # request outright — this branch logged one undifferentiated string and
+    # returned 0 with no `attempt-failed` at all, so the failure was
+    # invisible to `lib/stage-health.sh`'s per-stage verdict and to any
+    # fleet-wide crash-loop detection. `stage_api_refusal`/`_message`/`_class`
+    # are the same classifiers `handle_stage_failure` (lib/stage-attempt.sh)
+    # and the Enabler/Refiner's own unparseable-verdict handling already
+    # share, reused here rather than reimplemented. `detail` is deliberately
+    # free of the PR's own identity (it groups consecutive failures in
+    # `crash_loop_verdict`, which must see the *same* string across distinct
+    # pull requests to count a loop) — the API's own message, when there is
+    # one, rides separately on `api_message`.
     if (( rc != 0 )) || [[ -z "$status_json" ]]; then
-      log_event "warning" "$(jq -nc --arg u "$pr_url" \
-        --arg d "the Approver stage did not return a parseable verdict for $pr_url — no App review was posted this round" \
-        '{detail: $d, pr_url: $u}')"
+      local approver_refusal approver_refusal_msg="" approver_refusal_class="" detail
+      approver_refusal="$(stage_api_refusal "$out")"
+      if [[ -n "$approver_refusal" ]]; then
+        approver_refusal_msg="$(stage_api_refusal_message "$out")"
+        approver_refusal_class="$(stage_api_refusal_class "$out")"
+        detail="approver was refused by the API before it could run: $approver_refusal"
+      elif [[ "$rc" == "124" && "$stage_kill_reason" == "inactivity" ]]; then
+        detail="approver produced no output at all for its inactivity threshold and was stopped as wedged"
+      elif [[ "$rc" == "124" && "$stage_kill_reason" == "rate-limit" ]]; then
+        detail="approver was stopped the moment the account reported a usage limit — nothing it did after that could have succeeded"
+      elif [[ "$rc" == "124" ]]; then
+        detail="approver timed out"
+      elif [[ "$rc" != "0" ]]; then
+        detail="approver exited $rc"
+      elif [[ -z "${raw_result//[[:space:]]/}" ]]; then
+        detail="approver returned an empty final message"
+      else
+        detail="approver returned an unparseable final message"
+      fi
+      log_event "warning" "$(jq -nc --arg u "$pr_url" --arg d "$detail — no App review was posted for $pr_url this round" \
+        --arg r "$approver_refusal" --arg m "$approver_refusal_msg" --arg c "$approver_refusal_class" \
+        '{detail: $d, pr_url: $u}
+         + (if $r == "" then {} else {api_refusal: $r} end)
+         + (if $m == "" then {} else {api_message: $m} end)
+         + (if $c == "" then {} else {api_refusal_class: $c} end)')"
+      log_attempt_failed "approver" "$detail" \
+        "$(jq -nc --arg u "$pr_url" --arg r "$approver_refusal" --arg m "$approver_refusal_msg" --arg c "$approver_refusal_class" \
+           '{stage_failure: true, pr_url: $u}
+            + (if $r == "" then {} else {api_refusal: $r} end)
+            + (if $m == "" then {} else {api_message: $m} end)
+            + (if $c == "" then {} else {api_refusal_class: $c} end)')"
       if (( adjudicating )); then
         approver_escalate "$pr_url" \
           '["the adjudication engagement did not return a parseable verdict — treated as \"cannot settle\" (D18 §5.2)"]'

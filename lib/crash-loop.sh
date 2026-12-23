@@ -57,12 +57,12 @@
 # node agrees about. Torn lines are skipped (`fromjson? // empty`), exactly
 # as the dashboard's reader treats the same stream.
 
-# crash_loop_verdict THRESHOLD < union.jsonl
+# crash_loop_verdict THRESHOLD [STAGE] < union.jsonl
 # Print one JSON object per line (JSON Lines) — {stage, detail, count,
 # first_ts, last_ts, nodes, escalate, repo?, api_message?} — one line for
 # every repository (plus the repo-less fallback group) whose own tail
-# independently shows THRESHOLD or more consecutive same-detail Co-Ordinator
-# failures with no intervening same-repository Co-Ordinator success; print
+# independently shows THRESHOLD or more consecutive same-detail STAGE
+# failures with no intervening same-repository STAGE success; print
 # nothing when no group reaches THRESHOLD. `repo` is present iff the group's
 # own events carried one — the repo-less fallback group's object omits it,
 # exactly as every verdict object did before repositories were grouped, so a
@@ -71,6 +71,20 @@
 # crash-looping in the same cycle; each is a separate, independently-
 # escalatable run. A THRESHOLD that is not a positive integer prints nothing:
 # 0 (or an unset key upstream) is the feature's off switch.
+#
+# STAGE (issue #2994) defaults to `coordinator`, the class this function
+# first existed for; the Approver's own repeated "no parseable verdict"
+# rounds (`run_approver_stage`, lib/approver.sh) are the second caller,
+# passing `approver` — the identical reduction applies unchanged, since both
+# classes share the same shape: a per-repository stage attempt that either
+# logs `attempt-failed` with a detail string or logs its own `stage-end`
+# with `exit_code: 0`, and a repository that is mostly working must not be
+# read as crash-looping merely because its failures and successes interleave.
+# Grouping is still by `repo` alone, never by pull request — an Approver
+# failure on one pull request and the next on a different one in the same
+# repository, with nothing in between that reached GitHub, is exactly the
+# same loop this was built to see for the Co-Ordinator, which has no pull
+# request to key on at all.
 #
 # `api_message` (agent-ops#2308) is the newest counted event's own
 # `api_message` field, carried forward through the run the same way `nodes`
@@ -102,18 +116,18 @@
 # shellcheck disable=SC2034  # read by scripts/publish-dashboard.sh and test/union-stream.test.sh, never here.
 CRASH_LOOP_VERDICT_EVENTS="attempt-failed stage-end"
 crash_loop_verdict() {
-  local threshold="${1:-0}"
+  local threshold="${1:-0}" stage="${2:-coordinator}"
   if ! [[ "$threshold" =~ ^[0-9]+$ ]] || (( threshold < 1 )); then
     return 0
   fi
-  jq -c -R -n --argjson threshold "$threshold" '
-    # Only the Co-Ordinator failures and successes this verdict reads are
-    # gathered, filtered as the stream passes rather than out of the whole
-    # parsed log (agent-ops#1649): the same events, in the same order.
+  jq -c -R -n --argjson threshold "$threshold" --arg stage "$stage" '
+    # Only the failures and successes of the named stage are gathered,
+    # filtered as the stream passes rather than out of the whole parsed log
+    # (agent-ops#1649): the same events, in the same order.
     [ inputs | select(length > 0) | (fromjson? // empty)
       | select(
-          (.event == "attempt-failed" and (.stage // "") == "coordinator")
-          or ((.event == "stage-end") and ((.stage // "") == "coordinator")
+          (.event == "attempt-failed" and (.stage // "") == $stage)
+          or ((.event == "stage-end") and ((.stage // "") == $stage)
               and ((.exit_code // 1) == 0))
         ) ]
     # group_by sorts by key with a stable sort, so each group keeps the same
@@ -150,7 +164,7 @@ crash_loop_verdict() {
             end
           )
         | select(.count >= $threshold and .detail != "")
-        | {stage: "coordinator", detail, count, first_ts, last_ts, nodes,
+        | {stage: $stage, detail, count, first_ts, last_ts, nodes,
            escalate: (.all_transient | not)}
           + (if $repo == "" then {} else {repo: $repo} end)
           + (if .last_api_message == "" then {} else {api_message: .last_api_message} end)
@@ -295,9 +309,10 @@ crash_loop_deferred_since() {
 }
 
 # crash_loop_reverify VERDICT_JSON THRESHOLD < union.jsonl
-# Re-run whichever detector produced VERDICT_JSON (`.stage`: "coordinator"
-# dispatches to `crash_loop_verdict`, "pre-selection" to
-# `crash_loop_preselection_verdict`) against the CURRENT stdin, and print the
+# Re-run whichever detector produced VERDICT_JSON (`.stage`: "coordinator" or
+# "approver" (issue #2994) both dispatch to `crash_loop_verdict`, passing
+# `.stage` straight through so each re-runs its own reduction; "pre-selection"
+# to `crash_loop_preselection_verdict`) against the CURRENT stdin, and print the
 # fresh result iff it still names the exact same run — same `detail`, same
 # `first_ts`, same `repo` (VERDICT_JSON carrying none matches only a fresh
 # verdict that also carries none) — as VERDICT_JSON; print nothing otherwise
@@ -330,7 +345,7 @@ crash_loop_reverify() {
   first_ts="$(jq -r '.first_ts // ""' <<<"$verdict_json" 2>/dev/null)"
   repo="$(jq -r '.repo // ""' <<<"$verdict_json" 2>/dev/null)"
   case "$stage" in
-    coordinator) fresh="$(crash_loop_verdict "$threshold")" ;;
+    coordinator|approver) fresh="$(crash_loop_verdict "$threshold" "$stage")" ;;
     pre-selection) fresh="$(crash_loop_preselection_verdict "$threshold")" ;;
     *) return 0 ;;
   esac

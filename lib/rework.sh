@@ -161,8 +161,8 @@ rework_claim_race_duplicate_fields() {
 # is `crash_loop_verdict`/`crash_loop_preselection_verdict`'s own object
 # ({stage, detail, count, first_ts, last_ts, nodes}), carried whole as
 # `evidence` since it is the detector's own raw output. `attributed_stage` is
-# VERDICT_JSON's own `stage` ("coordinator" or "pre-selection") — evidence,
-# not inference. Fleet-wide: no repo/item.
+# VERDICT_JSON's own `stage` ("coordinator", "approver" or "pre-selection") —
+# evidence, not inference. Fleet-wide: no repo/item.
 rework_crash_loop_fields() {
   local verdict="${1:-{\}}" stage
   stage="$(jq -r '.stage // ""' <<<"$verdict" 2>/dev/null)"

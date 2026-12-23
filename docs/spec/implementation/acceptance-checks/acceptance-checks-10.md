@@ -302,7 +302,7 @@
    with no output changes no limit state and the reason ends
    `(probe: inconclusive)`. `--dry-run` with the same injected event launches
    no probe.
-5a. <a id="impl-ac-5a"></a>**A crash loop, of either class and in each configured repository
+5a. <a id="impl-ac-5a"></a>**A crash loop, of any class and in each configured repository
    independently, is detected once and escalated once (requirement 2.7).**
    `test/crash-loop.test.sh` passes: for
    `crash_loop_verdict`, a stream of threshold-many consecutive same-detail
@@ -312,7 +312,17 @@
    precedes an `unparseable final message` failure, which counts as one, not
    threshold-plus); a detail change restarts the count at one; item-stage
    failures and other nodes' noise never contribute; a threshold of 0 is the
-   off switch. Per-repository grouping (agent-ops#1630): repository A
+   off switch. `crash_loop_verdict` takes STAGE as a second, optional
+   argument, defaulting to `coordinator` (agent-ops#2994): passed `approver`,
+   the identical reduction counts the Approver's own repeated "no parseable
+   verdict" rounds (`run_approver_stage`'s `attempt-failed` with `stage:
+   "approver"`) instead, grouped and reset exactly as the Co-Ordinator class
+   is, and the two classes never share a count even interleaved in the same
+   stream — a Co-Ordinator success resets only the Co-Ordinator's own run, an
+   Approver success only the Approver's. `crash_loop_reverify` dispatches
+   `approver` to `crash_loop_verdict` exactly as it does `coordinator`,
+   passing `.stage` straight through, so a deferred retry for this class is
+   re-verified rather than dropped. Per-repository grouping (agent-ops#1630): repository A
    accumulating `crash_loop_after` consecutive same-detail failures while
    repository B succeeds every cycle in between still yields A's own verdict,
    untouched by B's success; an event carrying no `repo` at all still yields

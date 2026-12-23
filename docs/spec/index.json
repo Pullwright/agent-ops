@@ -1182,7 +1182,7 @@
       "label": "5a",
       "anchor": "impl-ac-5a",
       "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-10.md",
-      "title": "A crash loop, of either class and in each configured repository"
+      "title": "A crash loop, of any class and in each configured repository"
     },
     "IMPL AC 5b": {
       "kind": "impl-ac",
