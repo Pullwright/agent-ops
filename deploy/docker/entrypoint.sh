@@ -185,9 +185,33 @@ fi
 # above, never this one. Defaulted to a subdirectory of it, the same default
 # the adapter itself falls back to when `GROK_HOME_API` names nothing, so
 # the two never drift apart on where a forced `api` launch actually looks.
+#
+# Brought to the same shape the image gives `$GROK_HOME` itself — group
+# `stage`, group-writable, setgid (deploy/docker/Dockerfile's own
+# `chmod 2770`) — and not left to `mkdir`: Grok runs as the stage user
+# (deploy/docker/grok-shim.sh) and keeps its own sessions and logs inside
+# whichever home it is pointed at, so a forced `api` launch needs this
+# directory writable by *that* user, not merely by `agent`. A bare `mkdir`
+# under the 2770 parent inherits the group and the setgid bit but not the
+# group-write bit, which this script's own umask clears, leaving a directory
+# the stage user can read and traverse but never write. `require_writable`
+# below cannot catch that: it asks whether `agent`, which owns the directory,
+# can write it. Not fatal, same stance as the Claude configuration's own
+# reshaping above — a directory this could not fix fails the first forced
+# `api` launch loudly, which is where the cause will be looked for.
+#
+# The seeded `config.toml` itself stays `agent`'s to write (mode 0644,
+# readable by the group and no more), so the pin that forces this lane is
+# not a file the stage user can rewrite in place.
 : "${GROK_HOME_API:=$GROK_HOME/api-only}"
 export GROK_HOME_API
 mkdir -p "$GROK_HOME_API"
+if getent group stage >/dev/null 2>&1; then
+  if ! chgrp stage "$GROK_HOME_API" 2>/dev/null \
+     || ! chmod 2770 "$GROK_HOME_API" 2>/dev/null; then
+    say "WARNING: could not give the stage user the Grok Build key-only home in $GROK_HOME_API"
+  fi
+fi
 require_writable "$GROK_HOME_API" "the Grok Build key-only configuration directory"
 if [[ -w "$GROK_HOME_API" && ! -e "$GROK_HOME_API/config.toml" ]]; then
   printf '%s\n' '[storage]' 'cleanup_ttl_days = 1' '[models]' 'max_retries = 6' \
