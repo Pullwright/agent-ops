@@ -920,11 +920,11 @@
       absent. Both lanes shut by config alone is not this and stays
       requirement 4d's `no-open-lane` refusal.
       This check gates the Co-Ordinator against its own resolved provider
-      (`check_provider`); the Implementer, Enabler and Refiner re-checks
-      cover their own provider conservatively — by provider alone, not yet
-      the lane — so "any lane of my provider is frozen" remains a safe,
-      coarser, answer to "should I launch" for those; the Reviewer launch
-      carries none yet (agent-ops#2661).
+      (`check_provider`); the Enabler and Refiner re-checks cover their own
+      provider conservatively — by provider alone, not yet the lane — so "any
+      lane of my provider is frozen" remains a safe, coarser answer for
+      those. The Implementer re-check narrows to the lane instead (issue
+      #3141); the Reviewer launch carries none yet (agent-ops#2661).
 
       The same signal arrives on two carriers per lane, and the **later**
       `resume_at` wins: the log union's most recent `limit-hit` for

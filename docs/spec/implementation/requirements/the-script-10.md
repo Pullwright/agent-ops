@@ -573,6 +573,17 @@
     manual record never is — and lifted only by `--clear-limit
     <provider>/<lane>` or its own bound passing.
 
+    Closing one lane idles only the work that genuinely needs it, not the
+    whole provider — but which readers narrow that far is uneven (issue
+    #3141). A stage launch itself falls through to the provider's other lane
+    for as long as this one stays closed (`lib/stage-run.sh`'s
+    `stage_lane_draw`), and the Implementer's own per-item pre-flight
+    re-check (`lib/coordinator-phase.sh` 5d) narrows the same way, deferring
+    an item only when neither lane is open. The Enabler's, the Refiner's and
+    the Monitor cycle's own pre-flight/stand-down re-checks stay
+    provider-wide (requirement 2.1): each idles for the whole provider while
+    this one lane stays closed, not just the lane this command names.
+
     `--kill-merge-autonomy [<reason>]` and `--restore-merge-autonomy`
     (requirement 2.3b) manage the D18 kill switch and run no cycle either. Like
     `--clear-limit` this is deliberately not `--disable`/`--enable`: killing

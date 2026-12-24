@@ -459,9 +459,16 @@ stops cycles from starting (shared with review-cycle.sh).
                      fleet/limit.json for exactly that `<provider>/<lane>`:
                      never probed (1b) and never auto-cleared (#244), honoured
                      until its own bound passes or `--clear-limit
-                     <provider>/<lane>` lifts it early. A stage of that
-                     provider falls through to its other lane for as long as
-                     this one stays closed. Needs a bound — --for or --until,
+                     <provider>/<lane>` lifts it early. A stage launch itself
+                     falls through to that provider's other lane for as long
+                     as this one stays closed (`stage_lane_draw`), and the
+                     Implementer's own per-item pre-flight check narrows the
+                     same way, deferring an item only when neither lane is
+                     open (issue #3141). The Enabler, the Refiner and the
+                     Monitor cycle's own pre-flight/stand-down checks stay
+                     provider-wide, though: each idles for the whole provider
+                     while this one lane stays closed, not just the lane this
+                     command names. Needs a bound — --for or --until,
                      same grammar as --disable/--drain — since an unbounded
                      closure with no reminder is how a terms concern becomes a
                      silent, permanent half-outage; `--for forever` states

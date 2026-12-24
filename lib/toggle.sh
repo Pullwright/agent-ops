@@ -990,18 +990,24 @@ fleet_limit_resume_at() {
 # fleet_limit_resume_at_for STATE_REPO STATE_DIR PROVIDER [LANE]
 # fleet_limit_resume_at, narrowed to PROVIDER via limit_flag_record_for
 # (lib/limit-detect.sh): empty unless the live flag's own record applies to
-# PROVIDER — it is PROVIDER's own, or it carries no provider at all. The live,
-# fast-path re-check lib/coordinator-phase.sh (5d, per item), lib/enabler.sh
-# and lib/refinement.sh each make right before their own stage launches,
-# scoped the same way the main stand-down check is — all three
-# call this with 3 arguments, deliberately leaving LANE unset
-# (issue #2242): a record scoped to one lane of PROVIDER still answers a
-# 3-argument call, so these pre-launch checks stay conservative (idle on
-# any lane of their own provider standing down) rather than needing their own
-# lane-fallthrough logic — the stage launch itself (lib/stage-run.sh's
-# `stage_lane_draw`) is what actually falls through to the open lane. With
-# LANE given, also narrowed one level further — no production caller passes
-# it here today (lib/standdown.sh's main gate narrows the same way but reads
+# PROVIDER — it is PROVIDER's own, or it carries no provider at all.
+# lib/enabler.sh and lib/refinement.sh each make a live, fast-path re-check
+# right before their own stage launches, scoped the same way the main
+# stand-down check is — both call this with 3 arguments, deliberately leaving
+# LANE unset (issue #2242): a record scoped to one lane of PROVIDER still
+# answers a 3-argument call, so these pre-launch checks stay conservative
+# (idle on any lane of their own provider standing down) rather than needing
+# their own lane-fallthrough logic — the stage launch itself (lib/stage-run.sh's
+# `stage_lane_draw`) is what actually falls through to the open lane.
+# lib/coordinator-phase.sh's own re-check (5d, per item) is no longer one of
+# these conservative callers: since issue #3141 it narrows to the item's own
+# lane itself via `limit_lane_configured_open`/`stage_lane_frozen`, and only
+# reaches this function — still with 3 arguments — once both of the
+# provider's lanes have already been judged closed, purely to word the
+# deferral's own log line with the "until when" a human can read at a
+# glance, not to decide whether to defer. With LANE given, also narrowed one
+# level further — no production caller passes it here today
+# (lib/standdown.sh's main gate narrows the same way but reads
 # `limit_flag_record_for` directly rather than through this function); the
 # 4-argument form is exercised directly by test/toggle.test.sh.
 fleet_limit_resume_at_for() {
