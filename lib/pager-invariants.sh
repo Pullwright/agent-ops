@@ -257,12 +257,16 @@
 #                           practice, since a third party reviewing an
 #                           autonomous pipeline's own draft ahead of the
 #                           Approver is not the ordinary case this invariant
-#                           needs to rule out), no approver-verdict, no
-#                           warning naming it and no approver-unreviewed-
-#                           engaged event *at all* — never merely stale, the
+#                           needs to rule out), no approver-verdict and no
+#                           warning naming it — never merely stale, the
 #                           total silence that is requirement 46's own
 #                           unreviewed trigger (#890) never having run for
-#                           this pull request even once. Caught: PR #1059,
+#                           this pull request even once, and still true once
+#                           this invariant's own remedy has logged an
+#                           approver-unreviewed-engaged event for the pull
+#                           request: that event is the remedy's own write,
+#                           never a real review, so it does not disqualify
+#                           the candidate (#1351). Caught: PR #1059,
 #                           stranded when the kill-switch read failed closed
 #                           with no log line (#1081) — exactly the silent
 #                           skip this invariant is built to notice from

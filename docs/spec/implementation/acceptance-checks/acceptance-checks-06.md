@@ -202,11 +202,16 @@
     issue. `pr-unreviewed` fires on a stubbed `pr list` naming a ready,
     non-draft, `pr_label` pull request older than
     `PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS` with an empty
-    `reviewDecision` and no `approver-verdict`/`approver-unreviewed-engaged`/
-    matching `warning` event in the union log; does not fire on a draft, on
+    `reviewDecision` and no `approver-verdict`/matching `warning` event in
+    the union log; does not fire on a draft, on
     one younger than the cutoff, on one whose `reviewDecision` already names
-    a standing decision, or on one already carrying any of the three
-    disqualifying union-log events; its remedy logs a fresh
+    a standing decision, or on one already carrying either of the two
+    disqualifying union-log events; it does still fire on one carrying an
+    `approver-unreviewed-engaged` event, that being this invariant's own
+    remedy's write rather than a real review (agent-ops#1351) — a fixture
+    feeds the remedy's own freshly-logged event back in as the next cycle's
+    union log and asserts the same pull request still fires, so the page
+    survives its own remedy. Its remedy logs a fresh
     `approver-unreviewed-engaged` event (`result: "unavailable-no-engage"`)
     for every candidate found, re-deriving the candidate set live rather than parsing
     the evidence string, and reports how many it enqueued.
