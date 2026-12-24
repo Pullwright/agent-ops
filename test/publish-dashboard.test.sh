@@ -368,6 +368,39 @@ assert_eq "cost_rows carries lane per row too, matching by_lane's own reading" \
   "true" "$(jq -r --arg cid "$lcid_api" \
     '.counts.cost_rows[] | select(.cycle==$cid) | (.lane=="api")' <<<"$ldata")"
 
+# --- Grok Build's own apiKeySource vocabulary maps to the same two lanes --
+#     (issue #2246): `user` to api, `oauth` to subscription — read off the
+#     identical field Claude Code's own `none`/`ANTHROPIC_API_KEY`/etc. is,
+#     never confused with "unknown" the way an unrecognised value would be.
+x="$(new_home nodeX)"
+xcid_api="${today_day}T071000Z-81"
+xcid_sub="${today_day}T071100Z-82"
+xd="$x/.local/state/poetic-agents/cycles"
+mkdir -p "$xd/$xcid_api" "$xd/$xcid_sub"
+printf '{"type":"result","subtype":"success","total_cost_usd":0.5,"duration_ms":5,"num_turns":1,"is_error":false,"modelUsage":{"grok-build-0.1":{"costUSD":0.5}},"result":"ok"}' \
+  > "$xd/$xcid_api/coordinator.out"
+printf '{"type":"system","subtype":"init","apiKeySource":"user"}\n' \
+  > "$xd/$xcid_api/coordinator.stream.jsonl"
+printf '{"type":"result","subtype":"success","total_cost_usd":null,"duration_ms":5,"num_turns":1,"is_error":false,"modelUsage":{"grok-build-0.1":{"costUSD":null}},"result":"ok"}' \
+  > "$xd/$xcid_sub/coordinator.out"
+printf '{"type":"system","subtype":"init","apiKeySource":"oauth"}\n' \
+  > "$xd/$xcid_sub/coordinator.stream.jsonl"
+
+run_publish "$x"
+xdata="$(data_of "$x")"
+
+assert_eq "a Grok Build \"user\" apiKeySource lands under by_lane's api row, not unknown" \
+  "0.5" "$(jq -r '.counts.by_lane[] | select(.lane=="api") | .usd' <<<"$xdata")"
+assert_eq "cost_rows agrees: the \"user\" transcript's own row names the api lane" \
+  "true" "$(jq -r --arg cid "$xcid_api" \
+    '.counts.cost_rows[] | select(.cycle==$cid) | (.lane=="api")' <<<"$xdata")"
+assert_eq "a Grok Build \"oauth\" apiKeySource lands under by_lane's subscription row" \
+  "true" "$(jq -r --arg cid "$xcid_sub" \
+    '.counts.cost_rows[] | select(.cycle==$cid) | (.lane=="subscription")' <<<"$xdata")"
+assert_eq "...never under unknown" \
+  "[]" "$(jq -cS --arg cid "$xcid_sub" \
+    '.counts.cost_rows | map(select(.cycle==$cid and .lane=="unknown"))' <<<"$xdata")"
+
 # --- A torn stream must not cost its neighbours their lane (issue #2239) ----
 # A stage killed on `inactivity`/`backstop` tears its stream's final line by
 # construction, and jq abandons a whole invocation at its first parse error.

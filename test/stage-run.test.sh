@@ -1003,10 +1003,11 @@ PROVIDER_LANES[anthropic]='{"api":{"weight":2,"enabled":true},"subscription":{"w
 #         lane, by the same seeded rule stage_lane_draw already uses --------
 # Both credentials present throughout (module-level ANTHROPIC_API_KEY/
 # CLAUDE_CONFIG_DIR=$sub_present_dir above 6a); xai is configured with the
-# grok-build substrate, which has no lane_present function of its own, so a
-# grok-4.7 member is never screened or excluded for a lane reason (today only
-# claude-code manages lanes at all — run_model_stage's own "Presence"
-# paragraph).
+# grok-build substrate, which manages lanes too (issue #2246) — XAI_API_KEY
+# is set for the rest of this section, so its own api lane is unconditionally
+# open (D4's own precedence: `api` whenever it is present) and a grok-4.7
+# member is never screened or excluded for a lane reason.
+export XAI_API_KEY="xai-test-placeholder"
 providers_load "$(jq -nc '{xai: {substrate: "grok-build"}}')"
 # shellcheck disable=SC2154  # mix_model_key: assigned by model_key_load_into below, the assigning form
 model_key_load_into mix_model_key mix_model_key \
@@ -1041,10 +1042,10 @@ assert_eq "...and an ordinary (non-set) value resolves unchanged, with no extra 
 # --- 6j1. A member whose only lane is closed is skipped for the next -------
 # anthropic's only credential, the subscription one (CLAUDE_CONFIG_DIR
 # below points at an empty directory — 6e's own "absent" fixture, reused
-# read-only), is absent; grok-4.7 is still always available (no lane
-# management for grok-build at all), so every draw of this 5:1 set — heavily
-# weighted toward the now-closed sonnet member — settles on grok-4.7
-# regardless of seed.
+# read-only), is absent; grok-4.7 is still always available (XAI_API_KEY,
+# exported just above, keeps its own api lane open throughout), so every
+# draw of this 5:1 set — heavily weighted toward the now-closed sonnet
+# member — settles on grok-4.7 regardless of seed.
 export CLAUDE_CONFIG_DIR="$sub_absent_dir"
 unset ANTHROPIC_API_KEY
 # shellcheck disable=SC2154  # mix_closed_key: assigned by model_key_load_into below, the assigning form
@@ -1061,6 +1062,7 @@ assert_eq "a member whose only lane is closed is skipped for the next, every tim
   "1" "$mix_closed_all_grok"
 export ANTHROPIC_API_KEY="sk-ant-test-placeholder"
 export CLAUDE_CONFIG_DIR="$sub_present_dir"
+unset XAI_API_KEY
 providers_load "null"
 
 # --- 6k. The fleet union is never read, through every scenario above --------

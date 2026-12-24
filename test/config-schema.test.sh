@@ -1457,11 +1457,13 @@ assert_doctor "doctor passes a providers entry with no lanes block at all, resol
   "providers block is well-formed"
 
 # --- xai/subscription has no cost measure (PROVIDER_LANE_NO_MEASURE,
-#     lib/model-id.sh) — no statement (#2248) and no substrate-reported cost
-#     (#2246's own adapter has not landed), so a cap or a floor on it can
-#     never be enforced and is refused rather than silently accepted. `xai`
-#     names `grok-build`, an installed substrate open to any provider name
-#     (#2134), so the lanes fault asserted here is the entry's only one. ---
+#     lib/model-id.sh) — no statement (#2248), and the adapter's own
+#     substrate-reported cost (#2246) is always nulled on this lane (xAI's
+#     wire format reports an unknown cost as a literal `0`), so a cap or a
+#     floor on it can never be enforced and is refused rather than silently
+#     accepted. `xai` names `grok-build`, an installed substrate open to any
+#     provider name (#2134), so the lanes fault asserted here is the entry's
+#     only one. ---
 assert_doctor "doctor refuses a spend_cap_usd on xai/subscription, which has no cost measure" \
   '.providers = {"xai": {"substrate": "grok-build", "lanes": {"subscription": {"spend_cap_usd": 5}}}}' 1 \
   'providers.xai.lanes.subscription: xai/subscription has no cost measure — spend_cap_usd is refused on it'

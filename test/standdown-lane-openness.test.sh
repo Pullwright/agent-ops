@@ -224,10 +224,17 @@ assert_eq "both lanes closed by config, nothing frozen, invents no stand-down" \
 # to the same lane-wildcard bucket and arrive here already frozen together —
 # the lending block's own guard never fires, and the combined path handles
 # the single record exactly as it did before this issue.
+#
+# `future-substrate` is a stand-in, not a real substrate name: both installed
+# substrates (`claude-code`, and `grok-build` since issue #2246) declare a
+# `substrate_<name>_lane_present` of their own, so this models the
+# degradation for one that does not — this test's own minimal sourcing
+# (lib/lane.sh alone, never either substrate adapter) never defines one for
+# any name regardless, which is what keeps this fixture exercising that path.
 
-PROVIDER_SUBSTRATE[xai]=grok-build
+PROVIDER_SUBSTRATE[acme]=future-substrate
 assert_eq "a substrate declaring no lane_present reads both lanes as open, so nothing is lent" \
-  'none' "$(run_gate 0 0 "$default_lanes" 1 0 xai)"
+  'none' "$(run_gate 0 0 "$default_lanes" 1 0 acme)"
 assert_eq "…and neither credential present on a managed substrate reads the same way" \
   'none' "$(run_gate 0 0 "$default_lanes" 1 0)"
 assert_eq "one identical record freezing both lanes alike still reaches the combined path" \
@@ -235,7 +242,7 @@ assert_eq "one identical record freezing both lanes alike still reaches the comb
   "$(run_gate_one_record anthropic 1 1 1)"
 assert_eq "…and does so for a substrate with no lanes at all" \
   'combined {"resume_at":"2099-01-01T00:00:00Z"} one-since' \
-  "$(run_gate_one_record xai 0 0 1)"
+  "$(run_gate_one_record acme 0 0 1)"
 
 # --- limit_probe_lane: the lane 2.1b's probe is forced onto ----------------
 # `stage_lane_draw` excludes a frozen lane by design, and 2.1b probes exactly
@@ -260,7 +267,7 @@ assert_eq "…which is subscription where that is the lane the CLI would use una
 assert_eq "…and api first where both are open" \
   'api' "$(probe_lane anthropic 1 1 "$split_lanes" '{}')"
 assert_eq "a substrate that manages no lanes forces none, so the probe launches unmanaged" \
-  '' "$(probe_lane xai 1 1 "$default_lanes" '{}')"
+  '' "$(probe_lane acme 1 1 "$default_lanes" '{}')"
 assert_eq "…as does a node holding neither credential" \
   '' "$(probe_lane anthropic 0 0 "$default_lanes" '{}')"
 
