@@ -202,16 +202,21 @@
     issue. `pr-unreviewed` fires on a stubbed `pr list` naming a ready,
     non-draft, `pr_label` pull request older than
     `PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS` with an empty
-    `reviewDecision` and no `approver-verdict`/matching `warning` event in
-    the union log; does not fire on a draft, on
-    one younger than the cutoff, on one whose `reviewDecision` already names
-    a standing decision, or on one already carrying either of the two
-    disqualifying union-log events; it does still fire on one carrying an
-    `approver-unreviewed-engaged` event, that being this invariant's own
-    remedy's write rather than a real review (agent-ops#1351) — a fixture
-    feeds the remedy's own freshly-logged event back in as the next cycle's
-    union log and asserts the same pull request still fires, so the page
-    survives its own remedy. Its remedy logs a fresh
+    `reviewDecision` and no `approver-verdict`/matching `warning` event, and
+    no `approver-unreviewed-engaged` event that reached a verdict (`result:
+    "posted"` or `"unposted"`), in the union log; does not fire on a draft,
+    on one younger than the cutoff, on one whose `reviewDecision` already
+    names a standing decision, or on one already carrying any of the three
+    disqualifying union-log events — including an `approver-unreviewed-
+    engaged` event shaped like a real sweep engagement that reached a
+    verdict it could not post (`result: "unposted"`), the agent-ops#988 case
+    this invariant must not re-admit as a candidate. It does still fire on
+    one carrying an `approver-unreviewed-engaged` event whose `result` is
+    `unavailable-no-engage`, that being this invariant's own remedy's write
+    rather than a real review (agent-ops#1351) — a fixture feeds the
+    remedy's own freshly-logged event back in as the next cycle's union log
+    and asserts the same pull request still fires, so the page survives its
+    own remedy. Its remedy logs a fresh
     `approver-unreviewed-engaged` event (`result: "unavailable-no-engage"`)
     for every candidate found, re-deriving the candidate set live rather than parsing
     the evidence string, and reports how many it enqueued.

@@ -1912,10 +1912,14 @@ pr_created_recent="$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
 # #10 ready, no standing review, never touched: a candidate. #11 is a
 # draft. #12 already carries a standing (APPROVED) decision. #13 is younger
 # than the engage cutoff. #14 carries an approver-unreviewed-engaged event
-# — agent-ops#1351: that event is this invariant's own pipeline-act remedy
-# writing, never a real review, so it does NOT disqualify #14; #14 is a
-# candidate too, right alongside #10. #15/#16 are each excluded by one of
-# the two disqualifying union-log events below, one apiece.
+# shaped exactly like this invariant's own pipeline-act remedy's write
+# (`result: "unavailable-no-engage"`) — agent-ops#1351: that result never
+# reached a verdict, is never a real review, so it does NOT disqualify #14;
+# #14 is a candidate too, right alongside #10. #15/#16/#17 are each
+# excluded by one of the three disqualifying union-log events below, one
+# apiece — #17's is a real sweep engagement that reached a verdict it could
+# not post (`result: "unposted"`, lib/approver.sh:2166/agent-ops#988), the
+# scoped case the review on this pull request added.
 STUB_GH_PR_LIST_BY_REPO=(
   [o/r]="$(jq -sc '.' <<PR_ROWS
 $(pr_row 10 "https://github.com/o/r/pull/10" false ""         "$pr_created_old"    "sha10")
@@ -1925,6 +1929,7 @@ $(pr_row 13 "https://github.com/o/r/pull/13" false ""         "$pr_created_recen
 $(pr_row 14 "https://github.com/o/r/pull/14" false ""         "$pr_created_old"    "sha14")
 $(pr_row 15 "https://github.com/o/r/pull/15" false ""         "$pr_created_old"    "sha15")
 $(pr_row 16 "https://github.com/o/r/pull/16" false ""         "$pr_created_old"    "sha16")
+$(pr_row 17 "https://github.com/o/r/pull/17" false ""         "$pr_created_old"    "sha17")
 PR_ROWS
 )"
 )
@@ -1932,12 +1937,14 @@ PR_ROWS
 pru_log="$WORKDIR/pr-unreviewed.jsonl"
 write_log "$pru_log" \
   "$(jq -nc '{ts:"2026-01-01T00:00:00Z", node:"n1", cycle:"c1", event:"approver-unreviewed-engaged",
-    pr_url:"https://github.com/o/r/pull/14", repo:"o/r", head:"sha14", result:"unavailable"}')" \
+    pr_url:"https://github.com/o/r/pull/14", repo:"o/r", head:"sha14", result:"unavailable-no-engage"}')" \
   "$(jq -nc '{ts:"2026-01-01T00:00:00Z", node:"n1", cycle:"c1", event:"approver-verdict",
     pr_url:"https://github.com/o/r/pull/15", repo:"o/r", verdict:"changes-requested"}')" \
   "$(jq -nc '{ts:"2026-01-01T00:00:00Z", node:"n1", cycle:"c1", event:"warning",
     pr_url:"https://github.com/o/r/pull/16",
-    detail:"could not read the Approver App'\''s own login — no App review was posted"}')"
+    detail:"could not read the Approver App'\''s own login — no App review was posted"}')" \
+  "$(jq -nc '{ts:"2026-01-01T00:00:00Z", node:"n2", cycle:"c2", event:"approver-unreviewed-engaged",
+    pr_url:"https://github.com/o/r/pull/17", repo:"o/r", head:"sha17", result:"unposted"}')"
 
 PAGER_EVAL_REPOS_JSON='[{"slug":"o/r"}]'
 PAGER_EVAL_PR_LABEL="autonomous-agent"
@@ -1949,13 +1956,15 @@ assert_eq "  ... evidence names #10" "1" "$(grep -c 'o/r#10' <<<"$(jq -r '.evide
 assert_eq "  ... the draft (#11) is excluded" "0" "$(grep -c 'o/r#11' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... the already-decided review (#12) is excluded" "0" "$(grep -c 'o/r#12' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... the too-young pull request (#13) is excluded" "0" "$(grep -c 'o/r#13' <<<"$(jq -r '.evidence' <<<"$verdict")")"
-assert_eq "  ... agent-ops#1351: the already-engaged pull request (#14) is NOT excluded — its own old approver-unreviewed-engaged event is not a real review" "1" \
+assert_eq "  ... agent-ops#1351: the already-engaged pull request (#14) is NOT excluded — its own old approver-unreviewed-engaged event (unavailable-no-engage) is not a real review" "1" \
   "$(grep -c 'o/r#14' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... the already-verdicted pull request (#15) is excluded" "0" "$(grep -c 'o/r#15' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... the already-warned pull request (#16) is excluded" "0" "$(grep -c 'o/r#16' <<<"$(jq -r '.evidence' <<<"$verdict")")"
-# Both declared types are what exclude #15 and #16: one dropped from the
-# declaration, and the reduction would name a pull request the whole
-# fixture does not.
+assert_eq "  ... the pull request whose real engagement reached a verdict it could not post (#17, result unposted) is excluded" "0" \
+  "$(grep -c 'o/r#17' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+# All three declared types are what exclude #15, #16 and #17: one dropped
+# from the declaration, and the reduction would name a pull request the
+# whole fixture does not.
 assert_reduced_verdict_eq pr-unreviewed "[]" "$pru_log"
 
 pager_remedy_pr="$WORKDIR/pager-remedy-pr.jsonl"
@@ -1975,6 +1984,8 @@ assert_eq "  ... logging a fresh approver-unreviewed-engaged event for #10" "1" 
   "$(grep -c '\"pr_url\":\"https://github.com/o/r/pull/10\"' "$pager_remedy_pr")"
 assert_eq "  ... and a fresh one for #14" "1" \
   "$(grep -c '\"pr_url\":\"https://github.com/o/r/pull/14\"' "$pager_remedy_pr")"
+assert_eq "  ... but none for #17 (agent-ops#988: already disqualified, never re-engaged from here)" "0" \
+  "$(grep -c '\"pr_url\":\"https://github.com/o/r/pull/17\"' "$pager_remedy_pr")"
 # agent-ops#3019: this framework can never attempt a real engagement (no
 # clone, no model credential), so it is always unavailable-no-engage, never
 # the unavailable-killed a model process that actually started could be.

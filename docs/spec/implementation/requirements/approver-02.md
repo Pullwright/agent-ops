@@ -834,12 +834,19 @@
       an `approver-unreviewed-engaged` event for it: that event records only
       that the remedy itself engaged, never a real review or verdict, so it
       does not disqualify the pull request from this invariant's own
-      candidate set (#1351). The page therefore stays `fired` for as long as
+      candidate set (#1351). A real engagement's own `approver-unreviewed-
+      engaged` event still disqualifies once it reaches a verdict (`result:
+      "posted"` or `"unposted"`) — the same split requirement 46's own
+      restale sweep (`lib/approver.sh:2146`) uses to stop re-engaging a pull
+      request whose verdict it reached but could not post, so a pull request
+      that guard is deliberately holding never becomes a pr-unreviewed
+      candidate either. The page therefore stays `fired` for as long as
       the pull request remains genuinely unreviewed — `pager_evaluate`'s own
       event-sourced lifecycle (above) treats a continuing `fired:true`
       result as transition-only, so this neither re-files a second tracking
       issue nor re-runs the remedy every cycle — and clears only once a
-      standing review or an `approver-verdict` actually lands. A cutoff that fails to
+      standing review, an `approver-verdict`, a warning, or a real
+      engagement that reaches a verdict actually lands. A cutoff that fails to
       produce a usable value — a schema-illegal
       `approver_unreviewed_engage_after_hours` (e.g. `"2h"`), rejected by
       `_pager_pr_unreviewed_candidates`'s own upstream numeric-format guard
