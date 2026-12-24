@@ -92,6 +92,11 @@ pass_available_block="$(extract open_question_pass_available)"
 adjudicated_before_block="$(extract open_question_adjudicated_before)"
 escalate_block="$(extract open_question_escalate)"
 adjudicate_block="$(extract run_open_question_adjudication)"
+# Part E below exercises this one for real too (never stubbed, unlike every
+# other harness in this file), alongside the real `escalate_block` — the
+# question text these two hand each other is exactly what agent-ops#3143
+# found dropped.
+latest_block="$(extract landing_open_question_latest)"
 # The requirement 8f re-filing guard (agent-ops#779) reuses these two pure
 # comparators verbatim from lib/escalation-autonomy.sh (they are `approver_
 # escalate`'s own guard too — see test/approver.test.sh) rather than
@@ -110,7 +115,8 @@ for pair in "resolve_block:_landing_open_question_resolve" "refuse_block:_landin
             "pass_available_block:open_question_pass_available" \
             "adjudicated_before_block:open_question_adjudicated_before" \
             "escalate_block:open_question_escalate" \
-            "adjudicate_block:run_open_question_adjudication"; do
+            "adjudicate_block:run_open_question_adjudication" \
+            "latest_block:landing_open_question_latest"; do
   var="${pair%%:*}" name="${pair#*:}"
   if [[ -z "${!var}" ]]; then
     echo "FAIL - could not extract $name from lib/landing.sh — has it moved?" >&2
@@ -656,6 +662,87 @@ assert_contains "a window of 0 always files" \
 run_case_d QUESTIONS_JSON="$QUESTIONS"
 assert_not_contains "no recent close: no 'why it's back' section" \
   "Why this is back" "$(cat "$tmp_dir/body.md")"
+
+echo
+
+# ============================================================================
+# Part E (agent-ops#3143): `landing_open_question_latest` feeding
+# `open_question_escalate` for real, both lifted verbatim — unlike every
+# harness above, which stubs one or the other. Poetic-Poems/poetic-fiddle#607
+# shipped with its "## The question" section reading literally "(no question
+# text recorded)" because `$union_log` — a fleet snapshot taken once at cycle
+# start — was read alone, unioned with nothing, while the very question it
+# was missing had just been appended to this same process's own `$log_file`
+# moments earlier in that same cycle. This reproduces exactly that ordering:
+# `$union_log` is sealed (written, then never touched again) before
+# `$log_file` ever learns of the question, and the escalation path runs only
+# after both exist — the same "raise, then immediately escalate" sequence
+# agent-ops#3143's own evidence traced in production.
+# ============================================================================
+
+cat >"$tmp_dir/harness_e.sh" <<'HARNESS'
+set -euo pipefail
+enabler_escalation_label="agent-escalation"
+LANDING_OPEN_QUESTION_LABEL="open-question"
+cycle_id="20260825T000000Z-test-1"
+node_name="test-node"
+cycle_dir="$T/cycle"
+union_log="$T/union.jsonl"
+log_file="$T/log.jsonl"
+escalation_refile_after_hours="24"
+mkdir -p "$cycle_dir"
+
+log_event() { printf '%s\t%s\n' "$1" "$2" >>"$T/events"; }
+
+escalation_open_existing() { return 0; }
+escalation_recent_close() { return 0; }
+create_escalation_issue() {
+  cat "$5" >"$T/body.md"
+  printf '42\thttps://github.com/Poetic-Poems/agent-ops/issues/42'
+}
+HARNESS
+
+{
+  printf '%s\n' "$latest_block"
+  printf '%s\n' "$refile_suppressed_block"
+  printf '%s\n' "$event_logged_since_block"
+  printf '%s\n' "$escalate_block"
+  printf 'QUESTIONS_JSON="$(landing_open_question_latest "%s" "$union_log" "$log_file")"\n' \
+    'https://github.com/Poetic-Poems/agent-ops/pull/512'
+  printf 'open_question_escalate "Poetic-Poems/agent-ops" "%s" "pr-512-open-question" "$QUESTIONS_JSON"\n' \
+    'https://github.com/Poetic-Poems/agent-ops/pull/512'
+} >>"$tmp_dir/harness_e.sh"
+
+# $union_log is written, and only then $log_file — the same-process,
+# same-cycle race: the snapshot predates the write it was supposed to see.
+: >"$tmp_dir/union.jsonl"
+cat >"$tmp_dir/log.jsonl" <<EOF
+{"ts":"2026-12-11T04:51:28Z","event":"open-question-raised","repo":"Poetic-Poems/agent-ops","pr_url":"https://github.com/Poetic-Poems/agent-ops/pull/512","questions":[{"question":"Should this documentation-accuracy fix also bump the Privacy Policy's lastUpdated date?","why_this_actor_cannot_settle_it":"scope judgement call","comment_url":"https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-1"}]}
+EOF
+
+env -i PATH="$PATH" HOME="$HOME" T="$tmp_dir" \
+  bash "$tmp_dir/harness_e.sh" >/dev/null 2>"$tmp_dir/stderr_e"
+
+assert_contains "a question raised to \$log_file after \$union_log was snapshotted still reaches the escalation body" \
+  "Should this documentation-accuracy fix also bump the Privacy Policy's lastUpdated date?" \
+  "$(cat "$tmp_dir/body.md")"
+assert_not_contains "... never the placeholder that shipped on poetic-fiddle#607" \
+  "(no question text recorded)" "$(cat "$tmp_dir/body.md")"
+
+# Same race, the other way round: a peer node's own question reached only
+# the fleet-wide $union_log (this node's own $log_file never saw it) — the
+# cross-node case the original single-source convention already handled,
+# and which the union above must keep handling.
+: >"$tmp_dir/log.jsonl"
+cat >"$tmp_dir/union.jsonl" <<EOF
+{"ts":"2026-12-11T04:51:28Z","event":"open-question-raised","repo":"Poetic-Poems/agent-ops","pr_url":"https://github.com/Poetic-Poems/agent-ops/pull/512","questions":[{"question":"A peer node's own question, logged only to the fleet log","why_this_actor_cannot_settle_it":"scope judgement call","comment_url":"https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-2"}]}
+EOF
+
+env -i PATH="$PATH" HOME="$HOME" T="$tmp_dir" \
+  bash "$tmp_dir/harness_e.sh" >/dev/null 2>"$tmp_dir/stderr_e"
+
+assert_contains "a peer node's question on \$union_log alone still reaches the escalation body" \
+  "A peer node's own question, logged only to the fleet log" "$(cat "$tmp_dir/body.md")"
 
 echo
 

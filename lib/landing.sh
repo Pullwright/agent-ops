@@ -2099,13 +2099,13 @@ $(pipeline_comment_marker "$cycle_id" approver-adjudicate-open-question)" >/dev/
       return 0
     fi
     open_question_escalate "$slug" "$pr_url" "$item_ref" \
-      "$(landing_open_question_latest "$pr_url" "${union_log:-$log_file}")" "$adjudication"
+      "$(landing_open_question_latest "$pr_url" "$union_log" "${log_file:-}")" "$adjudication"
     _landing_refuse "$pr_url" "$slug" "open-question" "open-question:$pr_url carries an unresolved open question the adjudication pass could not settle — see the escalation issue" "$retry" "$item"
     return 1
   fi
 
   open_question_escalate "$slug" "$pr_url" "$item_ref" \
-    "$(landing_open_question_latest "$pr_url" "${union_log:-$log_file}")"
+    "$(landing_open_question_latest "$pr_url" "$union_log" "${log_file:-}")"
   _landing_refuse "$pr_url" "$slug" "open-question" "open-question:$pr_url carries an unresolved open question — see the escalation issue" "$retry" "$item"
   return 1
 }
@@ -2375,7 +2375,7 @@ run_open_question_adjudication() {
     return 0
   fi
 
-  questions="$(landing_open_question_latest "$pr_url" "${union_log:-$log_file}")"
+  questions="$(landing_open_question_latest "$pr_url" "$union_log" "${log_file:-}")"
   [[ -n "$questions" && "$questions" != "null" ]] || questions='[]'
 
   input="$(jq -nc --arg r "$slug" --arg u "$pr_url" --argjson qs "$questions" \
@@ -3015,7 +3015,7 @@ landing_open_question_label_release() {
   "$gh_bin" pr edit "$number" -R "$slug" --remove-label "$LANDING_OPEN_QUESTION_LABEL" >/dev/null 2>&1
 }
 
-# landing_open_question_latest PR_URL [SRC]
+# landing_open_question_latest PR_URL [SRC1] [SRC2]
 # Every question a Reviewer round has logged against PR_URL via
 # `open-question-raised` since the last time one of them was settled,
 # deduplicated by its own `question` text — never only the most recent
@@ -3024,7 +3024,7 @@ landing_open_question_label_release() {
 # body or an adjudication pass's own input (agent-ops#668 design point:
 # "whether more than one open question per pull request is permitted" —
 # yes, and every one of them is carried forward, *above the high-water
-# mark below*). `[]` if none is on the log SRC names.
+# mark below*). `[]` if neither SRC names one.
 #
 # High-water mark (agent-ops#984): a question this pull request already
 # settled must not resurface in a later round's adjudication input or
@@ -3036,20 +3036,30 @@ landing_open_question_label_release() {
 # before this mark existed. The union/dedup behaviour above stays exactly
 # as it was for whatever remains after that filter.
 #
-# SRC is the value callers pass, never computed here: every caller passes
-# `${union_log:-$log_file}` (TD-PPagop-26082308) — `$union_log` when set,
-# falling back to `$log_file` alone otherwise — a single source, not a union
-# of the two the way `landing_approver_adjudication_history` above literally
-# unions SRC1 and SRC2. Or stdin if omitted or "-", or a path passed
-# directly (acceptance check 8x). Malformed lines are skipped, not fatal. This is
-# read-only, supplementary content for prose a human or an adjudication pass
-# reads — never what the landing gate itself decides on, which stays the
-# label alone (requirement 8f's own "no log join" reasoning for the gate
-# proper), so a peer node's cycle racing to log its
-# own `open-question-raised` event costs this reader nothing but slightly
-# stale prose.
+# Reads the union of SRC1 and SRC2, deduplicated by `.question` text (never
+# either alone) — the same shape `landing_approver_adjudication_history`
+# above already takes, and for the identical reason (agent-ops#3143): every
+# caller passes `$union_log` as SRC1 and `${log_file:-}` as SRC2. `$union_log`
+# is a fleet snapshot built once at cycle start, so a question this same
+# process logs to `$log_file` moments later — the Co-Ordinator phase raising
+# one, then the landing gate escalating it in the same cycle — is invisible
+# to SRC1 alone; reading SRC1 only, falling back to SRC2 solely when SRC1 is
+# unset, silently dropped exactly that same-process write (the defect behind
+# Poetic-Poems/poetic-fiddle#607's escalation body reading "(no question text
+# recorded)"). Neither source alone is ever the full history: SRC2
+# (`$log_file`) alone would equally miss a question a peer node's own cycle
+# logged only to the fleet log. SRC1 may be "-" for stdin (matching every
+# other reader in this file); SRC2, if given, is always a path, never stdin.
+# Either argument may be a missing, empty or unreadable path — that source
+# simply contributes nothing, exactly as a single SRC's own absence always
+# has. Malformed lines are skipped, not fatal. This is read-only,
+# supplementary content for prose a human or an adjudication pass reads —
+# never what the landing gate itself decides on, which stays the label alone
+# (requirement 8f's own "no log join" reasoning for the gate proper), so a
+# peer node's cycle racing to log its own `open-question-raised` event costs
+# this reader nothing but slightly stale prose.
 landing_open_question_latest() {
-  local pr_url="$1" src="${2:--}" out=""
+  local pr_url="$1" src1="${2:--}" src2="${3:-}" out=""
   # shellcheck disable=SC2016  # $pr_url is jq's own --arg variable, not the shell's.
   local jq_prog='
     ( [ .[] | select(.event == "open-question-adjudication" and (.pr_url // "") == $u
@@ -3059,12 +3069,22 @@ landing_open_question_latest() {
                       and (.ts // "") >= $mark)
         | (.questions // [])[] ]
     | unique_by(.question // "")'
-  if [[ "$src" == "-" ]]; then
-    out="$(jq -c -R 'fromjson? // empty' 2>/dev/null \
-      | jq -cs --arg u "$pr_url" "$jq_prog" 2>/dev/null || true)"
-  elif [[ -s "$src" ]]; then
-    out="$(jq -c -R 'fromjson? // empty' "$src" 2>/dev/null \
-      | jq -cs --arg u "$pr_url" "$jq_prog" 2>/dev/null || true)"
+  if [[ "$src1" == "-" ]]; then
+    if [[ -n "$src2" && -s "$src2" ]]; then
+      out="$(cat - "$src2" 2>/dev/null | jq -c -R 'fromjson? // empty' 2>/dev/null \
+        | jq -cs --arg u "$pr_url" "$jq_prog" 2>/dev/null || true)"
+    else
+      out="$(jq -c -R 'fromjson? // empty' 2>/dev/null \
+        | jq -cs --arg u "$pr_url" "$jq_prog" 2>/dev/null || true)"
+    fi
+  else
+    local -a files=()
+    if [[ -s "$src1" ]]; then files+=("$src1"); fi
+    if [[ -n "$src2" && -s "$src2" ]]; then files+=("$src2"); fi
+    if [[ "${#files[@]}" -gt 0 ]]; then
+      out="$(cat "${files[@]}" 2>/dev/null | jq -c -R 'fromjson? // empty' 2>/dev/null \
+        | jq -cs --arg u "$pr_url" "$jq_prog" 2>/dev/null || true)"
+    fi
   fi
   [[ -n "$out" ]] || out='[]'
   printf '%s' "$out"
