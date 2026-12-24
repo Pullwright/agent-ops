@@ -827,9 +827,15 @@
       autonomous pipeline's own pull request ahead of the Approver is not the
       ordinary case this invariant needs to rule out, and costs no further
       per-pull-request API call the way a live per-pull-request read would),
-      no `approver-verdict` and no warning naming it — never merely stale,
-      the total silence of requirement 46's own unreviewed trigger (#890)
-      never having run for this pull request even once, and this stays true
+      no `approver-verdict`, no warning naming it and no engagement that
+      ever reached a verdict — never merely stale, the total silence (or
+      never-finished attempt) of requirement 46's own unreviewed trigger
+      (#890) never having run for this pull request even once, or never
+      having finished when it did: an engagement killed mid-flight
+      (`unavailable-killed`) or one that could not clone
+      (`unavailable-clone`) logs an `approver-unreviewed-engaged` event but
+      reaches no verdict, leaving the pull request as unreviewed as one the
+      trigger never touched. This stays true
       even once this invariant's own pipeline-act remedy (below) has logged
       an `approver-unreviewed-engaged` event for it: that event records only
       that the remedy itself engaged, never a real review or verdict, so it

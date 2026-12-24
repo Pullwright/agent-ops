@@ -257,11 +257,14 @@
 #                           practice, since a third party reviewing an
 #                           autonomous pipeline's own draft ahead of the
 #                           Approver is not the ordinary case this invariant
-#                           needs to rule out), no approver-verdict and no
-#                           warning naming it — never merely stale, the
-#                           total silence that is requirement 46's own
-#                           unreviewed trigger (#890) never having run for
-#                           this pull request even once, and still true once
+#                           needs to rule out), no approver-verdict, no
+#                           warning naming it and no engagement that ever
+#                           reached a verdict — never merely stale, the
+#                           total silence (or never-finished attempt) that
+#                           is requirement 46's own unreviewed trigger (#890)
+#                           never having run for this pull request even
+#                           once, or never having finished when it did, and
+#                           still true once
 #                           this invariant's own remedy has logged an
 #                           approver-unreviewed-engaged event for the pull
 #                           request: that event is the remedy's own write
@@ -2123,8 +2126,12 @@ _pager_pr_unreviewed_candidates() {
 # Fires when at least one ready, non-draft, PAGER_EVAL_PR_LABEL pull request,
 # older than PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS (requirement
 # 46's own cutoff, reused rather than duplicated), carries no standing
-# review, no approver-verdict and no Approver warning — requirement 46's own
-# unreviewed trigger never having run for it even once. Caught: PR #1059,
+# review, no approver-verdict, no Approver warning and no engagement that
+# ever reached a verdict — requirement 46's own unreviewed trigger never
+# having run for it even once, or never having finished when it did (an
+# engagement killed mid-flight, or one that could not clone, logs an
+# `approver-unreviewed-engaged` event but reaches no verdict, so the pull
+# request is as unreviewed as one the trigger never touched). Caught: PR #1059,
 # stranded when the kill-switch read failed closed with no log line (#1081)
 # — exactly the silent skip this invariant is built to notice from outside
 # the sweep that skipped. Keeps firing even after the remedy below has
@@ -2145,7 +2152,7 @@ pager_eval_pr_unreviewed() {
   jq -Rsc '
     (split("\n") | map(select(length > 0) | split("\t")) | map({repo: .[0], number: .[1]})) as $rows
     | {firing: true, nodes: [],
-       evidence: ("\($rows | length) ready pull request(s) with no standing review, no approver-verdict and no Approver warning — requirement 46'\''s own unreviewed trigger (agent-ops#890) never ran for them (the #1081 signature): "
+       evidence: ("\($rows | length) ready pull request(s) with no standing review, no approver-verdict, no Approver warning and no engagement that ever reached a verdict — requirement 46'\''s own unreviewed trigger (agent-ops#890) never ran for them, or never finished when it did (the #1081 signature): "
          + ($rows | map("\(.repo)#\(.number)") | join(", ")))}
   ' <<<"$hits" 2>/dev/null || printf '{"firing":false}'
 }
