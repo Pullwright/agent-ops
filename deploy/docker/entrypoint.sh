@@ -164,11 +164,36 @@ require_writable "$GROK_HOME" "the Grok Build configuration volume"
 # exec scheduler grok login --device-auth` — never run by this entrypoint,
 # a stage, or any check) may have written auth.json and sessions/ here since
 # this volume was created, and this seed carries no auth content of its own
-# to lose by being skipped.
+# to lose by being skipped. `[auth] preferred_method = "oidc"` (issue #2246,
+# D30) pins this home to the stored session with no fallthrough to a key
+# that might also be present on the node — the half of the dual-lane adapter
+# this file alone can set, since the pin lives in `config.toml`, not an
+# environment variable (`lib/substrate-grok-build.sh`'s own `_exec`).
 if [[ -w "$GROK_HOME" && ! -e "$GROK_HOME/config.toml" ]]; then
   printf '%s\n' '[storage]' 'cleanup_ttl_days = 1' '[models]' 'max_retries = 6' \
+    '[auth]' 'preferred_method = "oidc"' \
     > "$GROK_HOME/config.toml"
   say "seeded $GROK_HOME/config.toml"
+fi
+
+# --- Grok Build (xAI) key-only home (issue #2246, D30) ---
+# The sibling of $GROK_HOME above, on the same grok-config volume rather
+# than a second one: `substrate_grok_build_exec` points `GROK_HOME` here for
+# a forced `api` launch, so this directory's own `config.toml` pins
+# `preferred_method = "api_key"` and never receives a device-code login —
+# `grok login --device-auth` is always run against the plain `GROK_HOME`
+# above, never this one. Defaulted to a subdirectory of it, the same default
+# the adapter itself falls back to when `GROK_HOME_API` names nothing, so
+# the two never drift apart on where a forced `api` launch actually looks.
+: "${GROK_HOME_API:=$GROK_HOME/api-only}"
+export GROK_HOME_API
+mkdir -p "$GROK_HOME_API"
+require_writable "$GROK_HOME_API" "the Grok Build key-only configuration directory"
+if [[ -w "$GROK_HOME_API" && ! -e "$GROK_HOME_API/config.toml" ]]; then
+  printf '%s\n' '[storage]' 'cleanup_ttl_days = 1' '[models]' 'max_retries = 6' \
+    '[auth]' 'preferred_method = "api_key"' \
+    > "$GROK_HOME_API/config.toml"
+  say "seeded $GROK_HOME_API/config.toml"
 fi
 
 # --- Grok Build (xAI) credential (issue #2134) ---

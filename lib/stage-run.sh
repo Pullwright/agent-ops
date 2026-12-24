@@ -629,13 +629,14 @@ stage_lane_of() {
 
 # stage_lane_any_present SUBSTRATE
 # True (exit 0) iff SUBSTRATE manages lanes at all (defines its own
-# `substrate_<name>_lane_present`, today only `claude-code` — #2246 is
-# Grok Build's own) *and* at least one of its two lanes' credentials is
-# present on this node right now. False for every other substrate (no lane
-# management: `run_model_stage` launches exactly as it did before #2241) and
-# for a claude-code run with neither credential present (also unmanaged
-# — see `run_model_stage`'s own "Presence" handling for why that is the
-# right default rather than refusing to launch at all).
+# `substrate_<name>_lane_present` — `claude-code` since #2241 and
+# `grok-build` since #2246, every substrate this image has) *and* at least
+# one of its two lanes' credentials is present on this node right now. False
+# for any future substrate with no lane management at all (`run_model_stage`
+# would launch it exactly as it did before #2241) and for a managed
+# substrate's run with neither credential present (also unmanaged — see
+# `run_model_stage`'s own "Presence" handling for why that is the right
+# default rather than refusing to launch at all).
 stage_lane_any_present() {
   local substrate="$1" fn
   fn="substrate_${substrate//-/_}_lane_present"
@@ -1424,6 +1425,18 @@ run_model_stage() {
       # same "only when the stream grew" gate as the rate-limit check above,
       # since that is the only moment a new event can have arrived, and there
       # is nothing left to verify once it has been read once.
+      #
+      # `claude-code` only: Grok Build's own forcing (#2246,
+      # lib/substrate-grok-build.sh's `_exec`) points `GROK_HOME` at a
+      # directory whose `config.toml` pins `[auth] preferred_method` with no
+      # fallthrough, so a forced lane there either runs as asked or the
+      # launch itself fails outright — there is no silent, running-but-wrong
+      # credential for a live check to catch the way Claude Code's own key-
+      # beats-login precedence can produce one. `stage_lane_of` (dispatched
+      # generically below, after the run ends) still reads Grok Build's own
+      # observed lane back for the metering record; this is the live,
+      # mid-run, kill-on-mismatch half specifically, which Grok Build's own
+      # construction makes moot.
       if [[ -n "$forced_lane" && "$substrate" == "claude-code" && $lane_verified -eq 0 ]] \
          && raw_source="$(substrate_claude_code_init_api_key_source "$stream_file" 2>/dev/null)"; then
         lane_verified=1

@@ -296,6 +296,25 @@ unset PRESET_HOME
 assert_not_contains "grok-build provider configured, subscription login present: no warning" \
   "XAI_API_KEY is unset" "$out"
 
+# --- The key-only home (issue #2246, D30): seeded alongside the plain -----
+#     GROK_HOME above, on every run — not gated on a configured provider,
+#     the same unconditional seeding GROK_HOME's own config.toml already
+#     gets. Each home's config.toml pins its own credential path with no
+#     fallthrough, so a forced launch on either can never silently read the
+#     other's.
+pin_tmp_home="$tmp_dir/home-pin-$RANDOM"
+out="$(PRESET_HOME="$pin_tmp_home" XAI_API_KEY='' run_entrypoint "$no_xai_cfg" true)"
+assert_contains "the plain GROK_HOME's config.toml is seeded" \
+  "seeded $pin_tmp_home/.grok-run/config.toml" "$out"
+assert_eq "...pinning preferred_method to oidc (the stored session)" \
+  'preferred_method = "oidc"' \
+  "$(grep -A1 '^\[auth\]' "$pin_tmp_home/.grok-run/config.toml" 2>/dev/null | tail -n1)"
+assert_contains "the sibling key-only home's config.toml is seeded too" \
+  "seeded $pin_tmp_home/.grok-run/api-only/config.toml" "$out"
+assert_eq "...pinning preferred_method to api_key" \
+  'preferred_method = "api_key"' \
+  "$(grep -A1 '^\[auth\]' "$pin_tmp_home/.grok-run/api-only/config.toml" 2>/dev/null | tail -n1)"
+
 printf '\n'
 if (( failures > 0 )); then
   printf '%d assertion(s) failed\n' "$failures"

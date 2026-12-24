@@ -692,7 +692,8 @@ limit_probe_model_for() {
 # limit_lane_managed PROVIDER
 # True (exit 0) iff lane management is actually running for PROVIDER on this
 # node (issue #2242): its substrate declares a `substrate_<name>_lane_present`
-# at all (`claude-code` today; xai's Grok Build does not — #2246), at least
+# at all (`claude-code` and, since #2246, `grok-build` — every substrate this
+# image has), at least
 # one of its two credentials is present (`stage_lane_any_present`'s own
 # contract — with neither, `run_model_stage` launches unmanaged and
 # `stage_lane` is left empty), and this process sourced the lane machinery in

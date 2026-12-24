@@ -323,7 +323,10 @@ docker compose exec scheduler /app/scripts/claude-policy-probe.sh
 
 **xAI (Grok Build), on the same D4 stance D29 extends to a second
 provider:** a node may hold one or both of this provider's own two
-credential lanes too.
+credential lanes too (D30, the credit mix) — `providers.<name>.lanes` in
+`config.json` weights launches across whichever of them are present, the
+same as `providers.anthropic.lanes` above, and `scripts/doctor.sh`'s own
+report shows each lane independently.
 
 *API key (primary, issue #2134):* add a `providers` entry naming this
 provider and set `XAI_API_KEY` in `.env` (step 2); `docker compose up -d`
@@ -353,8 +356,14 @@ browser — the node itself never sees your xAI account credentials, only
 the resulting session. The session lands in the `grok-config` volume,
 which outlives every container this node will ever run, the same shape
 `claude-config` already has for the Claude subscription. A node holding
-both a key and a login runs on whichever `doctor.sh` reports as live below —
-xAI's own precedence prefers the stored session over the key.
+both a key and a login, with no `lanes` configured, runs on whichever
+`doctor.sh` reports as live below — xAI's own precedence prefers the stored
+session over the key. A weighted `lanes` block instead forces one or the
+other per invocation (issue #2246): the adapter points `GROK_HOME` at a
+sibling, key-only directory on the same volume, whose own `config.toml`
+pins the key with no fallthrough, so a key-forced launch never falls back
+to a login present on the node, and a login-forced one never reads a key
+either.
 
 Verify either xAI credential the same way:
 
@@ -379,11 +388,12 @@ own prompt to a second xAI model (`grok-4.6`) to generate a session title,
 with no switch that turns it off — the same account either way, so no new
 party sees anything, but that call's own cost never appears in the
 pipeline's own recorded figures (`docs/reference/metering-schema.md`,
-`docs/DATA-HANDLING.md`). On the subscription path a second, larger gap
-applies until issue #2246 lands: xAI reports an unknown cost as the literal
-`0`, which the pipeline records as a genuine zero rather than "unknown"
-(`docs/reference/metering-schema.md`) until the adapter is taught to tell the two
-credential paths apart.
+`docs/DATA-HANDLING.md`). On the subscription path, xAI itself reports an
+unknown cost as the literal `0` rather than omitting the field; the adapter
+tells the two credential paths apart off the stream's own `init` event and
+nulls a `0` reported on the subscription path before it ever reaches the
+pipeline's recorded figures, so it reads as "unknown"
+(`docs/reference/metering-schema.md`), never as a genuine zero.
 
 One thing to know about egress: a subscription-authenticated stage's own
 model traffic may use a different xAI domain than the API-key path's

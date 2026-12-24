@@ -94,6 +94,8 @@ cat >"$stub" <<'EOF'
   else
     printf 'prompt-file-readable: no\n'
   fi
+  printf 'env: GROK_HOME=[%s] XAI_API_KEY=[%s] GROK_CODE_XAI_API_KEY=[%s]\n' \
+    "${GROK_HOME:-}" "${XAI_API_KEY:-}" "${GROK_CODE_XAI_API_KEY:-}"
 } > "$STUB_CAPTURE"
 exit 0
 EOF
@@ -156,6 +158,127 @@ assert_eq "…and in \$TMPDIR where \$GROK_HOME names nothing writable" \
 ( substrate_grok_build_exec grok-build-0.1 "abc-123" <<<"another prompt" )
 out2="$(cat "$capture")"
 assert_contains "a resume session id is passed through as -r" "[-r] [abc-123]" "$out2"
+
+# --- Lane forcing (issue #2246, D30) ----------------------------------------
+# A forced `subscription` launch points GROK_HOME at the same directory it
+# already named (unchanged) and clears XAI_API_KEY and its legacy name,
+# so a key present on the node can never be read once this lane is forced.
+lane_sub_home="$tmp_dir/lane-sub-home"
+mkdir -p "$lane_sub_home"
+( GROK_HOME="$lane_sub_home" XAI_API_KEY="xai-should-be-cleared" GROK_CODE_XAI_API_KEY="legacy-should-be-cleared" \
+    substrate_grok_build_exec grok-build-0.1 "" subscription <<<"forced subscription" )
+sub_out="$(cat "$capture")"
+assert_contains "a forced subscription launch keeps GROK_HOME pointed at the subscription home" \
+  "env: GROK_HOME=[$lane_sub_home]" "$sub_out"
+assert_contains "...and clears XAI_API_KEY" "XAI_API_KEY=[]" "$sub_out"
+assert_contains "...and clears the legacy GROK_CODE_XAI_API_KEY too" "GROK_CODE_XAI_API_KEY=[]" "$sub_out"
+
+# A forced `api` launch switches GROK_HOME to the sibling key-only directory
+# instead — never the subscription home a login may have written into — and
+# leaves the key variable alone.
+lane_key_home="$tmp_dir/lane-key-home"
+mkdir -p "$lane_key_home"
+( GROK_HOME="$lane_sub_home" GROK_HOME_API="$lane_key_home" XAI_API_KEY="xai-should-survive" \
+    substrate_grok_build_exec grok-build-0.1 "" api <<<"forced api" )
+api_out="$(cat "$capture")"
+assert_contains "a forced api launch switches GROK_HOME to the key-only home" \
+  "env: GROK_HOME=[$lane_key_home]" "$api_out"
+assert_contains "...and leaves XAI_API_KEY untouched" "XAI_API_KEY=[xai-should-survive]" "$api_out"
+
+# With no GROK_HOME_API override, the key-only home defaults to a
+# subdirectory of the subscription one, the same default entrypoint.sh seeds.
+( GROK_HOME="$lane_sub_home" substrate_grok_build_exec grok-build-0.1 "" api <<<"default key home" )
+default_key_out="$(cat "$capture")"
+assert_contains "the key-only home defaults to a subdirectory of GROK_HOME" \
+  "env: GROK_HOME=[$lane_sub_home/api-only]" "$default_key_out"
+
+# An unforced (empty-lane) launch leaves GROK_HOME exactly as given — the
+# unmanaged case, same as before this issue.
+( GROK_HOME="$lane_sub_home" substrate_grok_build_exec grok-build-0.1 "" <<<"unmanaged" )
+unmanaged_out="$(cat "$capture")"
+assert_contains "an unforced launch leaves GROK_HOME untouched" \
+  "env: GROK_HOME=[$lane_sub_home]" "$unmanaged_out"
+
+# --- substrate_grok_build_lane_of (issue #2246, D30) ------------------------
+# shellcheck source=lib/substrate-grok-build.sh
+lane_of_stream="$tmp_dir/lane-of.stream.jsonl"
+printf '{"type":"system","subtype":"init","apiKeySource":"user"}\n' > "$lane_of_stream"
+assert_eq "apiKeySource \"user\" maps to the api lane" \
+  "api" "$(substrate_grok_build_lane_of "$lane_of_stream")"
+printf '{"type":"system","subtype":"init","apiKeySource":"oauth"}\n' > "$lane_of_stream"
+assert_eq "apiKeySource \"oauth\" maps to the subscription lane" \
+  "subscription" "$(substrate_grok_build_lane_of "$lane_of_stream")"
+printf '{"type":"system","subtype":"init","apiKeySource":"something-unrecognised"}\n' > "$lane_of_stream"
+assert_eq "an unrecognised apiKeySource reads as nothing, exit 1" \
+  "1" "$(substrate_grok_build_lane_of "$lane_of_stream" >/dev/null 2>&1; echo $?)"
+: > "$lane_of_stream"
+assert_eq "an empty stream reads as nothing, exit 1" \
+  "1" "$(substrate_grok_build_lane_of "$lane_of_stream" >/dev/null 2>&1; echo $?)"
+
+# --- substrate_grok_build_lane_present (issue #2246, D30) -------------------
+# Not run inside a subshell: assert_eq's own `failures` increment is a
+# variable in this script's shell, which a subshell would take with it when
+# it exits, silently dropping any failure here from the final tally.
+lane_present_home="$tmp_dir/lane-present-home"
+mkdir -p "$lane_present_home"
+unset XAI_API_KEY GROK_CODE_XAI_API_KEY
+export GROK_HOME="$lane_present_home"
+assert_eq "api lane absent with neither key variable set" \
+  "1" "$(substrate_grok_build_lane_present api >/dev/null 2>&1; echo $?)"
+export XAI_API_KEY="xai-test-key"
+assert_eq "api lane present once XAI_API_KEY is set" \
+  "0" "$(substrate_grok_build_lane_present api >/dev/null 2>&1; echo $?)"
+unset XAI_API_KEY
+export GROK_CODE_XAI_API_KEY="legacy-test-key"
+assert_eq "api lane present via the legacy GROK_CODE_XAI_API_KEY name too" \
+  "0" "$(substrate_grok_build_lane_present api >/dev/null 2>&1; echo $?)"
+unset GROK_CODE_XAI_API_KEY
+assert_eq "subscription lane absent with no auth.json" \
+  "1" "$(substrate_grok_build_lane_present subscription >/dev/null 2>&1; echo $?)"
+printf '{"token":"test"}\n' > "$GROK_HOME/auth.json"
+assert_eq "subscription lane present once auth.json is non-empty" \
+  "0" "$(substrate_grok_build_lane_present subscription >/dev/null 2>&1; echo $?)"
+unset GROK_HOME
+
+# --- substrate_grok_build_result_line cost nulling (issue #2246, D21) -------
+# On the subscription (oauth) lane, a reported total_cost_usd of exactly 0
+# is nulled — xAI's wire format cannot tell a withheld cost apart from a
+# genuinely free run on this lane, so "unknown" (null) is the honest reading.
+oauth_zero_stream="$tmp_dir/oauth-zero.stream.jsonl"
+printf '%s\n' \
+  '{"type":"system","subtype":"init","apiKeySource":"oauth"}' \
+  '{"type":"result","total_cost_usd":0,"modelUsage":{"grok-build-0.1":{"costUSD":0,"inputTokens":10}}}' \
+  > "$oauth_zero_stream"
+oauth_zero_line="$(substrate_grok_build_result_line "$oauth_zero_stream")"
+assert_eq "oauth + total_cost_usd 0 nulls total_cost_usd" \
+  "null" "$(jq -c '.total_cost_usd' <<<"$oauth_zero_line")"
+assert_eq "...and nulls the per-model costUSD alongside it" \
+  "null" "$(jq -c '.modelUsage["grok-build-0.1"].costUSD' <<<"$oauth_zero_line")"
+assert_eq "...without touching the sibling inputTokens field" \
+  "10" "$(jq -c '.modelUsage["grok-build-0.1"].inputTokens' <<<"$oauth_zero_line")"
+
+# On the api (user) lane, a reported 0 is a real, measured zero-cost call
+# and is left exactly as given.
+user_zero_stream="$tmp_dir/user-zero.stream.jsonl"
+printf '%s\n' \
+  '{"type":"system","subtype":"init","apiKeySource":"user"}' \
+  '{"type":"result","total_cost_usd":0,"modelUsage":{"grok-build-0.1":{"costUSD":0}}}' \
+  > "$user_zero_stream"
+user_zero_line="$(substrate_grok_build_result_line "$user_zero_stream")"
+assert_eq "user + total_cost_usd 0 keeps total_cost_usd at 0" \
+  "0" "$(jq -c '.total_cost_usd' <<<"$user_zero_line")"
+assert_eq "...and keeps the per-model costUSD at 0 too" \
+  "0" "$(jq -c '.modelUsage["grok-build-0.1"].costUSD' <<<"$user_zero_line")"
+
+# A genuinely non-zero cost on the oauth lane (should the wire format ever
+# report one) is left alone — only an exact 0 is ambiguous enough to null.
+oauth_nonzero_stream="$tmp_dir/oauth-nonzero.stream.jsonl"
+printf '%s\n' \
+  '{"type":"system","subtype":"init","apiKeySource":"oauth"}' \
+  '{"type":"result","total_cost_usd":0.5}' \
+  > "$oauth_nonzero_stream"
+assert_eq "oauth + a genuinely non-zero cost is left alone" \
+  "0.5" "$(jq -c '.total_cost_usd' <<<"$(substrate_grok_build_result_line "$oauth_nonzero_stream")")"
 
 printf '\n'
 if (( failures )); then

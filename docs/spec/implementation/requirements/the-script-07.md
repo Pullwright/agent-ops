@@ -644,8 +644,8 @@
    this issue; a node holding a credential that is configured into total
    unavailability — both lanes closed, or the only present one — is refused
    outright, the same way requirement 4k's own settings refusal is, rather
-   than launched at all. A second substrate manages no lanes yet (#2246 is
-   Grok Build's own).
+   than launched at all. Grok Build manages both lanes too, by its own means
+   (#2246).
 
    **The model, drawn before the lane (issue #2247).** A key whose
    configured value is a weighted set rather than one bare/qualified id

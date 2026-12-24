@@ -279,18 +279,19 @@ record, not a derivation bug: there is nothing in `lib/metering.sh` to fix,
 because the envelope itself never carries the figure.
 
 A Grok Build stage run on the xAI subscription credential path (issue
-#2139, a device-code login rather than `XAI_API_KEY`) carries a second,
-larger gap today: xAI's own `streaming-messages-json` format reports an
-unknown cost as the literal `0` rather than omitting the field, so
-`total_cost_usd`/`modelUsage.*.costUSD` read as a genuine zero rather than
-`null` — the opposite of D21's own convention, under which an unknown figure
-must never read as a free run. The adapter does not yet correct this: doing
-so needs the `init` event's own `apiKeySource` to tell the two credential
-paths apart, which `lib/substrate-grok-build.sh` does not read (issue #2246,
-blocked on #2139, adds it). Until #2246 lands, a subscription-lane Grok
-Build run's `cost_usd` is an undercount that reads as exactly `0`, not
-`null`, and should be read with that caveat rather than trusted at face
-value.
+#2139, a device-code login rather than `XAI_API_KEY`) sidesteps a second gap
+xAI's own wire format would otherwise carry: `streaming-messages-json`
+reports an unknown cost as the literal `0` rather than omitting the field —
+the opposite of D21's own convention, under which an unknown figure must
+never read as a free run. `lib/substrate-grok-build.sh`'s own adapter
+(issue #2246) reads the `init` event's own `apiKeySource` to tell the two
+credential paths apart — `user` bills the key, `oauth` bills whichever
+session is active — and nulls `total_cost_usd` and every `modelUsage.*.costUSD`
+that reads `0` on the `oauth` path before `lib/metering.sh` ever sees the
+envelope, so a subscription-lane run's `cost_usd` reads `null`, matching
+D21, rather than the genuine-looking `0` the wire format itself writes. A
+`0` on the `user` (key) path is a real, measured zero-cost call and is left
+exactly as given.
 
 ## Where it's produced and consumed
 
