@@ -359,8 +359,18 @@ _sweep_round_answered() {
 # own right, is the same condition recurring, not a new one — exactly what
 # the re-filing guard below is for.
 #
-# Prints nothing when it is too soon, already escalated (an open issue
-# already matches ITEM_REF), or suppressed under the close-refiling guard
+# `human_review_escalate_after_hours: 0` disables this escalation outright —
+# guarded explicitly, the same way `merge_queue_dequeue_notice_max_age_hours`
+# and `human_nudge_idle_hours` guard their own `0` rather than leaving it to
+# the arithmetic they bound. Left to the arithmetic alone a `0` computes a
+# cutoff of exactly now, which every standing review's own `submitted_at` is
+# already older than, so the key's documented off switch would instead fire
+# this escalation on the very first sweep that saw the round answered. The
+# sweep's own unconditional re-request (requirement 38c) keeps running
+# regardless, exactly as the schema says.
+#
+# Prints nothing when it is disabled, too soon, already escalated (an open
+# issue already matches ITEM_REF), or suppressed under the close-refiling guard
 # (`escalation_recent_close`/`escalation_refile_suppressed`/`escalation_
 # event_logged_since` — the identical requirement 8c guard `approver_
 # escalate` and the restale sweep's own escalation routes already apply, so
@@ -373,6 +383,7 @@ _sweep_human_review_escalate() {
   local item_ref cutoff existing_open recent_close prev_url prev_closed_at owed=0
 
   [[ -n "$blocking_at" ]] || return 0
+  awk -v h="$human_review_escalate_after_hours" 'BEGIN{exit !(h>0)}' || return 0
   cutoff="$(date -u -d "-${human_review_escalate_after_hours} hours" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" \
     || return 0
   [[ "$blocking_at" < "$cutoff" ]] || return 0

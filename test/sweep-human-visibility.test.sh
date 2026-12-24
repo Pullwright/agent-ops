@@ -640,6 +640,23 @@ assert_eq "  ... no fresh issue created" "0" "$(cat "$tmp_dir/issue-create-n" 2>
 rm -f "$tmp_dir/issue-list-closed.json"
 : > "$tmp_dir/union-log.jsonl"
 
+# `human_review_escalate_after_hours: 0` is the key's documented off switch
+# (config.schema.json, docs/reference/configuration.md): the escalation is
+# skipped outright while the self-heal's own re-request keeps running. Left
+# to the arithmetic alone a `0` would compute a cutoff of exactly now, which
+# every standing review's own `submitted_at` is already older than, so the
+# off switch would instead fire on the very first answered round — which is
+# what this asserts against.
+write_config warwickallen 24 "" 0
+reset_stub
+set_reviews "$(review Warwick-Allen CHANGES_REQUESTED)"
+set_issue_comments "$(issue_comment "2026-08-03T10:05:00Z" "$implementer_reply")"
+idle_view CHANGES_REQUESTED MERGEABLE yes "2020-01-01T00:00:00Z" no
+out="$(run_sweep)"
+assert_eq "human_review_escalate_after_hours: 0 disables the escalation outright" \
+  "human-review-requested" "$(jq -r '.action' <<<"$out")"
+assert_eq "  ... no issue created" "0" "$(cat "$tmp_dir/issue-create-n" 2>/dev/null || echo 0)"
+
 write_config warwickallen 24
 
 # An unmarked comment — a human chiming in, or an unrelated bot — never counts.

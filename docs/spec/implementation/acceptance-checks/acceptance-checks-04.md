@@ -803,7 +803,11 @@
     after_hours` with no `human-review-escalated` event logged since the
     close still owes and files its one immediate re-escalation (naming the
     prior issue), and that same owed re-escalation, once a matching event is
-    on the union log at or after the close, is suppressed; a round this cannot read (`handoff_round_answered`
+    on the union log at or after the close, is suppressed; a
+    `human_review_escalate_after_hours` of `0` — the key's own off switch —
+    files no escalation at all on that same answered, green round while the
+    re-request still runs, rather than firing on it immediately the way the
+    bare cutoff arithmetic would; a round this cannot read (`handoff_round_answered`
     returning `unknown`) is a `warning`, never a guessed request; a listing
     the stub splits across two pages — the shape `--paginate` produces — still
     self-heals when answered and is still silent when unanswered, which is
