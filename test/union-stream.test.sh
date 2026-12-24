@@ -174,13 +174,14 @@ lib_check crash_loop_verdict "$(declare -f crash_loop_verdict)" "${CRASH_LOOP_VE
 # `pager_register_builtin_invariants` declares for its key, so a type an
 # EVAL_FN's own program reads that its declaration lacks is a type it never
 # sees. Each function's body (`declare -f`) is checked against the
-# declaration. Two keys read through helpers the body check cannot see into
+# declaration. Three keys read through helpers the body check cannot see into
 # — `blocked-label-orphaned` through `blocked_items`,
 # `_pager_blocked_label_candidate_repos`, `refinement_blocked_label_stale`
 # and `refinement_blocked_label_orphaned` (whose `latest_attempt_failed` is
-# `_REFINEMENT_LEGACY_JQ_DEF`'s), and `pr-unreviewed` through
-# `_pager_pr_unreviewed_candidates` — so `pager_program_of` appends those
-# bodies to the program checked (a helper added to an invariant later must
+# `_REFINEMENT_LEGACY_JQ_DEF`'s), `pr-unreviewed` through
+# `_pager_pr_unreviewed_candidates`, and `approver-liveness-stale` through
+# `_pager_approver_liveness_stale_candidates` — so `pager_program_of` appends
+# those bodies to the program checked (a helper added to an invariant later must
 # be added there too), and test/pager-invariants.test.sh compares each
 # invariant's verdict over the reduction with its verdict over the whole
 # fixture besides. `review-pipeline-failing` is the one body that reads
@@ -190,7 +191,7 @@ lib_check crash_loop_verdict "$(declare -f crash_loop_verdict)" "${CRASH_LOOP_VE
 # instead, so that a later read of the implementation union cannot hide
 # behind the exception.
 pager_register_builtin_invariants 180 15 >/dev/null 2>&1
-assert_eq "the built-in registry is the twenty-two keys this test expects" "22" "${#PAGER_KEYS[@]}"
+assert_eq "the built-in registry is the twenty-three keys this test expects" "23" "${#PAGER_KEYS[@]}"
 pager_program_of() {  # pager_program_of KEY -> the EVAL_FN's body plus the bodies it reads through
   local key="$1"
   declare -f "${PAGER_EVAL_FN[$key]}"
@@ -201,6 +202,8 @@ pager_program_of() {  # pager_program_of KEY -> the EVAL_FN's body plus the bodi
       printf '%s\n%s\n' "$BLOCKED_ITEMS_JQ" "$_REFINEMENT_LEGACY_JQ_DEF" ;;
     pr-unreviewed)
       declare -f _pager_pr_unreviewed_candidates ;;
+    approver-liveness-stale)
+      declare -f _pager_approver_liveness_stale_candidates ;;
   esac
 }
 for key in "${PAGER_KEYS[@]}"; do
