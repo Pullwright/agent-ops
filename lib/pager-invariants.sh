@@ -2037,11 +2037,24 @@ _pager_ready_pr_candidates() {
 # _pager_pr_unreviewed_candidates REPOS_JSON PR_LABEL CUTOFF_HOURS
 #                                  UNION_LOG_FILE -> the same TSV shape as
 # _pager_ready_pr_candidates, narrowed to the pull requests requirement 46's
-# own unreviewed trigger (agent-ops#890) has never once touched at all: no
-# approver-verdict, no warning naming it, and no approver-unreviewed-engaged
-# event for its own pr_url anywhere in UNION_LOG_FILE. Never merely stale —
-# total silence, the #1081 signature (a sweep that returned before it ever
-# reached its own unreviewed-trigger loop, logging nothing at all about why).
+# own unreviewed trigger (agent-ops#890) has never had a real review event
+# for: no approver-verdict and no warning naming it anywhere in
+# UNION_LOG_FILE. Never merely stale — total silence, the #1081 signature (a
+# sweep that returned before it ever reached its own unreviewed-trigger
+# loop, logging nothing at all about why).
+#
+# Deliberately NOT disqualifying: an approver-unreviewed-engaged event for
+# the same pr_url. That event is pager_remedy_pr_unreviewed's own write
+# (below), never a real review or verdict — excluding on it made this
+# invariant circular against the #1081 incident it exists to catch, since
+# the remedy's own first run then erased the pull request from every later
+# evaluation's candidate set regardless of whether anyone had actually
+# reviewed it, auto-retiring the page while the pull request stayed exactly
+# as stranded (#1351). The framework's own fired:true transition-only
+# no-op (lib/pager.sh's pager_evaluate) is what then keeps a continuing
+# candidate from re-filing a second issue or re-running the remedy every
+# cycle — no bespoke exclusion needed here for that.
+#
 # Shared by the eval and remedy functions below, the same "one listing,
 # never re-derived twice" discipline every other invariant here follows.
 _pager_pr_unreviewed_candidates() {
@@ -2062,7 +2075,7 @@ _pager_pr_unreviewed_candidates() {
   if [[ -f "$union_log_file" ]]; then
     touched="$(jq -c -R -n '
       [ inputs | select(length > 0) | (fromjson? // empty)
-        | select(.event == "approver-verdict" or .event == "approver-unreviewed-engaged" or .event == "warning")
+        | select(.event == "approver-verdict" or .event == "warning")
         | (.pr_url // empty) | select(. != "") ] | unique
     ' < "$union_log_file" 2>/dev/null)"
     [[ -n "$touched" ]] || touched='[]'
@@ -2079,12 +2092,16 @@ _pager_pr_unreviewed_candidates() {
 # Fires when at least one ready, non-draft, PAGER_EVAL_PR_LABEL pull request,
 # older than PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS (requirement
 # 46's own cutoff, reused rather than duplicated), carries no standing
-# review, no approver-verdict, no Approver warning and no
-# approver-unreviewed-engaged event at all — requirement 46's own unreviewed
-# trigger never having run for it even once. Caught: PR #1059, stranded when
-# the kill-switch read failed closed with no log line (#1081) — exactly the
-# silent skip this invariant is built to notice from outside the sweep that
-# skipped.
+# review, no approver-verdict and no Approver warning — requirement 46's own
+# unreviewed trigger never having run for it even once. Caught: PR #1059,
+# stranded when the kill-switch read failed closed with no log line (#1081)
+# — exactly the silent skip this invariant is built to notice from outside
+# the sweep that skipped. Keeps firing even after the remedy below has
+# logged its own approver-unreviewed-engaged event for the pull request —
+# that event is not a real review, so it must not clear the page while the
+# pull request stays genuinely unreviewed (#1351); the framework's own
+# fired:true no-op is what keeps this from re-filing or re-remedying every
+# cycle once it has.
 pager_eval_pr_unreviewed() {
   local _fleet_nodes_json="$1" union_log_file="$2"
   local repos_json="${PAGER_EVAL_REPOS_JSON:-}" pr_label="${PAGER_EVAL_PR_LABEL:-}" \
@@ -2095,7 +2112,7 @@ pager_eval_pr_unreviewed() {
   jq -Rsc '
     (split("\n") | map(select(length > 0) | split("\t")) | map({repo: .[0], number: .[1]})) as $rows
     | {firing: true, nodes: [],
-       evidence: ("\($rows | length) ready pull request(s) with no standing review, no approver-verdict, no Approver warning and no approver-unreviewed-engaged event at all — requirement 46'\''s own unreviewed trigger (agent-ops#890) never ran for them (the #1081 signature): "
+       evidence: ("\($rows | length) ready pull request(s) with no standing review, no approver-verdict and no Approver warning — requirement 46'\''s own unreviewed trigger (agent-ops#890) never ran for them (the #1081 signature): "
          + ($rows | map("\(.repo)#\(.number)") | join(", ")))}
   ' <<<"$hits" 2>/dev/null || printf '{"firing":false}'
 }
@@ -2120,6 +2137,11 @@ pager_eval_pr_unreviewed() {
 # logged engagement, escalates to `enabler_assignee` itself: the "file if a
 # second window passes" half of the issue's own remedy text, performed by
 # the sweep this remedy hands the baton to rather than reimplemented here.
+# This write does NOT remove the pull request from a later evaluation's own
+# candidate set (#1351) — _pager_pr_unreviewed_candidates disqualifies only
+# on a real review signal (approver-verdict/warning), never on this event,
+# so the page this remedy was run for stays fired until one of those
+# actually lands.
 pager_remedy_pr_unreviewed() {
   local _key="$1" _evidence="$2"
   local repos_json="${PAGER_EVAL_REPOS_JSON:-}" pr_label="${PAGER_EVAL_PR_LABEL:-}" \
@@ -2408,10 +2430,13 @@ pager_register_builtin_invariants() {
   pager_declare_events landing-refused-unknown landing-refused
   # pr-unreviewed reads through `_pager_pr_unreviewed_candidates`, whose body
   # test/union-stream.test.sh's `pager_program_of` appends to the program it
-  # checks: approver-verdict, approver-unreviewed-engaged, warning.
+  # checks: approver-verdict, warning. Deliberately not
+  # approver-unreviewed-engaged (#1351) — that event is this invariant's own
+  # remedy writing, never a real review, so its body no longer reads it when
+  # deciding whether a pull request still counts as unreviewed.
   pager_register pr-unreviewed pager_eval_pr_unreviewed \
     pipeline-act pager_remedy_pr_unreviewed
-  pager_declare_events pr-unreviewed approver-verdict approver-unreviewed-engaged warning
+  pager_declare_events pr-unreviewed approver-verdict warning
   pager_register void-extract-nearing-arg-max-cap pager_eval_void_extract_nearing_arg_max_cap \
     owner-only \
     "The void extract is nearing or past the 131072-byte MAX_ARG_STRLEN cap even after this cycle's own retirement ran (requirement 34n) — the shape of fault that took the whole fleet offline on 2026-08-12. agent-ops#1641's own audit confirmed the retirement wiring itself is sound (test/void-retire-wiring.test.sh, test/cycle-state.test.sh both green): this is an accrual-vs-retirement-rate problem, not a wiring one, so the remaining choice is between two options with different operator-visible effects: (a) lowering void_retire_after_days, which shortens how long a retired-but-still-referenced id stays covered by dedup against being re-voided; or (b) raising this warning's own byte safety margin, which only changes when the warning fires, not retention. Decide between them; do not pick one by default. Re-check requirements 34k/34n and retire_void_items (lib/cycle-state.sh) directly if the audit's conclusion no longer holds by the time this pages."

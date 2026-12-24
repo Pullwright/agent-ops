@@ -378,7 +378,7 @@ At least half (and at least five) of a trailing-24h window's `landing-refused` e
 
 ### `pr-unreviewed`
 
-A pull request older than `approver_unreviewed_engage_after_hours` carries no standing review, no `approver-verdict`, no Approver warning, and no `approver-unreviewed-engaged` event — the unreviewed-engagement sweep never ran for it even once.
+A pull request older than `approver_unreviewed_engage_after_hours` carries no standing review, no `approver-verdict`, and no Approver warning — the unreviewed-engagement sweep never ran for it even once. Stays true even after this invariant's own remedy logs an `approver-unreviewed-engaged` event for the pull request: that event records only that the remedy engaged, never a real review, so it does not clear this reason on its own (agent-ops#1351).
 
 - **Is a fault?** Yes. A pull request fell outside the sweep meant to catch exactly this.
 - **What to do:** Handled automatically by `pager_remedy_pr_unreviewed`.

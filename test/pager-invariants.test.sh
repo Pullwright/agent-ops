@@ -1909,10 +1909,13 @@ pr_row() {  # pr_row NUMBER URL IS_DRAFT REVIEW_DECISION CREATED_AT HEAD
 pr_created_old="2020-01-01T00:00:00Z"
 pr_created_recent="$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
 
-# #10 ready, no standing review, never touched: the one candidate. #11 is a
+# #10 ready, no standing review, never touched: a candidate. #11 is a
 # draft. #12 already carries a standing (APPROVED) decision. #13 is younger
-# than the engage cutoff. #14/#15/#16 are each excluded by one of the three
-# disqualifying union-log events below, one apiece.
+# than the engage cutoff. #14 carries an approver-unreviewed-engaged event
+# — agent-ops#1351: that event is this invariant's own pipeline-act remedy
+# writing, never a real review, so it does NOT disqualify #14; #14 is a
+# candidate too, right alongside #10. #15/#16 are each excluded by one of
+# the two disqualifying union-log events below, one apiece.
 STUB_GH_PR_LIST_BY_REPO=(
   [o/r]="$(jq -sc '.' <<PR_ROWS
 $(pr_row 10 "https://github.com/o/r/pull/10" false ""         "$pr_created_old"    "sha10")
@@ -1942,16 +1945,17 @@ PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS=2
 verdict="$(pager_eval_pr_unreviewed "[]" "$pru_log")"
 assert_eq "a ready pull request with no standing review and no engagement history at all: fires" \
   "true" "$(jq -r '.firing' <<<"$verdict")"
-assert_eq "  ... evidence names exactly #10" "1" "$(grep -c 'o/r#10' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+assert_eq "  ... evidence names #10" "1" "$(grep -c 'o/r#10' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... the draft (#11) is excluded" "0" "$(grep -c 'o/r#11' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... the already-decided review (#12) is excluded" "0" "$(grep -c 'o/r#12' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... the too-young pull request (#13) is excluded" "0" "$(grep -c 'o/r#13' <<<"$(jq -r '.evidence' <<<"$verdict")")"
-assert_eq "  ... the already-engaged pull request (#14) is excluded" "0" "$(grep -c 'o/r#14' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+assert_eq "  ... agent-ops#1351: the already-engaged pull request (#14) is NOT excluded — its own old approver-unreviewed-engaged event is not a real review" "1" \
+  "$(grep -c 'o/r#14' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... the already-verdicted pull request (#15) is excluded" "0" "$(grep -c 'o/r#15' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 assert_eq "  ... the already-warned pull request (#16) is excluded" "0" "$(grep -c 'o/r#16' <<<"$(jq -r '.evidence' <<<"$verdict")")"
-# All three declared types are what exclude #14, #15 and #16: one dropped
-# from the declaration, and the reduction would name a pull request the
-# whole fixture does not.
+# Both declared types are what exclude #15 and #16: one dropped from the
+# declaration, and the reduction would name a pull request the whole
+# fixture does not.
 assert_reduced_verdict_eq pr-unreviewed "[]" "$pru_log"
 
 pager_remedy_pr="$WORKDIR/pager-remedy-pr.jsonl"
@@ -1961,16 +1965,36 @@ PAGER_REMEDY_UNION_LOG_FILE="$pru_log"
 PAGER_REMEDY_NODE="n1"
 PAGER_REMEDY_CYCLE="c9"
 outcome="$(pager_remedy_pr_unreviewed pr-unreviewed "irrelevant, re-derived live")"
-assert_eq "the remedy enqueues exactly the one candidate" \
-  "enqueued 1 ready pull request(s) into requirement 46's own retry/escalate memory (approver-unreviewed-engaged, result: unavailable-no-engage)" \
+# agent-ops#1351: #14 is enqueued too, right alongside #10 — its own old
+# approver-unreviewed-engaged event in $pru_log did not disqualify it as a
+# candidate, so the remedy re-derives and re-engages it exactly like #10.
+assert_eq "the remedy enqueues both remaining candidates (#10 and #14)" \
+  "enqueued 2 ready pull request(s) into requirement 46's own retry/escalate memory (approver-unreviewed-engaged, result: unavailable-no-engage)" \
   "$outcome"
 assert_eq "  ... logging a fresh approver-unreviewed-engaged event for #10" "1" \
   "$(grep -c '\"pr_url\":\"https://github.com/o/r/pull/10\"' "$pager_remedy_pr")"
+assert_eq "  ... and a fresh one for #14" "1" \
+  "$(grep -c '\"pr_url\":\"https://github.com/o/r/pull/14\"' "$pager_remedy_pr")"
 # agent-ops#3019: this framework can never attempt a real engagement (no
 # clone, no model credential), so it is always unavailable-no-engage, never
 # the unavailable-killed a model process that actually started could be.
-assert_eq "  ... result unavailable-no-engage, never claiming a real review was posted" "1" \
+assert_eq "  ... both results unavailable-no-engage, never claiming a real review was posted" "2" \
   "$(grep -c '\"result\":\"unavailable-no-engage\"' "$pager_remedy_pr")"
+
+# agent-ops#1351's own fixture: the page must survive its own remedy. Feed
+# the remedy's freshly-logged approver-unreviewed-engaged event for #10
+# back in as if it were the next cycle's union log, and confirm #10 still
+# fires — the self-clearing bug this invariant exists to fix would instead
+# have this event erase #10 from the very next evaluation's candidate set,
+# auto-retiring the page while #10 stayed exactly as unreviewed.
+pru_log_after_remedy="$WORKDIR/pr-unreviewed-after-remedy.jsonl"
+cat "$pru_log" "$pager_remedy_pr" > "$pru_log_after_remedy"
+verdict="$(pager_eval_pr_unreviewed "[]" "$pru_log_after_remedy")"
+assert_eq "agent-ops#1351: #10 still fires after the remedy logs its own approver-unreviewed-engaged event for it" \
+  "true" "$(jq -r '.firing' <<<"$verdict")"
+assert_eq "  ... evidence still names #10" "1" "$(grep -c 'o/r#10' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+assert_eq "  ... and still names #14" "1" "$(grep -c 'o/r#14' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+assert_reduced_verdict_eq pr-unreviewed "[]" "$pru_log_after_remedy"
 
 # issue #1366: an empty cutoff here disables the *entire* pr-unreviewed
 # invariant just as silently. _pager_pr_unreviewed_candidates's own upstream

@@ -827,10 +827,19 @@
       autonomous pipeline's own pull request ahead of the Approver is not the
       ordinary case this invariant needs to rule out, and costs no further
       per-pull-request API call the way a live per-pull-request read would),
-      no `approver-verdict`, no warning naming it and no
-      `approver-unreviewed-engaged` event *at all* — never merely stale, the
-      total silence of requirement 46's own unreviewed trigger (#890) never
-      having run for this pull request even once. A cutoff that fails to
+      no `approver-verdict` and no warning naming it — never merely stale,
+      the total silence of requirement 46's own unreviewed trigger (#890)
+      never having run for this pull request even once, and this stays true
+      even once this invariant's own pipeline-act remedy (below) has logged
+      an `approver-unreviewed-engaged` event for it: that event records only
+      that the remedy itself engaged, never a real review or verdict, so it
+      does not disqualify the pull request from this invariant's own
+      candidate set (#1351). The page therefore stays `fired` for as long as
+      the pull request remains genuinely unreviewed — `pager_evaluate`'s own
+      event-sourced lifecycle (above) treats a continuing `fired:true`
+      result as transition-only, so this neither re-files a second tracking
+      issue nor re-runs the remedy every cycle — and clears only once a
+      standing review or an `approver-verdict` actually lands. A cutoff that fails to
       produce a usable value — a schema-illegal
       `approver_unreviewed_engage_after_hours` (e.g. `"2h"`), rejected by
       `_pager_pr_unreviewed_candidates`'s own upstream numeric-format guard
