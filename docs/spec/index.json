@@ -2003,6 +2003,13 @@
       "file": "docs/spec/implementation/requirements/approver-01.md",
       "title": "One engagement, judge only, never fix."
     },
+    "IMPL 40a": {
+      "kind": "impl",
+      "label": "40a",
+      "anchor": "impl-40a",
+      "file": "docs/spec/implementation/requirements/approver-01.md",
+      "title": "The diff read also carries the Reviewer's own base-side enumeration"
+    },
     "IMPL 41": {
       "kind": "impl",
       "label": "41",
@@ -2947,6 +2954,13 @@
       "anchor": "impl-31f",
       "file": "docs/spec/implementation/requirements/reviewer.md",
       "title": "The Implementer's own stage-start pays the same advisory merge check"
+    },
+    "IMPL 31g": {
+      "kind": "impl",
+      "label": "31g",
+      "anchor": "impl-31g",
+      "file": "docs/spec/implementation/requirements/reviewer.md",
+      "title": "A manually-resolved merge conflict's certification enumerates every"
     },
     "IMPL 66": {
       "kind": "impl",

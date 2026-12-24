@@ -718,6 +718,57 @@ check each point is either fixed in the diff or explicitly replied to on the PR.
 A point silently skipped is what will waste the human's next review, and it is
 invisible in the diff — it looks exactly like a point they never raised.
 
+### When the work order's `source` is `merge-conflicts` (requirement 31g)
+
+You reach the ordinary engagement below for a `merge-conflicts` item in
+exactly one case: the push that resolved the conflict changed the diff.
+(A push that changed nothing — a clean rebase, or a conflict resolved by
+keeping both sides of a hunk — is caught upstream by requirement 31e's
+rebase-only check and never reaches you as an engagement at all; if you are
+reading this, that check already looked and found the diff genuinely
+different.) This excludes a `"takeover": true` item — it names a fresh
+Dependabot-bump pull request with no conflict resolution to certify, so
+review it as ordinary new work instead.
+
+Step 1's "does it do what was asked" is not enough here on its own, and
+trusting that the pre-push diff already matched the one PR everyone had in
+mind is exactly the gap that let a real regression through: on PR #2975, a
+rebase's conflict resolution dropped PR #3105/issue #3103's own fix to the
+same file, because the certification that round performed checked only that
+the *one* conflicting pull request (#3053) had survived — never that every
+other change landed on that file since the branch's previous base had too.
+Two Reviewer-tier passes and an Approver review all passed the reverted
+resolution before a third Approver pass caught it by chance.
+
+Do this instead, for each file the resolution touched:
+
+1. **Recover the branch's previous base.** The pre-force-push head is
+   usually still reachable in this clone's own reflog (`git reflog show
+   <branch>`, or `git log -g <branch>`) — the Implementer's rebase ran in
+   this same clone, not a different one. Where the reflog has already rolled
+   off, GitHub's own `head_ref_force_pushed` timeline event
+   (`gh api repos/<slug>/issues/<pr>/events --jq '.[] | select(.event ==
+   "head_ref_force_pushed")'`) names the old head's `commit_id` instead. From
+   either, `git merge-base <old-head> <new-base-tip>` gives you the previous
+   base commit itself.
+2. **Enumerate what the base side actually changed.** `git log
+   <old-base>..<new-base> -- <path>` lists every commit that landed on this
+   file between the branch's previous base and its new one — not just the
+   one PR the conflict named, whatever that was.
+3. **Confirm each one survived.** Either walk that commit list and check its
+   content is still present in the resolved file, or diff the resolved file
+   against the new base and account for every surviving hunk: it belongs
+   either to this branch's own intended change, or to one of the base
+   commits from step 2. A hunk you cannot place as either is a dropped
+   change.
+
+Treat a dropped base-side hunk as a certification failure by default — fix
+it directly under step 4 if you are confident you can restore it without
+reintroducing the conflict, or flag it under step 5 and leave the PR
+not-ready otherwise. Do not let a resolution pass on the strength of the one
+named conflicting PR surviving alone; that is precisely the check that
+missed PR #2975's regression.
+
 ### When this pull request merges while you are still reviewing it
 
 The pull request you were handed can merge underneath you — a human approving

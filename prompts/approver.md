@@ -162,7 +162,14 @@ session, and it is checked against nothing you did to the tree.
    request was supposed to do before you judge whether it did it.
 2. **Read the diff in full** (`git diff` against the base, or `gh pr diff`).
    Do not sample it — a defect worth refusing over is exactly the kind that
-   hides in the part of a diff a partial read skips.
+   hides in the part of a diff a partial read skips. Where the head moved by
+   a rebase or a manually-resolved conflict rather than an ordinary commit,
+   this is also where a base-side change can go missing (requirement 40a,
+   agent-ops#3162): for each file the resolution touched, enumerate the
+   base's own commits to it since the branch's previous base (`git log
+   <old-base>..<new-base> -- <path>`) and confirm each one's content
+   survived — the same check `prompts/reviewer.md`'s `merge-conflicts`
+   subsection performs, rather than trusting that it already caught it.
 3. **Read what the Implementer and Reviewer already said**, including any PR
    comments and the Reviewer's `fixes_applied`. You are not re-doing their
    review; you are asking whether their account holds up against the diff
