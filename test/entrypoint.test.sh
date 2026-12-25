@@ -119,8 +119,16 @@ run_entrypoint() {
   # CLAUDE_CONFIG_DIR — would otherwise leak straight through each
   # `: "${VAR:=...}"` default and point every assertion below at a real,
   # already-seeded volume instead of this test's own throwaway one.
+  # GROK_HOME_API is blanked (never left unset) for the same reason: inside
+  # the real image the container's own entrypoint.sh has already exported
+  # it once at startup, pointing at the real $GROK_HOME's own api-only
+  # sibling, and `${GROK_HOME_API:-...}` (lib/substrate-grok-build.sh) and
+  # `: "${GROK_HOME_API:=...}"` (this script, below) both treat that
+  # inherited, already-non-empty value exactly like a real operator
+  # override — so every run below would keep reseeding the one real
+  # api-only home instead of each call's own throwaway one.
   APP_DIR="$stub_app" CONFIG_FILE="$cfg" HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" \
-    GROK_HOME="$home/.grok-run" GH_TOKEN="" \
+    GROK_HOME="$home/.grok-run" GROK_HOME_API="" GH_TOKEN="" \
     bash "$ENTRYPOINT" "$@" 2>&1
 }
 

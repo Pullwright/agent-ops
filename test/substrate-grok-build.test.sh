@@ -187,7 +187,15 @@ assert_contains "...and leaves XAI_API_KEY untouched" "XAI_API_KEY=[xai-should-s
 
 # With no GROK_HOME_API override, the key-only home defaults to a
 # subdirectory of the subscription one, the same default entrypoint.sh seeds.
-( GROK_HOME="$lane_sub_home" substrate_grok_build_exec grok-build-0.1 "" api <<<"default key home" )
+# GROK_HOME_API is blanked explicitly, not merely left unset: inside the
+# real image, the container's own entrypoint.sh has already exported it
+# once at startup, and `${GROK_HOME_API:-...}`'s null check treats that
+# ambient, already-non-empty value exactly like a real operator override —
+# so running this file inside the image without blanking it here would
+# still read the container's own `/home/agent/.grok-run/api-only`, never
+# $lane_sub_home's, and the assertion below would pass for the wrong reason
+# on a bare host shell (nothing ambient to inherit) while failing in CI.
+( GROK_HOME="$lane_sub_home" GROK_HOME_API="" substrate_grok_build_exec grok-build-0.1 "" api <<<"default key home" )
 default_key_out="$(cat "$capture")"
 assert_contains "the key-only home defaults to a subdirectory of GROK_HOME" \
   "env: GROK_HOME=[$lane_sub_home/api-only]" "$default_key_out"
