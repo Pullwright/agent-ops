@@ -82,9 +82,21 @@
     evidence, issue_number, issue_url, remedy_class, nodes}` once the
     hysteresis threshold is reached and the tracking issue is filed;
     `pager-cleared {key, cleared_at, evidence}` once a fired invariant
-    evaluates clear and its issue is closed. `pager_state_for`/
-    `pager_last_event` derive the current state (`clear`/`candidate`/`fired`)
-    purely from the latest of these four for a key, on the same no-state-file
+    evaluates clear and its issue is closed. `pager_last_event` returns the
+    latest of these four for a key; `pager_state_for` derives the current
+    state (`clear`/`candidate`/`fired`) from them by precedence rather than
+    by recency alone (agent-ops#1864) — once a key's newest `pager-fired`
+    postdates its newest `pager-cleared`, or there is no `pager-cleared` at
+    all, the state is `fired` regardless of any `pager-candidate`/
+    `pager-candidate-cleared` event bearing a later `ts`; absent any
+    `pager-fired` since the last `pager-cleared`, the latest of the four
+    decides. Candidate events describe only the run-up to a fire that has
+    not happened yet, and a node evaluating from its own necessarily lagging
+    union snapshot can still write one after a peer has already filed the
+    page — four pages were stranded this way — so such an event has to stay
+    inert rather than mask the fire and leave the page outliving its own
+    invariant on the owner's open list, the one outcome this requirement
+    exists to prevent. Both read the union on the same no-state-file
     terms `token_expiry_escalated_for` (acceptance check 2m) already uses for a
     single-shot escalation — any node, in any window, agrees with every
     other about what has already happened.
