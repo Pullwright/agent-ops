@@ -24,6 +24,18 @@ with the Reviewer's own.
     exactly the independence it exists to restore. `prompts/approver.md`
     states this as the stage's own operating rule, not only as a convention
     this requirement documents.
+40a. <a id="impl-40a"></a>**The diff read also carries the Reviewer's own base-side enumeration
+    for a rebased or manually-resolved head (agent-ops#3162).** Requirement
+    40's diff read is this stage's only defence against a defect every
+    upstream tier missed; for a pull request whose head moved by a rebase or
+    a manually-resolved conflict rather than an ordinary commit, that
+    includes a dropped base-side hunk — requirement 31g's own enumeration
+    exists to catch this at the Reviewer tier, but can still miss it.
+    `prompts/approver.md` names the same enumeration — for each file the
+    resolution touched, `git log <old-base>..<new-base> -- <path>` and a
+    confirmation that each such commit's content is still present — as a
+    one-line pointer alongside its own diff-reading step, rather than
+    trusting that the Reviewer tier already caught it.
 41. <a id="impl-41"></a>**Posture follows tier, and `prompts/approver.md` defines one for every
     tier word the `## Tier` section can carry.** Those words are
     `standard`, `high`, `critical` and `adjudication` — four, not the

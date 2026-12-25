@@ -639,6 +639,45 @@
     landing attempt is, and the Reviewer's own handoff-time read (requirement
     31d) still guards whatever this stage goes on to produce regardless.
 
+31g. <a id="impl-31g"></a>**A manually-resolved merge conflict's certification enumerates every
+    base-side change to each touched file, not only the one conflicting pull
+    request's (agent-ops#3162).** Requirement 31e's rebase-only skip carries
+    the standing verdict forward only when the push changed no net diff;
+    "anything else — a resolution that changed the diff, a follow-up fix —
+    runs the engagement below unchanged" is every other `merge-conflicts`
+    push, and the full engagement is where this binds.
+    `prompts/reviewer.md`'s own named procedure for it — alongside the other
+    per-source subsections already covering `review-feedback` and the
+    merge-mid-review case — requires, for each file the resolution touched,
+    enumerating every commit that landed on that file's base side between
+    the branch's previous base and its new base (`git log
+    <old-base>..<new-base> -- <path>`, the previous base recovered from this
+    clone's own reflog of the pre-force-push head — the Implementer's own
+    rebase ran in this same clone — or, where that reflog entry is absent
+    because the resolution landed in an earlier cycle's clone, from the
+    `beforeCommit` of GitHub's GraphQL `HeadRefForcePushedEvent` for that
+    push, never the REST events timeline's `commit_id`, which names the
+    push's *new* head and cannot answer this) and asserting each such commit's
+    content is still present in the resolved file: equivalently, that every
+    surviving hunk in a diff of the resolved file against the new base
+    belongs either to the branch's own intended change or to an
+    already-accounted-for base commit. A resolution that drops a base-side
+    hunk is a certification failure by default — fixed directly under
+    requirement 30 where the Reviewer is confident, flagged and left
+    not-ready otherwise — never something left for the Reviewer to notice
+    unprompted.
+
+    Live instance: PR #2975's 2026-12-17 rebase of `agent/1882` silently
+    reverted PR #3105/issue #3103's fix to
+    `scripts/close-void-github-items.sh`, because the certification that
+    round performed checked only that the one conflicting pull request
+    (#3053) survived and never enumerated what else — #3105 — had landed on
+    the same file since the branch's previous base. Two Reviewer-tier passes
+    and an Approver review all passed the reverted resolution; the
+    Approver's own diff-against-merge-base reading caught it only on a third
+    pass (review `6422043622`), by chance rather than by a named check — see
+    requirement 40a for the matching Approver-tier pointer.
+
 66. <a id="impl-66"></a>**`review_gate_required_checks` also compares the base branch's own
     ruleset against what actually ran, so a required context with no run at
     all is caught, not read as a vacuous pass (issue #1543).** `gh pr checks

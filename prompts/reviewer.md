@@ -718,6 +718,87 @@ check each point is either fixed in the diff or explicitly replied to on the PR.
 A point silently skipped is what will waste the human's next review, and it is
 invisible in the diff — it looks exactly like a point they never raised.
 
+### When the work order's `source` is `merge-conflicts` (requirement 31g)
+
+You reach the ordinary engagement below for a `merge-conflicts` item whenever
+the push that resolved the conflict changed the diff — overwhelmingly the
+reason you are here. (A push that changed nothing — a clean rebase, or a
+conflict resolved by keeping both sides of a hunk — is usually caught
+upstream by requirement 31e's rebase-only check and never reaches you as an
+engagement at all. That check is advisory, though, exactly like requirement
+31d's own read: an unreadable pre- or post-push ref at either capture point
+falls through to the full engagement regardless of whether the diff actually
+changed, and a head that did not move at all is not a rebase-only push but
+no push, so it takes the full path too. Reaching this section is therefore
+not on its own proof that the diff changed — read the diff yourself rather
+than assuming it.) This excludes a `"takeover": true` item — it names a
+fresh Dependabot-bump pull request with no conflict resolution to certify,
+so review it as ordinary new work instead.
+
+Step 1's "does it do what was asked" is not enough here on its own, and
+trusting that the pre-push diff already matched the one PR everyone had in
+mind is exactly the gap that let a real regression through: on PR #2975, a
+rebase's conflict resolution dropped PR #3105/issue #3103's own fix to the
+same file, because the certification that round performed checked only that
+the *one* conflicting pull request (#3053) had survived — never that every
+other change landed on that file since the branch's previous base had too.
+Two Reviewer-tier passes and an Approver review all passed the reverted
+resolution before a third Approver pass caught it by chance.
+
+Do this instead, for each file the resolution touched:
+
+1. **Recover the branch's previous base.** The pre-force-push head is
+   usually still reachable in this clone's own reflog (`git reflog show
+   <branch>`, or `git log -g <branch>`) — the Implementer's rebase ran in
+   this same clone, not a different one. That reflog entry is simply absent,
+   not "rolled off", whenever the resolution landed in an earlier cycle's
+   clone instead — a re-review round, or a `merge-conflicts` item regathered
+   after a previous cycle already resolved it once. Where it is absent, ask
+   the forge directly, but through GraphQL rather than the REST events
+   timeline: the REST `/issues/<pr>/events` entry for `head_ref_force_pushed`
+   exposes only a single `commit_id`, and that is the push's *new* head, not
+   the old one it replaced — it cannot answer this. GraphQL's own
+   `HeadRefForcePushedEvent` carries both sides by name:
+
+   ```
+   gh api graphql -f query='query($owner:String!,$repo:String!,$number:Int!){
+     repository(owner:$owner,name:$repo){
+       pullRequest(number:$number){
+         timelineItems(last:20, itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){
+           nodes{ ... on HeadRefForcePushedEvent{
+             beforeCommit{oid} afterCommit{oid} createdAt } }
+         }
+       }
+     }
+   }' -f owner=<owner> -f repo=<repo> -F number=<pr>
+   ```
+
+   Match the entry whose `afterCommit.oid` is the head you are certifying
+   (a pull request that force-pushed more than once has more than one), and
+   its `beforeCommit.oid` is the old head you need — this recovers the old
+   head even for a branch's very first force-push, unlike a derivation from
+   the previous event's `commit_id`, which only relates two *consecutive*
+   force-pushes and gives up nothing for the first one. From the old head,
+   `git merge-base <old-head> <new-base-tip>` gives you the previous base
+   commit itself.
+2. **Enumerate what the base side actually changed.** `git log
+   <old-base>..<new-base> -- <path>` lists every commit that landed on this
+   file between the branch's previous base and its new one — not just the
+   one PR the conflict named, whatever that was.
+3. **Confirm each one survived.** Either walk that commit list and check its
+   content is still present in the resolved file, or diff the resolved file
+   against the new base and account for every surviving hunk: it belongs
+   either to this branch's own intended change, or to one of the base
+   commits from step 2. A hunk you cannot place as either is a dropped
+   change.
+
+Treat a dropped base-side hunk as a certification failure by default — fix
+it directly under step 4 if you are confident you can restore it without
+reintroducing the conflict, or flag it under step 5 and leave the PR
+not-ready otherwise. Do not let a resolution pass on the strength of the one
+named conflicting PR surviving alone; that is precisely the check that
+missed PR #2975's regression.
+
 ### When this pull request merges while you are still reviewing it
 
 The pull request you were handed can merge underneath you — a human approving
