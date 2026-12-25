@@ -653,8 +653,11 @@
     the branch's previous base and its new base (`git log
     <old-base>..<new-base> -- <path>`, the previous base recovered from this
     clone's own reflog of the pre-force-push head — the Implementer's own
-    rebase ran in this same clone — or, failing that, from GitHub's
-    `head_ref_force_pushed` timeline event) and asserting each such commit's
+    rebase ran in this same clone — or, where that reflog entry is absent
+    because the resolution landed in an earlier cycle's clone, from the
+    `beforeCommit` of GitHub's GraphQL `HeadRefForcePushedEvent` for that
+    push, never the REST events timeline's `commit_id`, which names the
+    push's *new* head and cannot answer this) and asserting each such commit's
     content is still present in the resolved file: equivalently, that every
     surviving hunk in a diff of the resolved file against the new base
     belongs either to the branch's own intended change or to an
