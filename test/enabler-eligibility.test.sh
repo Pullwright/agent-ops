@@ -171,7 +171,22 @@ assert_eq "and the entry carries the pull request it is about" \
 # threshold — escalating it would spend the one thing this item exists to
 # stop spending on exactly the condition it names.
 
-usage_limit_line='{"ts":"2026-07-22T09:00:00Z","cycle":"c0","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD1","detail":"implementer was refused by the API before it could run: api_error_429","kind":"usage-limit-expiring","resume_at":"2026-07-30T00:00:00Z"}'
+# This one `resume_at` is computed against the wall clock rather than written
+# as a literal in this file's own July fixture dates, and it is the only value
+# here that has to be. The two halves of requirement 34q read *different*
+# clocks: `enabler_eligible_items` takes `$now` as an argument (frozen above at
+# 2026-07-25T12:00:00Z, which every other fixture in this file is dated
+# against), but `BLOCKED_ITEMS_JQ`'s own `usage_limit_expired` — spliced in
+# ahead of the eligibility rule via `OPEN_BLOCKED_JQ`, and so evaluated first —
+# reads jq's `now`, the real wall clock, which no argument of
+# `enabler_eligible_items` reaches. A literal five days past the frozen `now`
+# would therefore be months in the *past* by the time anyone ran this, and the
+# block would be dropped as expired before the rule below ever saw it: the
+# assertion would still pass, but by the next fixture's route rather than on
+# the `kind` clause it exists to hold up.
+usage_limit_live_resume_at="$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+usage_limit_line="$(jq -nc --arg r "$usage_limit_live_resume_at" \
+  '{ts:"2026-07-22T09:00:00Z",cycle:"c0",event:"attempt-failed",stage:"implementer",repo:"o/r",item:"TD1",detail:"implementer was refused by the API before it could run: api_error_429",kind:"usage-limit-expiring",resume_at:$r}')"
 
 printf '%s\n' "$usage_limit_line" > "$log"
 coord_cycles 10 >> "$log"
