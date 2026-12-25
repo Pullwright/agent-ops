@@ -93,9 +93,22 @@ fi
 # the real lib/log-event.sh, inside a `set -e` subshell (the caller's actual
 # regime) against a fresh log file, then print
 # "<rc>\t<lines-appended>\t<last-line-json>" for the assertions below.
+#
+# The log file name must be unique per call, not merely probably-unique: an
+# $RANDOM-suffixed name (0-32767) collides across this file's own ~8 calls
+# often enough to flake in CI — a collision between an earlier call and a
+# later one leaves the earlier call's line still in the file when the later
+# call's own "one line landed" assertion reads it, inflating its count.
+# Every call site below invokes this function through a `$(...)`
+# command substitution to capture its printed result, which runs it in a
+# subshell — so a counter incremented in the function body itself would never
+# persist back to the caller either. `mktemp` sidesteps both: it is the
+# kernel, not this script, that guarantees the name it hands back was not and
+# will not be reused.
 run_log_event() {
   local which="$1" event="$2"
-  local log="$tmp_dir/$which-$RANDOM.jsonl"
+  local log
+  log="$(mktemp "$tmp_dir/$which-XXXXXX.jsonl")"
   shift 2
   (
     set -euo pipefail

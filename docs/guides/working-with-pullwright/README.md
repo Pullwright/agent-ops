@@ -65,6 +65,14 @@ Five things to know:
   way it verifies the draft flip on a first round; neither is left to a model's
   good intentions. This is what poetic-fiddle #200 was missing: reviewed,
   answered, pushed, replied to — and then sitting in nobody's queue.
+- **If the re-request alone doesn't get your attention, you get an issue
+  asking for it directly.** Once your standing `CHANGES_REQUESTED` has been
+  answered, pushed and re-requested for `human_review_escalate_after_hours`
+  (default 48) with no re-review or dismissal from you, the pipeline opens
+  one GitHub issue, assigned to you, saying the rework is done and asking you
+  to look. Closing it without acting does not clear anything — your review
+  still blocks landing, same as always — so the issue returns, once, the next
+  time the same condition has gone unanswered for a while.
 - **Your `CHANGES_REQUESTED` blocks landing at every autonomy level.** The
   pipeline never dismisses a human review — that is the structural human
   **veto**, enforced by the Landing Gate regardless of the `merge_autonomy`

@@ -822,13 +822,21 @@ create_escalation_issue() {
 UR_URL="https://github.com/acme/widgets/pull/77"
 uru_first_engaged="$(date -u -d '-30 hours' +%Y-%m-%dT%H:%M:%SZ)"
 
-# No recorded refusal at all: the original generic guess fires, unchanged.
+# No recorded refusal at all: the default wording names the observed cause —
+# a verdict was reached but never left a standing review (issue #3138 rule
+# 6) — rather than guessing at one; reaching this function at all now means
+# the caller's own clock (`approver_unreviewed_verdict_prior_engagement`)
+# already confirmed a verdict-reaching engagement happened.
 unset approver_model_critical
 : > "$union_log"
+RECENT_CLOSE=""
 _approver_unreviewed_escalate "acme/widgets" "$UR_URL" 77 "pr-77-approver-unreviewed-abc" "$uru_first_engaged"
-assert_contains "no recorded refusal: the unreviewed filer's original guess still fires" \
-  "most likely the verdict's own GitHub write keeps failing" \
+assert_contains "no recorded refusal: the unreviewed filer names the observed cause, not a guess" \
+  "reached a verdict but did not leave a standing review" \
   "$(cat "$uru_dir/approver-unreviewed-escalation-77.md")"
+assert_eq "  ... and no longer says \"most likely\"" "no" \
+  "$([[ "$(cat "$uru_dir/approver-unreviewed-escalation-77.md")" == *"most likely"* ]] \
+     && printf 'yes' || printf 'no')"
 
 # approver_model_critical has a recorded credits refusal: the body names it
 # instead of guessing at a failed write.
@@ -849,6 +857,91 @@ assert_eq "  ... while the issue title is unaffected" \
 
 unset approver_model_critical
 : > "$union_log"
+
+# --- _approver_unreviewed_escalate / _approver_restale_escalate: the ---------
+#     requirement 8c re-filing guard applies to them too (issue #3138 rule 3) -
+# Before this fix neither restale-sweep escalation route checked for a
+# recently-closed prior issue at all — a human closing one without reviewing
+# and merging got a fresh one the very next cycle the stale condition was
+# still true, exactly agent-ops#3137/#3138's Shape A. Mirrors the
+# `approver_escalate` re-filing guard tests above, against the same
+# `RECENT_CLOSE`/`escalation_recent_close` stub.
+uru_recent_1h_ago="$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+uru_recent_25h_ago="$(date -u -d '-25 hours' +%Y-%m-%dT%H:%M:%SZ)"
+uru_prior_issue=$'41\thttps://github.com/acme/widgets/issues/41\t'"$uru_recent_1h_ago"
+uru_prior_issue_lapsed=$'41\thttps://github.com/acme/widgets/issues/41\t'"$uru_recent_25h_ago"
+
+# Closed 1h ago, no approver-unreviewed-escalated event since: the owed
+# re-escalation still files, with a "why this is back" section.
+events=()
+RECENT_CLOSE="$uru_prior_issue"
+_approver_unreviewed_escalate "acme/widgets" "$UR_URL" 77 "pr-77-approver-unreviewed-ghi" "$uru_first_engaged"
+assert_contains "unreviewed: the owed re-escalation still files" "approver-unreviewed-escalated" \
+  "$(printf '%s\n' "${events[0]%%$'\t'*}")"
+assert_contains "  ... naming the prior issue" \
+  "https://github.com/acme/widgets/issues/41" "$(cat "$uru_dir/approver-unreviewed-escalation-77.md")"
+assert_contains "  ... under a \"Why this is back\" section" \
+  "Why this is back" "$(cat "$uru_dir/approver-unreviewed-escalation-77.md")"
+
+# Same close, but this close's one owed re-escalation was already spent
+# (an approver-unreviewed-escalated event already on the log at or after the
+# close): suppressed under the ordinary refile window.
+jq -nc --arg u "$UR_URL" --arg t "$uru_recent_1h_ago" \
+  '{ts: $t, event: "approver-unreviewed-escalated", pr_url: $u, issue_number: 41,
+    issue_url: "https://github.com/acme/widgets/issues/41"}' > "$union_log"
+events=()
+_approver_unreviewed_escalate "acme/widgets" "$UR_URL" 77 "pr-77-approver-unreviewed-ghi" "$uru_first_engaged"
+assert_eq "unreviewed: the owed re-escalation, once already spent, is suppressed" \
+  "" "$(printf '%s\n' "${events[@]}" | awk -F'\t' '$1=="approver-unreviewed-escalated"{print $2}')"
+
+# A close older than the refile window files normally, still with the
+# "why it's back" body.
+: > "$union_log"
+events=()
+RECENT_CLOSE="$uru_prior_issue_lapsed"
+_approver_unreviewed_escalate "acme/widgets" "$UR_URL" 77 "pr-77-approver-unreviewed-ghi" "$uru_first_engaged"
+assert_contains "unreviewed: a close older than the window files normally" "approver-unreviewed-escalated" \
+  "$(printf '%s\n' "${events[0]%%$'\t'*}")"
+assert_contains "  ... and still explains why it's back" \
+  "Why this is back" "$(cat "$uru_dir/approver-unreviewed-escalation-77.md")"
+RECENT_CLOSE=""
+: > "$union_log"
+events=()
+
+# The identical guard on `_approver_restale_escalate`, the stale-review
+# sibling trigger.
+rse_dir="$tmp_dir/restale-escalate"
+mkdir -p "$rse_dir"
+cycle_dir="$rse_dir"
+create_escalation_issue() {
+  printf '%s\n' "$4" > "$rse_dir/title"
+  printf '12\thttps://github.com/acme/widgets/issues/12'
+}
+RSE_URL="https://github.com/acme/widgets/pull/88"
+rse_review_at="$(date -u -d '-30 hours' +%Y-%m-%dT%H:%M:%SZ)"
+rse_recent_1h_ago="$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+rse_prior_issue=$'42\thttps://github.com/acme/widgets/issues/42\t'"$rse_recent_1h_ago"
+
+RECENT_CLOSE="$rse_prior_issue"
+_approver_restale_escalate "acme/widgets" "$RSE_URL" 88 "pr-88-approver-restale-99" "$rse_review_at"
+assert_contains "restale: the owed re-escalation still files" "approver-restale-escalated" \
+  "$(printf '%s\n' "${events[0]%%$'\t'*}")"
+assert_contains "  ... naming the prior issue" \
+  "https://github.com/acme/widgets/issues/42" "$(cat "$rse_dir/approver-restale-escalation-88.md")"
+assert_contains "  ... under a \"Why this is back\" section" \
+  "Why this is back" "$(cat "$rse_dir/approver-restale-escalation-88.md")"
+
+jq -nc --arg u "$RSE_URL" --arg t "$rse_recent_1h_ago" \
+  '{ts: $t, event: "approver-restale-escalated", pr_url: $u, issue_number: 42,
+    issue_url: "https://github.com/acme/widgets/issues/42"}' > "$union_log"
+events=()
+_approver_restale_escalate "acme/widgets" "$RSE_URL" 88 "pr-88-approver-restale-99" "$rse_review_at"
+assert_eq "restale: the owed re-escalation, once already spent, is suppressed" \
+  "" "$(printf '%s\n' "${events[@]}" | awk -F'\t' '$1=="approver-restale-escalated"{print $2}')"
+
+RECENT_CLOSE=""
+: > "$union_log"
+events=()
 
 # --- Survives the caller's shell options ---------------------------------------
 # agent-cycle.sh runs under `set -euo pipefail`; every call site captures

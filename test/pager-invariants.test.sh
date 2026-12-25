@@ -2076,6 +2076,101 @@ assert_eq "a fractional engage cutoff (1.5h) still fires for the same stale cand
 assert_eq "  ... naming #10" "1" "$(grep -c 'o/r#10' <<<"$(jq -r '.evidence' <<<"$verdict")")"
 PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS=2
 
+# --- approver-liveness-stale (issue #3138 rule 5) ---------------------------
+# Complementary to pr-unreviewed immediately above: a pull request whose
+# Approver engagement history is stale, not absent, while the Approver is
+# demonstrably still alive elsewhere — the gap that kept pr-unreviewed from
+# ever firing for agent-ops#3137/#3034's own six pull requests, each
+# carrying an old approver-unreviewed-engaged event rather than none at all.
+
+STUB_GH_PR_LIST_BY_REPO=(
+  [o/r]="$(jq -sc '.' <<PR_ROWS
+$(pr_row 30 "https://github.com/o/r/pull/30" false "" "$pr_created_old" "sha30")
+$(pr_row 31 "https://github.com/o/r/pull/31" false "" "$pr_created_old" "sha31")
+$(pr_row 32 "https://github.com/o/r/pull/32" false "" "$pr_created_old" "sha32")
+$(pr_row 33 "https://github.com/o/r/pull/33" false "" "$pr_created_old" "sha33")
+PR_ROWS
+)"
+)
+
+als_stale_ts="$(date -u -d '10 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+als_recent_ts="$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)"
+
+# #30: stale (10d-old engagement, past a 3-day window) while #31's own fresh
+# verdict proves the Approver alive elsewhere — fires, naming #30 alone.
+# #32: never engaged at all — pr-unreviewed's own candidate, not this one.
+# #33: engaged, but recently — not stale yet.
+als_log="$WORKDIR/approver-liveness-stale.jsonl"
+write_log "$als_log" \
+  "$(jq -nc --arg ts "$als_stale_ts" '{ts: $ts, node:"n1", cycle:"c1", event:"approver-unreviewed-engaged",
+    pr_url:"https://github.com/o/r/pull/30", repo:"o/r", head:"sha30", result:"unavailable-killed"}')" \
+  "$(jq -nc --arg ts "$als_recent_ts" '{ts: $ts, node:"n1", cycle:"c1", event:"approver-verdict",
+    pr_url:"https://github.com/o/r/pull/31", repo:"o/r", verdict:"changes-requested"}')" \
+  "$(jq -nc --arg ts "$als_recent_ts" '{ts: $ts, node:"n1", cycle:"c1", event:"approver-unreviewed-engaged",
+    pr_url:"https://github.com/o/r/pull/33", repo:"o/r", head:"sha33", result:"unavailable-killed"}')"
+
+PAGER_EVAL_REPOS_JSON='[{"slug":"o/r"}]'
+PAGER_EVAL_PR_LABEL="autonomous-agent"
+PAGER_EVAL_APPROVER_LIVENESS_STALE_DAYS=3
+verdict="$(pager_eval_approver_liveness_stale "[]" "$als_log")"
+assert_eq "a stale engagement while the Approver engaged elsewhere: fires" \
+  "true" "$(jq -r '.firing' <<<"$verdict")"
+assert_eq "  ... evidence names exactly #30" "1" "$(grep -c 'o/r#30' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+assert_eq "  ... never the untouched pull request (#32, pr-unreviewed's own)" "0" \
+  "$(grep -c 'o/r#32' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+assert_eq "  ... never the recently-engaged one (#33)" "0" \
+  "$(grep -c 'o/r#33' <<<"$(jq -r '.evidence' <<<"$verdict")")"
+assert_reduced_verdict_eq approver-liveness-stale "[]" "$als_log"
+
+als_remedy_log="$WORKDIR/approver-liveness-stale-remedy.jsonl"
+: > "$als_remedy_log"
+PAGER_REMEDY_LOG_FILE="$als_remedy_log"
+PAGER_REMEDY_UNION_LOG_FILE="$als_log"
+PAGER_REMEDY_NODE="n1"
+PAGER_REMEDY_CYCLE="c9"
+outcome="$(pager_remedy_approver_liveness_stale approver-liveness-stale "irrelevant, re-derived live")"
+assert_eq "the remedy enqueues exactly the one stale candidate" \
+  "enqueued 1 stale pull request(s) into requirement 46's own retry/escalate memory (approver-unreviewed-engaged, result: unavailable-no-engage)" \
+  "$outcome"
+assert_eq "  ... logging a fresh approver-unreviewed-engaged event for #30, carrying its head" "1" \
+  "$(grep -c '\"pr_url\":\"https://github.com/o/r/pull/30\".*\"head\":\"sha30\"' "$als_remedy_log")"
+assert_eq "  ... result unavailable-no-engage" "1" \
+  "$(grep -c '\"result\":\"unavailable-no-engage\"' "$als_remedy_log")"
+
+# No pull request shows any matching event inside the window at all: a total
+# outage reads as "say nothing new", never as proof that any one pull
+# request in particular is the stale one.
+als_dark_log="$WORKDIR/approver-liveness-stale-dark.jsonl"
+write_log "$als_dark_log" \
+  "$(jq -nc --arg ts "$als_stale_ts" '{ts: $ts, node:"n1", cycle:"c1", event:"approver-unreviewed-engaged",
+    pr_url:"https://github.com/o/r/pull/30", repo:"o/r", head:"sha30", result:"unavailable-killed"}')"
+assert_eq "no Approver activity inside the window anywhere: never fires" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_approver_liveness_stale "[]" "$als_dark_log")")"
+
+PAGER_EVAL_APPROVER_LIVENESS_STALE_DAYS=0
+als_warn_log="$WORKDIR/approver-liveness-stale-warn.jsonl"
+: > "$als_warn_log"
+PAGER_REMEDY_LOG_FILE="$als_warn_log"
+PAGER_REMEDY_NODE="n1"
+PAGER_REMEDY_CYCLE="c9"
+assert_eq "a non-positive staleness window (0, the documented disable) never fires" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_approver_liveness_stale "[]" "$als_log")")"
+assert_eq "  ... and logs a warning naming the actual config key" "1" \
+  "$(grep -c '\"key\":\"pager_approver_liveness_stale_days\"' "$als_warn_log")"
+PAGER_EVAL_APPROVER_LIVENESS_STALE_DAYS="2h"
+assert_eq "a schema-illegal staleness window (2h) never fires either" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_approver_liveness_stale "[]" "$als_log")")"
+PAGER_EVAL_APPROVER_LIVENESS_STALE_DAYS=3
+
+PAGER_EVAL_REPOS_JSON=""
+assert_eq "no PAGER_EVAL_REPOS_JSON configured: never fires" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_approver_liveness_stale "[]" "$als_log")")"
+PAGER_EVAL_REPOS_JSON='[{"slug":"o/r"}]'
+PAGER_EVAL_PR_LABEL=""
+assert_eq "no PAGER_EVAL_PR_LABEL configured: never fires" "false" \
+  "$(jq -r '.firing' <<<"$(pager_eval_approver_liveness_stale "[]" "$als_log")")"
+PAGER_EVAL_PR_LABEL="autonomous-agent"
+
 # --- void-extract-nearing-arg-max-cap (agent-ops#1641, agent-ops#1647) -----
 
 voidcap_log="$WORKDIR/void-extract-nearing-arg-max-cap.jsonl"

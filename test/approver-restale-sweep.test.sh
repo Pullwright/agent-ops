@@ -204,6 +204,15 @@ if [[ -z "$prior_block" || "$prior_block" != *"approver-unreviewed-engaged"* ]];
   exit 1
 fi
 
+# Issue #3138 rule 1: the escalation clock's own verdict-gated anchor,
+# lifted verbatim for the same reason the reduction above is — the sweep
+# body now calls it ahead of the escalate-cutoff check.
+verdict_prior_block="$(extract approver_unreviewed_verdict_prior_engagement)"
+if [[ -z "$verdict_prior_block" || "$verdict_prior_block" != *"approver-unreviewed-engaged"* ]]; then
+  echo "FAIL - could not extract approver_unreviewed_verdict_prior_engagement from lib/approver.sh — has it moved?" >&2
+  exit 1
+fi
+
 unposted_prior_block="$(extract approver_restale_unposted_prior_engagement)"
 if [[ -z "$unposted_prior_block" || "$unposted_prior_block" != *"approver-restale-unposted-engaged"* ]]; then
   echo "FAIL - could not extract approver_restale_unposted_prior_engagement from lib/approver.sh — has it moved?" >&2
@@ -225,6 +234,7 @@ fi
   # as good as their own reduction, so each runs against a real fixture file
   # rather than a stub.
   printf '%s\n' "$prior_block"
+  printf '%s\n' "$verdict_prior_block"
   printf '%s\n' "$unposted_prior_block"
   printf '%s\n' "$standdown_block"
   printf '%s\n' "$sweep_block"
@@ -713,6 +723,55 @@ assert_eq "still no standing review once the first engagement is past the bound 
 assert_contains "  ... naming a head-scoped item ref" "item_ref=pr-30-approver-unreviewed-sha30" "$(unreviewed_escalate_calls)"
 assert_contains "  ... and the first engagement's own timestamp" "first_engaged_at=$engaged_old" "$(unreviewed_escalate_calls)"
 assert_eq "  ... never a fresh engagement" "0" "$(count "$tmp_dir/review-calls")"
+
+# --- Issue #3138 rule 1: an all-transient history never starts the clock,
+#     no matter how old the first attempt was — it stays in the retry path
+#     instead of escalating every cycle from a pre-outage timestamp
+#     (agent-ops#3137/#3034's actual two-week bug). This is the test the
+#     issue itself calls for: seed only transient outcomes past the
+#     escalation threshold and assert a retry, not an escalation — it fails
+#     on `main` before this fix, which escalates on `first_engaged_at`
+#     regardless of outcome. ------------------------------------------------
+prior_all_unavailable="$(printf '%s\n%s\n' \
+  "$(jq -nc --arg ts "$engaged_old" \
+     '{ts: $ts, event: "approver-unreviewed-engaged", pr_url: "https://github.com/acme/widgets/pull/30", head: "sha30", result: "unavailable-no-engage"}')" \
+  "$(jq -nc --arg ts "$recent_at" \
+     '{ts: $ts, event: "approver-unreviewed-engaged", pr_url: "https://github.com/acme/widgets/pull/30", head: "sha30", result: "unavailable-killed"}')")"
+rc="$(run_case PR_LIST_JSON="$unreviewed_list" UNION_JSON="$prior_all_unavailable" REVIEW_ACTION_30="posted")"
+assert_eq "an all-transient history past the escalation threshold never escalates" \
+  "0" "$(count "$tmp_dir/unreviewed-escalate-calls")"
+assert_eq "  ... it stays in the retry path instead" \
+  "1" "$(count "$tmp_dir/review-calls")"
+
+# Once a verdict-reaching engagement does happen, the clock anchors on *it*
+# — not on the still-older first (transient) attempt, and not yet if that
+# verdict-reaching engagement is itself still recent.
+prior_unavailable_then_recent_unposted="$(printf '%s\n%s\n' \
+  "$(jq -nc --arg ts "$engaged_old" \
+     '{ts: $ts, event: "approver-unreviewed-engaged", pr_url: "https://github.com/acme/widgets/pull/30", head: "sha30", result: "unavailable-killed"}')" \
+  "$(jq -nc --arg ts "$engaged_recent" \
+     '{ts: $ts, event: "approver-unreviewed-engaged", pr_url: "https://github.com/acme/widgets/pull/30", head: "sha30", result: "unposted"}')")"
+rc="$(run_case PR_LIST_JSON="$unreviewed_list" UNION_JSON="$prior_unavailable_then_recent_unposted")"
+assert_eq "a recent verdict after an old transient attempt does not escalate yet" \
+  "0" "$(count "$tmp_dir/unreviewed-escalate-calls")"
+assert_eq "  ... nor does it retry — the verdict it just reached owns it now" \
+  "0" "$(count "$tmp_dir/review-calls")"
+
+# And once that verdict-reaching engagement itself ages past the threshold,
+# it escalates — anchored on the verdict's own timestamp, never the earlier
+# transient attempt's.
+prior_unavailable_then_old_unposted="$(printf '%s\n%s\n' \
+  "$(jq -nc --arg ts "$older_at" \
+     '{ts: $ts, event: "approver-unreviewed-engaged", pr_url: "https://github.com/acme/widgets/pull/30", head: "sha30", result: "unavailable-killed"}')" \
+  "$(jq -nc --arg ts "$engaged_old" \
+     '{ts: $ts, event: "approver-unreviewed-engaged", pr_url: "https://github.com/acme/widgets/pull/30", head: "sha30", result: "unposted"}')")"
+rc="$(run_case PR_LIST_JSON="$unreviewed_list" UNION_JSON="$prior_unavailable_then_old_unposted")"
+assert_eq "an old verdict-reaching engagement behind an even older transient one still escalates" \
+  "1" "$(count "$tmp_dir/unreviewed-escalate-calls")"
+assert_contains "  ... anchored on the verdict's own timestamp" "first_engaged_at=$engaged_old" \
+  "$(unreviewed_escalate_calls)"
+assert_eq "  ... never the earlier transient attempt's" "no" \
+  "$([[ "$(unreviewed_escalate_calls)" == *"first_engaged_at=$older_at"* ]] && printf 'yes' || printf 'no')"
 
 prior_other_head="$(jq -nc --arg ts "$engaged_old" \
   '{ts: $ts, event: "approver-unreviewed-engaged", pr_url: "https://github.com/acme/widgets/pull/30", head: "oldsha30", result: "posted"}')"

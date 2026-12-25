@@ -441,22 +441,52 @@ with the Reviewer's own.
     `unposted` out of `posted` sharpened that trigger's own bound, and must
     not loosen this one, where the distinction buys nothing and a fresh
     engagement every cycle is precisely what this bound exists to prevent.
-    Once the *first* engagement at the current head is older than
+    Once the first engagement at the current head that actually reached a
+    verdict — `posted` or `unposted`, read back by
+    `approver_unreviewed_verdict_prior_engagement` — is older than
     `approver_restale_escalate_after_hours` with still no standing review,
     `_approver_unreviewed_escalate` hands the pull request to a human
     instead of engaging forever: an escalation through the same
     duplicate-guarded `create_escalation_issue` (`enabler_assignee`) as
     everything else in this requirement, deduplicated per head
     (`pr-<n>-approver-unreviewed-<head>`), logged as
-    `approver-unreviewed-escalated`. Its own default wording guesses that
-    the verdict's own GitHub write keeps failing; before filing that guess,
-    it checks `approver_model_critical` — the tier every recovery engagement
-    here resolves to — against the fleet's own recorded credits refusals
+    `approver-unreviewed-escalated`. The clock is anchored on the
+    *verdict-reaching* engagement deliberately, never on `approver_
+    unreviewed_prior_engagement`'s own first-engagement-at-all timestamp
+    (issue #3138 rule 1): a head whose every engagement so far has been one
+    of the three `unavailable-*` outcomes has never reached a verdict at
+    all, so this clock has not started for it either, and it stays in the
+    ordinary retry path (bounded by the standdown memory above) rather than
+    escalating from a timestamp that predates whatever made every
+    engagement since transient. Agent-ops#3137/#3034's own incident is what
+    this guards against: a critical-tier model refused for usage credits
+    for two weeks left every recovery engagement for six pull requests
+    `unavailable-killed`, yet the pre-fix clock — keyed on each one's first,
+    pre-outage engagement — escalated every cycle regardless, 114 to 122
+    times each, and never engaged any of them again once it had.
+
+    Because reaching this function at all now means some engagement
+    genuinely reached a verdict without leaving a standing review, its
+    default wording states that fact rather than guessing at a cause (issue
+    #3138 rule 6); before using it, it still checks `approver_model_
+    critical` — the tier every recovery engagement here resolves to —
+    against the fleet's own recorded credits refusals
     (`credit_refusal_union_record`, `lib/credit-refusal.sh`, issue #3034),
     and when one exists for this model names it and its first-seen time
-    instead, since a credit-refused critical tier means every recovery
-    engagement since has been refused before it could reach a verdict to
-    write at all. Like every reduction the union log
+    instead. Filing is itself throttled against an unanswered close (issue
+    #3138 rule 3): before calling `create_escalation_issue`,
+    `escalation_recent_close` looks for this exact item ref's own most
+    recently closed escalation, and if one closed within
+    `escalation_refile_after_hours` with no `approver-unreviewed-escalated`
+    event logged since that close, filing is suppressed (a `warning`
+    instead) rather than reopening the identical condition on an unchanged
+    precondition every cycle — the owed re-escalation after a close (one
+    per close, regardless of the window, via `escalation_event_logged_
+    since`) still fires immediately, and a close outside the window files
+    normally, both carrying a "Why this is back" section naming the prior
+    issue. The identical guard applies to the stale trigger's own
+    `_approver_restale_escalate` above, under the matching `pr-<n>-approver-
+    restale-<review-id>` item ref. Like every reduction the union log
     backs, the engagement memory is approximate across nodes for one
     propagation interval; the worst transient outcome is a doubled
     engagement whose second review lands under the same App identity, which

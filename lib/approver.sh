@@ -1598,7 +1598,37 @@ _approver_restale_dismiss() {
 # event.
 _approver_restale_escalate() {
   local slug="$1" pr_url="$2" number="$3" item_ref="$4" review_at="$5" cause="${6:-rebase-only}"
-  local body_file created
+  local body_file created reopen_section=""
+  local recent_close prev_number prev_url prev_closed_at owed=0
+
+  # Issue #3138 rule 3: the same re-filing guard `approver_escalate` and
+  # `_approver_unreviewed_escalate` apply — a human closing this issue
+  # without dismissing the review or pushing a fix must not get a fresh one
+  # every cycle the stale condition is still true.
+  recent_close="$(escalation_recent_close "$slug" "$item_ref")"
+  if [[ -n "$recent_close" ]]; then
+    IFS=$'\t' read -r prev_number prev_url prev_closed_at <<<"$recent_close"
+    if ! escalation_event_logged_since "$pr_url" "approver-restale-escalated" "$prev_closed_at" \
+         < "${union_log:-$log_file}"; then
+      owed=1
+    fi
+    if (( ! owed )) \
+       && escalation_refile_suppressed "$prev_closed_at" "$(date -u +%s)" "$escalation_refile_after_hours"; then
+      log_event "warning" "$(jq -nc --arg u "$pr_url" --arg iu "$prev_url" --arg c "$prev_closed_at" \
+        --arg d "$pr_url's stale-review escalation was already filed in $prev_url, closed $prev_closed_at — re-filing suppressed under escalation_refile_after_hours" \
+        '{detail: $d, pr_url: $u, prior_issue_url: $iu, prior_closed_at: $c}')"
+      return 0
+    fi
+    reopen_section="
+
+## Why this is back
+
+The pipeline already escalated this stale review once, in $prev_url, closed
+$prev_closed_at. Closing that issue did not release the hold — the pull
+request still carries the same standing Approver review; dismissing it or
+pushing an actual fix is the releasing act.
+"
+  fi
 
   body_file="$cycle_dir/approver-restale-escalation-${number}.md"
   {
@@ -1616,6 +1646,7 @@ _approver_restale_escalate() {
       printf "The Approver's own \`CHANGES_REQUESTED\` review (submitted %s) no longer matches this pull request's head, but no commit has been authored since that review was submitted — every push since has been a rebase, never a fix. The restale sweep (requirement 46, agent-ops#682) does not treat that as progress worth a fresh Approver engagement, and \`approver_restale_escalate_after_hours\` (%s h) has now passed with the review still standing.\n\n" \
         "$review_at" "$approver_restale_escalate_after_hours"
     fi
+    [[ -z "$reopen_section" ]] || printf '%s\n' "$reopen_section"
     cat <<RESTALE_ESC_BODY
 ## When you're done: close this issue
 
@@ -1695,6 +1726,34 @@ approver_unreviewed_prior_engagement() {
   return 0
 }
 
+# approver_unreviewed_verdict_prior_engagement UNION_LOG PR_URL HEAD
+# Issue #3138 rule 1: the unreviewed trigger's escalation clock, anchored on
+# the first engagement that actually *reached a verdict* — `posted` or
+# `unposted` — rather than on the first engagement at all. An engagement
+# that ended `unavailable-*` (agent-ops#3019) never reached a verdict at
+# all, so by rule 1 it must not start or advance this clock: a two-week run
+# of nothing but `credits_required` refusals (agent-ops#3137, #3034) kept
+# the clock running from the very first, pre-outage attempt and escalated
+# every cycle once it aged out, with no later engagement ever able to reset
+# it. Prints the `ts` of the first verdict-reaching engagement for PR_URL at
+# exactly HEAD, or nothing at all when every engagement so far has been
+# `unavailable-*` — the caller's own cue to keep retrying (bounded by the
+# existing standdown backoff) rather than escalate. Always exits 0, the same
+# "unreadable reads as never happened" convention `approver_unreviewed_
+# prior_engagement` immediately above already follows.
+approver_unreviewed_verdict_prior_engagement() {
+  local union="$1" pr_url="$2" head="$3"
+  [[ -s "$union" ]] || return 0
+  jq -s -r --arg u "$pr_url" --arg h "$head" '
+    [.[] | select((.event // "") == "approver-unreviewed-engaged"
+                  and (.pr_url // "") == $u and (.head // "") == $h
+                  and ((.result // "") == "posted" or (.result // "") == "unposted"))]
+    | sort_by(.ts // "")
+    | if length == 0 then empty else (first.ts // "") end
+  ' "$union" 2>/dev/null || true
+  return 0
+}
+
 # approver_restale_unposted_prior_engagement UNION_LOG REVIEW_ID
 # The stale trigger's own memory for a genuine-progress re-review whose
 # `run_approver_stage` reached a verdict that wrote nothing to GitHub
@@ -1723,11 +1782,14 @@ approver_restale_unposted_prior_engagement() {
   return 0
 }
 
-# _approver_unreviewed_escalate SLUG PR_URL NUMBER ITEM_REF FIRST_ENGAGED_AT
+# _approver_unreviewed_escalate SLUG PR_URL NUMBER ITEM_REF VERDICT_FIRST_AT
 # Requirement 46's unreviewed trigger, terminal state (agent-ops#890,
 # acceptance criterion 5): a ready pull request the sweep has been engaging
-# whose Approver review is still not standing once FIRST_ENGAGED_AT — the
-# first recovery engagement at the current head — is older than
+# whose Approver review is still not standing once VERDICT_FIRST_AT — the
+# first recovery engagement at the current head that actually reached a
+# verdict (`posted`/`unposted`; issue #3138 rule 1 — an `unavailable-*`
+# engagement never starts this clock at all, see
+# `approver_unreviewed_verdict_prior_engagement` above) — is older than
 # `approver_restale_escalate_after_hours` is handed to a human instead of
 # being retried forever, through the same duplicate-guarded
 # `create_escalation_issue` (`enabler_assignee`) `_approver_restale_escalate`
@@ -1735,22 +1797,49 @@ approver_restale_unposted_prior_engagement() {
 # agent-ops#627/#679). ITEM_REF carries the head sha
 # (`pr-<n>-approver-unreviewed-<head>`), so a push after a human acts gets a
 # fresh escalation rather than colliding with the old one's.
+#
+# Issue #3138 rule 3: a human closing the resulting issue without reviewing
+# and merging must not get a fresh one every cycle the stale condition is
+# still true — the same `escalation_recent_close`/`escalation_refile_
+# suppressed`/`escalation_event_logged_since` guard `approver_escalate`
+# above already applies to the adjudication escalation, mirrored here
+# verbatim. Closing the issue and fixing the actual cause (reviewing the
+# pull request, or clearing whatever stopped the Approver's write) still
+# releases the hold immediately — `verdict_first_at` moves forward (a new
+# `posted`/`unposted` engagement) or the review starts standing, either of
+# which changes this function's own precondition; this guard only throttles
+# a close that leaves the condition untouched (agent-ops#3138's Shape A).
 _approver_unreviewed_escalate() {
-  local slug="$1" pr_url="$2" number="$3" item_ref="$4" first_engaged_at="$5"
+  local slug="$1" pr_url="$2" number="$3" item_ref="$4" verdict_first_at="$5"
   local body_file created why_text credit_record
+  local recent_close prev_number prev_url prev_closed_at owed=0
 
-  # Issue #3034: before falling back to the generic "most likely the
-  # verdict's own GitHub write keeps failing" guess, check for a recorded
-  # reason that actually explains it — the critical-tier model the recovery
-  # engagement (a streak of refusals routes it to `approver_model_critical`,
-  # same as an ordinary adjudication) runs at having been refused for usage
-  # credits, which also means every recovery engagement since has been
-  # killed before it could reach a verdict at all, let alone write one.
-  why_text="The cycle that owed this pull request its Approver round never delivered one (requirement 46's unreviewed trigger, agent-ops#890), and recovery engagements since $first_engaged_at have not left a standing review either — most likely the verdict's own GitHub write keeps failing. \`approver_restale_escalate_after_hours\` ($approver_restale_escalate_after_hours h) has now passed since that first engagement."
+  recent_close="$(escalation_recent_close "$slug" "$item_ref")"
+  if [[ -n "$recent_close" ]]; then
+    IFS=$'\t' read -r prev_number prev_url prev_closed_at <<<"$recent_close"
+    if ! escalation_event_logged_since "$pr_url" "approver-unreviewed-escalated" "$prev_closed_at" \
+         < "${union_log:-$log_file}"; then
+      owed=1
+    fi
+    if (( ! owed )) \
+       && escalation_refile_suppressed "$prev_closed_at" "$(date -u +%s)" "$escalation_refile_after_hours"; then
+      log_event "warning" "$(jq -nc --arg u "$pr_url" --arg iu "$prev_url" --arg c "$prev_closed_at" \
+        --arg d "$pr_url's unreviewed escalation was already filed in $prev_url, closed $prev_closed_at — re-filing suppressed under escalation_refile_after_hours" \
+        '{detail: $d, pr_url: $u, prior_issue_url: $iu, prior_closed_at: $c}')"
+      return 0
+    fi
+  fi
+
+  # Issue #3034/#3138 rule 6: name the observed cause rather than guess at
+  # one. Reaching this function at all now means at least one recovery
+  # engagement genuinely reached a verdict and still did not leave a
+  # standing review (rule 1 above) — so "a verdict was reached but not
+  # written" is a fact this function knows, not a "most likely".
+  why_text="The cycle that owed this pull request its Approver round never delivered one (requirement 46's unreviewed trigger, agent-ops#890), and the recovery engagement at $verdict_first_at reached a verdict but did not leave a standing review — the verdict's own GitHub write failed, or it was an adjudication \`escalate\` that writes nothing by design (agent-ops#988). \`approver_restale_escalate_after_hours\` ($approver_restale_escalate_after_hours h) has now passed since that engagement."
   if [[ -n "${approver_model_critical:-}" ]] \
      && credit_record="$(credit_refusal_union_record "$approver_model_critical")" \
      && [[ -n "$credit_record" ]]; then
-    why_text="The cycle that owed this pull request its Approver round never delivered one (requirement 46's unreviewed trigger, agent-ops#890), and recovery engagements since $first_engaged_at have not left a standing review either — because \`$approver_model_critical\`, the Approver's own critical tier, has been refused for usage credits on this account since $(jq -r '.first_seen' <<<"$credit_record") (see any \`credit-refusal:$approver_model_critical:*\` issue this pipeline has already filed). \`approver_restale_escalate_after_hours\` ($approver_restale_escalate_after_hours h) has now passed since that first engagement."
+    why_text="The cycle that owed this pull request its Approver round never delivered one (requirement 46's unreviewed trigger, agent-ops#890), and the recovery engagement at $verdict_first_at reached a verdict but did not leave a standing review — because \`$approver_model_critical\`, the Approver's own critical tier, has been refused for usage credits on this account since $(jq -r '.first_seen' <<<"$credit_record") (see any \`credit-refusal:$approver_model_critical:*\` issue this pipeline has already filed). \`approver_restale_escalate_after_hours\` ($approver_restale_escalate_after_hours h) has now passed since that engagement."
   fi
 
   body_file="$cycle_dir/approver-unreviewed-escalation-${number}.md"
@@ -1759,6 +1848,10 @@ _approver_unreviewed_escalate() {
     printf 'Review %s yourself — it is ready, raised by this pipeline, and carries no Approver review at all, and the recovery engagements the restale sweep has been arming for it are not producing one.\n\n' "$pr_url"
     printf '## Why the pipeline is blocked\n\n'
     printf '%s\n\n' "$why_text"
+    if [[ -n "$recent_close" ]]; then
+      printf '## Why this is back\n\nThe pipeline already escalated this exact condition once, in %s, closed %s. Closing that issue did not release the hold — the pull request still carries no standing Approver review; your own review and merge (or a fix to whatever is refusing the write) is the releasing act.\n\n' \
+        "$prev_url" "$prev_closed_at"
+    fi
     cat <<UNREVIEWED_ESC_BODY
 ## When you're done: close this issue
 
@@ -1877,10 +1970,13 @@ UNREVIEWED_ESC_BODY
 # limit still standing down (`approver_restale_standdown_resume_at`,
 # agent-ops#3019 acceptance criterion 2), which skips this cycle's
 # engagement and logs why rather than retrying into it — and once the first
-# engagement at the current head is older
+# engagement at the current head that actually reached a verdict (issue
+# #3138 rule 1 — an `unavailable-*` engagement never starts this clock;
+# `approver_unreviewed_verdict_prior_engagement`) is older
 # than `approver_restale_escalate_after_hours` with still no standing
 # review, `_approver_unreviewed_escalate` hands the pull request to a human
-# instead. Like every count the union log backs, the memory is approximate
+# instead, itself throttled against re-filing on an unchanged condition
+# once a human has closed a prior one (issue #3138 rule 3). Like every count the union log backs, the memory is approximate
 # across nodes for one propagation interval; the worst transient outcome is
 # a doubled engagement whose second review lands under the same App
 # identity, which GitHub folds into one standing position.
@@ -2073,7 +2169,7 @@ _approver_restale_sweep_repo() {
   done < <(jq -c '.[]' <<<"$candidates" 2>/dev/null || true)
 
   # --- The unreviewed trigger (agent-ops#890) — see the header above. -------
-  local unreviewed engage_cutoff escalate_cutoff prior first_engaged_at last_result
+  local unreviewed engage_cutoff escalate_cutoff prior first_engaged_at last_result verdict_first_at
   engage_cutoff="$(jq -n -r --arg h "$approver_unreviewed_engage_after_hours" \
     '(now - ($h|tonumber)*3600) | strftime("%Y-%m-%dT%H:%M:%SZ")' 2>/dev/null || true)"
   if [[ -z "$engage_cutoff" ]]; then
@@ -2123,17 +2219,29 @@ _approver_restale_sweep_repo() {
     prior="$(approver_unreviewed_prior_engagement "$union_log" "$pr_url" "$head")"
     if [[ -n "$prior" ]]; then
       IFS=$'\t' read -r first_engaged_at last_result <<<"$prior"
-      escalate_cutoff="$(jq -n -r --arg h "$approver_restale_escalate_after_hours" \
-        '(now - ($h|tonumber)*3600) | strftime("%Y-%m-%dT%H:%M:%SZ")' 2>/dev/null || true)"
-      if [[ -z "$escalate_cutoff" ]]; then
-        log_event "warning" "$(jq -nc --arg k "approver_restale_escalate_after_hours" \
-          --arg v "$approver_restale_escalate_after_hours" --arg fn "_approver_restale_sweep_repo" \
-          --arg d "empty cutoff computed from approver_restale_escalate_after_hours=$approver_restale_escalate_after_hours in _approver_restale_sweep_repo — the unreviewed-escalate check for this pull request is skipped this cycle" \
-          '{detail: $d, key: $k, value: $v, fn: $fn}')"
-      elif [[ -n "$first_engaged_at" && "$first_engaged_at" < "$escalate_cutoff" ]]; then
-        _approver_unreviewed_escalate "$slug" "$pr_url" "$number" \
-          "pr-${number}-approver-unreviewed-${head}" "$first_engaged_at"
-        continue
+      # Issue #3138 rule 1: the clock that can age out to an escalation is
+      # anchored on the first engagement that actually reached a verdict
+      # (`posted`/`unposted`), never on `first_engaged_at` — the first
+      # engagement at all, whatever its outcome. A head whose every
+      # engagement so far has been `unavailable-*` (agent-ops#3019) has
+      # never reached a verdict, so by rule 1 it has not started this clock
+      # at all: it stays in the retry path (bounded by the standdown
+      # backoff below), rather than escalating from a pre-outage timestamp
+      # every cycle forever (agent-ops#3137, #3034).
+      verdict_first_at="$(approver_unreviewed_verdict_prior_engagement "$union_log" "$pr_url" "$head")"
+      if [[ -n "$verdict_first_at" ]]; then
+        escalate_cutoff="$(jq -n -r --arg h "$approver_restale_escalate_after_hours" \
+          '(now - ($h|tonumber)*3600) | strftime("%Y-%m-%dT%H:%M:%SZ")' 2>/dev/null || true)"
+        if [[ -z "$escalate_cutoff" ]]; then
+          log_event "warning" "$(jq -nc --arg k "approver_restale_escalate_after_hours" \
+            --arg v "$approver_restale_escalate_after_hours" --arg fn "_approver_restale_sweep_repo" \
+            --arg d "empty cutoff computed from approver_restale_escalate_after_hours=$approver_restale_escalate_after_hours in _approver_restale_sweep_repo — the unreviewed-escalate check for this pull request is skipped this cycle" \
+            '{detail: $d, key: $k, value: $v, fn: $fn}')"
+        elif [[ "$verdict_first_at" < "$escalate_cutoff" ]]; then
+          _approver_unreviewed_escalate "$slug" "$pr_url" "$number" \
+            "pr-${number}-approver-unreviewed-${head}" "$verdict_first_at"
+          continue
+        fi
       fi
       # A verdict that was reached is never re-engaged from here: the review
       # write's own retry machinery owns it now, and re-judging the same
