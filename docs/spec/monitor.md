@@ -671,12 +671,13 @@ M15. <a id="mon-m15"></a>**The Monitor is the consumer of pager pages.** For eve
 
 M15a. <a id="mon-m15a"></a>**The Monitor never closes a page.** The pager's lifecycle is
    event-sourced and transition-only (`lib/pager.sh`): a key's state is
-   derived purely from the latest `pager-candidate` /
-   `pager-candidate-cleared` / `pager-fired` / `pager-cleared` event in the
-   union log, and the GitHub issue is a *mirror* of that log rather than the
-   record itself. A close performed by anything else leaves the log still
-   saying `fired`, so the key could never clear, never fire again, and never
-   reach the dashboard's own state read. Closing is `pager_close`'s — reached
+   derived from the `pager-candidate` / `pager-candidate-cleared` /
+   `pager-fired` / `pager-cleared` events in the union log by precedence
+   rather than by recency alone (agent-ops#1864), and the GitHub issue is a
+   *mirror* of that log rather than the record itself. A close performed by
+   anything else leaves the log still saying `fired`, so the key could never
+   clear, never fire again, and never reach the dashboard's own state read.
+   Closing is `pager_close`'s — reached
    when the fact behind the key clears — and `page-outlived-item`'s, the
    invariant that retires a page whose own linked pull request or issue has
    gone terminal, or whose own `ref: pager:<key>` footer names an invariant

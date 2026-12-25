@@ -1405,9 +1405,10 @@ done < <(jq -c '.[]' <<<"$findings_json")
 # gets one comment linking the issue that will fix it.
 #
 # The Monitor never closes a page. The pager's lifecycle is event-sourced and
-# transition-only (lib/pager.sh): a key's state is derived purely from the
-# latest `pager-candidate`/`pager-fired`/`pager-cleared` event, and the issue
-# is a mirror of that log rather than the other way round. A close performed
+# transition-only (lib/pager.sh): a key's state is derived from the
+# `pager-candidate`/`pager-fired`/`pager-cleared` events by precedence rather
+# than by recency alone, and the issue is a mirror of that log rather than
+# the other way round. A close performed
 # here would leave the log still saying `fired`, so the key could never clear
 # and could never fire again — and `page-outlived-item`, the invariant that
 # retires a page whose own linked item has gone, would have nothing left to

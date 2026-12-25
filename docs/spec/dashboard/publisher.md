@@ -974,10 +974,12 @@ same branch instead (agent-ops#2918): it fires once the peers marker's own
 `node_stale_after_minutes` this same block already reads for `node-stale`,
 below — and closes again only once the same node's own flag next reads
 `false`: the key's fleet-wide state is shared, but the fact behind it is
-node-local, so the close checks the key's own last transition against this
-node's own identity first, and a different, healthy node reading a frozen
-peer's own `pager-fired` out of the union leaves it alone rather than
-closing it on the strength of its own, unrelated recovery (agent-ops#2924).
+node-local, so the close checks the evaluating node's own identity against
+whichever event actually decided the key's current state
+(`pager_last_fired_event`), never merely the newest of the key's four event
+types, and a different, healthy node reading a frozen peer's own
+`pager-fired` out of the union leaves it alone rather than closing it on the
+strength of its own, unrelated recovery (agent-ops#2924).
 This is the requirement 2.5 "union readers" paragraph's pager row; see there
 for the incident (agent-ops#2507) that named the skip, and for the incidents
 (agent-ops#2918, agent-ops#2924) that named the one exception to it and its
