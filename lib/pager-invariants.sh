@@ -258,11 +258,27 @@
 #                           autonomous pipeline's own draft ahead of the
 #                           Approver is not the ordinary case this invariant
 #                           needs to rule out), no approver-verdict, no
-#                           warning naming it and no approver-unreviewed-
-#                           engaged event *at all* — never merely stale, the
-#                           total silence that is requirement 46's own
-#                           unreviewed trigger (#890) never having run for
-#                           this pull request even once. Caught: PR #1059,
+#                           warning naming it and no engagement that ever
+#                           reached a verdict — never merely stale, the
+#                           total silence (or never-finished attempt) that
+#                           is requirement 46's own unreviewed trigger (#890)
+#                           never having run for this pull request even
+#                           once, or never having finished when it did, and
+#                           still true once
+#                           this invariant's own remedy has logged an
+#                           approver-unreviewed-engaged event for the pull
+#                           request: that event is the remedy's own write
+#                           (`result: "unavailable-no-engage"`), never a
+#                           real review, so it does not disqualify the
+#                           candidate (#1351). An approver-unreviewed-engaged
+#                           event still disqualifies when it is a real
+#                           engagement that reached a verdict (`result:
+#                           "posted"` or `"unposted"`) — the same split
+#                           agent-ops#988's own restale-sweep guard
+#                           (lib/approver.sh:2146) uses to stop re-engaging a
+#                           pull request whose verdict could not be posted,
+#                           so this invariant never re-admits a candidate
+#                           that guard is deliberately holding. Caught: PR #1059,
 #                           stranded when the kill-switch read failed closed
 #                           with no log line (#1081) — exactly the silent
 #                           skip this invariant is built to notice from
@@ -2037,11 +2053,40 @@ _pager_ready_pr_candidates() {
 # _pager_pr_unreviewed_candidates REPOS_JSON PR_LABEL CUTOFF_HOURS
 #                                  UNION_LOG_FILE -> the same TSV shape as
 # _pager_ready_pr_candidates, narrowed to the pull requests requirement 46's
-# own unreviewed trigger (agent-ops#890) has never once touched at all: no
-# approver-verdict, no warning naming it, and no approver-unreviewed-engaged
-# event for its own pr_url anywhere in UNION_LOG_FILE. Never merely stale —
-# total silence, the #1081 signature (a sweep that returned before it ever
-# reached its own unreviewed-trigger loop, logging nothing at all about why).
+# own unreviewed trigger (agent-ops#890) has never had a real review event
+# for: no approver-verdict, no warning naming it, and no
+# approver-unreviewed-engaged event that reached a verdict (`result:
+# "posted"` or `"unposted"`) anywhere in UNION_LOG_FILE. Never merely
+# stale — total silence or a never-finished attempt, the #1081 signature (a
+# sweep that returned before it ever reached its own unreviewed-trigger
+# loop, logging nothing at all about why).
+#
+# Deliberately NOT disqualifying: an approver-unreviewed-engaged event whose
+# `result` is anything else (`unavailable-no-engage`, `unavailable-killed`,
+# `unavailable-clone`, …) — an attempt that never reached a verdict,
+# including pager_remedy_pr_unreviewed's own write (below, always
+# `unavailable-no-engage`), never a real review. Excluding on that event
+# regardless of result made this invariant circular against the #1081
+# incident it exists to catch, since the remedy's own first run then erased
+# the pull request from every later evaluation's candidate set regardless
+# of whether anyone had actually reviewed it, auto-retiring the page while
+# the pull request stayed exactly as stranded (#1351). The framework's own
+# fired:true transition-only no-op (lib/pager.sh's pager_evaluate) is what
+# then keeps a continuing candidate from re-filing a second issue or
+# re-running the remedy every cycle — no bespoke exclusion needed here for
+# that.
+#
+# Disqualifying on `posted`/`unposted` (and not on anything else) mirrors
+# agent-ops#988's own restale-sweep guard (lib/approver.sh:2146,
+# `[[ "$last_result" != "posted" && "$last_result" != "unposted" ]] ||
+# continue`): a pull request whose real engagement reached a verdict it
+# could not post (`unposted`) is one that guard is deliberately holding
+# from re-engagement, so it must not become a pr-unreviewed candidate
+# either — the pager's own remedy logging a fresh, unrelated
+# `unavailable-no-engage` event for it would otherwise flip
+# `approver_unreviewed_prior_engagement`'s reported `last_result` and
+# silently lift that hold.
+#
 # Shared by the eval and remedy functions below, the same "one listing,
 # never re-derived twice" discipline every other invariant here follows.
 _pager_pr_unreviewed_candidates() {
@@ -2062,7 +2107,9 @@ _pager_pr_unreviewed_candidates() {
   if [[ -f "$union_log_file" ]]; then
     touched="$(jq -c -R -n '
       [ inputs | select(length > 0) | (fromjson? // empty)
-        | select(.event == "approver-verdict" or .event == "approver-unreviewed-engaged" or .event == "warning")
+        | select(.event == "approver-verdict" or .event == "warning"
+            or (.event == "approver-unreviewed-engaged"
+                and (.result == "posted" or .result == "unposted")))
         | (.pr_url // empty) | select(. != "") ] | unique
     ' < "$union_log_file" 2>/dev/null)"
     [[ -n "$touched" ]] || touched='[]'
@@ -2079,12 +2126,22 @@ _pager_pr_unreviewed_candidates() {
 # Fires when at least one ready, non-draft, PAGER_EVAL_PR_LABEL pull request,
 # older than PAGER_EVAL_APPROVER_UNREVIEWED_ENGAGE_AFTER_HOURS (requirement
 # 46's own cutoff, reused rather than duplicated), carries no standing
-# review, no approver-verdict, no Approver warning and no
-# approver-unreviewed-engaged event at all — requirement 46's own unreviewed
-# trigger never having run for it even once. Caught: PR #1059, stranded when
-# the kill-switch read failed closed with no log line (#1081) — exactly the
-# silent skip this invariant is built to notice from outside the sweep that
-# skipped.
+# review, no approver-verdict, no Approver warning and no engagement that
+# ever reached a verdict — requirement 46's own unreviewed trigger never
+# having run for it even once, or never having finished when it did (an
+# engagement killed mid-flight, or one that could not clone, logs an
+# `approver-unreviewed-engaged` event but reaches no verdict, so the pull
+# request is as unreviewed as one the trigger never touched). Caught: PR #1059,
+# stranded when the kill-switch read failed closed with no log line (#1081)
+# — exactly the silent skip this invariant is built to notice from outside
+# the sweep that skipped. Keeps firing even after the remedy below has
+# logged its own approver-unreviewed-engaged event for the pull request —
+# that event is not a real review, so it must not clear the page while the
+# pull request stays genuinely unreviewed (#1351); the framework's own
+# fired:true no-op is what keeps this from re-filing or re-remedying every
+# cycle once it has. Clears only once a standing review, an approver-verdict,
+# a warning, or a real engagement that reached a verdict (`result: "posted"`
+# or `"unposted"`) actually lands for it.
 pager_eval_pr_unreviewed() {
   local _fleet_nodes_json="$1" union_log_file="$2"
   local repos_json="${PAGER_EVAL_REPOS_JSON:-}" pr_label="${PAGER_EVAL_PR_LABEL:-}" \
@@ -2095,7 +2152,7 @@ pager_eval_pr_unreviewed() {
   jq -Rsc '
     (split("\n") | map(select(length > 0) | split("\t")) | map({repo: .[0], number: .[1]})) as $rows
     | {firing: true, nodes: [],
-       evidence: ("\($rows | length) ready pull request(s) with no standing review, no approver-verdict, no Approver warning and no approver-unreviewed-engaged event at all — requirement 46'\''s own unreviewed trigger (agent-ops#890) never ran for them (the #1081 signature): "
+       evidence: ("\($rows | length) ready pull request(s) with no standing review, no approver-verdict, no Approver warning and no engagement that ever reached a verdict — requirement 46'\''s own unreviewed trigger (agent-ops#890) never ran for them, or never finished when it did (the #1081 signature): "
          + ($rows | map("\(.repo)#\(.number)") | join(", ")))}
   ' <<<"$hits" 2>/dev/null || printf '{"firing":false}'
 }
@@ -2120,6 +2177,12 @@ pager_eval_pr_unreviewed() {
 # logged engagement, escalates to `enabler_assignee` itself: the "file if a
 # second window passes" half of the issue's own remedy text, performed by
 # the sweep this remedy hands the baton to rather than reimplemented here.
+# This write does NOT remove the pull request from a later evaluation's own
+# candidate set (#1351) — _pager_pr_unreviewed_candidates disqualifies on a
+# real review signal (approver-verdict/warning) or on a real engagement
+# that reached a verdict (`result: "posted"`/`"unposted"`), never on this
+# remedy's own `unavailable-no-engage` write, so the page this remedy was
+# run for stays fired until one of those actually lands.
 pager_remedy_pr_unreviewed() {
   local _key="$1" _evidence="$2"
   local repos_json="${PAGER_EVAL_REPOS_JSON:-}" pr_label="${PAGER_EVAL_PR_LABEL:-}" \
@@ -2409,6 +2472,11 @@ pager_register_builtin_invariants() {
   # pr-unreviewed reads through `_pager_pr_unreviewed_candidates`, whose body
   # test/union-stream.test.sh's `pager_program_of` appends to the program it
   # checks: approver-verdict, approver-unreviewed-engaged, warning.
+  # approver-unreviewed-engaged is read again (#1351's own fix, narrowed by
+  # review) only to tell a real engagement that reached a verdict (`result:
+  # "posted"`/`"unposted"`) apart from this invariant's own remedy writing
+  # (always `unavailable-no-engage`, never disqualifying) — never to treat
+  # the remedy's own write as a review.
   pager_register pr-unreviewed pager_eval_pr_unreviewed \
     pipeline-act pager_remedy_pr_unreviewed
   pager_declare_events pr-unreviewed approver-verdict approver-unreviewed-engaged warning

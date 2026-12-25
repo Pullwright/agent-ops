@@ -827,10 +827,32 @@
       autonomous pipeline's own pull request ahead of the Approver is not the
       ordinary case this invariant needs to rule out, and costs no further
       per-pull-request API call the way a live per-pull-request read would),
-      no `approver-verdict`, no warning naming it and no
-      `approver-unreviewed-engaged` event *at all* — never merely stale, the
-      total silence of requirement 46's own unreviewed trigger (#890) never
-      having run for this pull request even once. A cutoff that fails to
+      no `approver-verdict`, no warning naming it and no engagement that
+      ever reached a verdict — never merely stale, the total silence (or
+      never-finished attempt) of requirement 46's own unreviewed trigger
+      (#890) never having run for this pull request even once, or never
+      having finished when it did: an engagement killed mid-flight
+      (`unavailable-killed`) or one that could not clone
+      (`unavailable-clone`) logs an `approver-unreviewed-engaged` event but
+      reaches no verdict, leaving the pull request as unreviewed as one the
+      trigger never touched. This stays true
+      even once this invariant's own pipeline-act remedy (below) has logged
+      an `approver-unreviewed-engaged` event for it: that event records only
+      that the remedy itself engaged, never a real review or verdict, so it
+      does not disqualify the pull request from this invariant's own
+      candidate set (#1351). A real engagement's own `approver-unreviewed-
+      engaged` event still disqualifies once it reaches a verdict (`result:
+      "posted"` or `"unposted"`) — the same split requirement 46's own
+      restale sweep (`lib/approver.sh:2146`) uses to stop re-engaging a pull
+      request whose verdict it reached but could not post, so a pull request
+      that guard is deliberately holding never becomes a pr-unreviewed
+      candidate either. The page therefore stays `fired` for as long as
+      the pull request remains genuinely unreviewed — `pager_evaluate`'s own
+      event-sourced lifecycle (above) treats a continuing `fired:true`
+      result as transition-only, so this neither re-files a second tracking
+      issue nor re-runs the remedy every cycle — and clears only once a
+      standing review, an `approver-verdict`, a warning, or a real
+      engagement that reaches a verdict actually lands. A cutoff that fails to
       produce a usable value — a schema-illegal
       `approver_unreviewed_engage_after_hours` (e.g. `"2h"`), rejected by
       `_pager_pr_unreviewed_candidates`'s own upstream numeric-format guard
