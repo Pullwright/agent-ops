@@ -1586,6 +1586,12 @@ enabler_eligible_json='[]'
 refiner_allowed=0
 refiner_candidates_json='[]'
 limit_hit_this_cycle=0
+# Set by `detect_and_log_limit_hit` on every call that logs a hit, to this
+# call's own resume_at (agent-ops#2993) — read immediately afterward by
+# `handle_stage_failure` when building a usage-limit refusal's self-expiring
+# block; stale between calls otherwise, so a reader must check that call's own
+# return code, never this value's mere presence.
+limit_hit_resume_at=""
 
 # `landing_armed_by_repo` (PR #557 review round 2 of TD-PPagop-26081701) is
 # this cycle's own running tally of how many pull requests each repository

@@ -219,15 +219,61 @@ _latest_unresolved() {
 # block recorded under a slug in that repo's `previous_slugs`, leaving
 # requirement 18a's re-read-suppression marker unable to cover a renamed
 # block.
+#
+# A block carrying `kind: "usage-limit-expiring"` (agent-ops#2993,
+# `handle_stage_failure`'s own usage-limit refusal case) additionally expires
+# itself the moment its own `resume_at` is no longer in the future — no
+# `unblocked` event required. That condition needs no Co-Ordinator or Enabler
+# judgement at all: the account that refused the stage answers again on its
+# own, at a time the refusal itself already named or estimated, so the block
+# must not outlive it waiting for an engagement to notice the obvious. A
+# `resume_at` that fails to parse at all is treated as still in force — this
+# is the one case a malformed record must fail closed, not open, since the
+# alternative is silently dropping a block that may still be real. `now` is
+# jq's own wall-clock read at evaluation time, matching every other reader
+# of `resume_at` in this codebase (`limit_sanitize_resume_at`'s own
+# `resume_at > now` gate).
+
+# The one place in this repository that reads a `resume_at` with jq rather
+# than `date -d`, which makes it the one place that has to do the widening
+# `date -d` does for free. `limit_decide`'s own scan
+# (`lib/limit-detect.sh`) matches a stated reset with its seconds *optional*
+# — `[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z` — and `limit_sanitize_resume_at` passes
+# that match through unchanged, because its own gate is `date -u -d`, which
+# parses `2026-11-21T10:00Z` quite happily. jq's `fromdateiso8601` does not:
+# it accepts `%Y-%m-%dT%H:%M:%SZ` and nothing else. So the minute-precision
+# form is normalised to whole seconds before parsing, leaving this reader
+# exactly as permissive as `lib/standdown.sh`, `lib/manage.sh`,
+# `lib/toggle.sh`, `lib/approver.sh`, `lib/monitor-digest.sh` and the two
+# other cycle scripts already are on the same field. Without this, a limit
+# message that states its reset to the minute records a block that can never
+# satisfy `usage_limit_expired` — and, because requirement 34q's second half
+# also keeps such a block away from the Enabler, one that nothing automatic
+# can clear at all. Prints the epoch seconds, or null for a value no
+# widening rescues — the genuinely malformed case the callers fail closed on.
+# shellcheck disable=SC2016  # jq's $raw/$iso, not the shell's.
+RESUME_EPOCH_JQ='
+    ((.resume_at // "") | tostring) as $raw
+    | (if ($raw | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z$"))
+       then ($raw | sub("Z$"; ":00Z"))
+       else $raw end) as $iso
+    | (try ($iso | fromdateiso8601) catch null)
+'
+
 BLOCKED_ITEMS_EVENTS="attempt-failed unblocked recheck-clean"
 # shellcheck disable=SC2016  # jq's $b/$rechecks/$aliases, not the shell's.
 BLOCKED_ITEMS_JQ='
   def canon_repo($r): ($aliases[$r] // $r);
   def latest_unresolved($set; $clear): '"$LATEST_UNRESOLVED_JQ"';
+  def resume_epoch: '"$RESUME_EPOCH_JQ"';
+  def usage_limit_expired:
+    (.kind // "") == "usage-limit-expiring"
+    and (resume_epoch as $r | $r != null and $r <= now);
   . as $all
   | ($all | latest_unresolved("attempt-failed"; "unblocked")) as $blocked
   | ([ $all[] | select(.event == "recheck-clean" and (.item // "") != "") ]) as $rechecks
   | $blocked
+  | map(select(usage_limit_expired | not))
   | map(. as $b
         | ($rechecks
            | map(select(.item == $b.item
@@ -241,11 +287,16 @@ BLOCKED_ITEMS_JQ='
 # blocked_items [LOG_FILE] [ALIASES_JSON]
 # Print, as a JSON array, the most recent attempt-failed event for every item
 # with no later unblocked event — the items a Co-Ordinator must skip *for now*,
-# and may clear itself once the impediment has demonstrably gone. Each entry
-# additionally carries `recheck_clean_ts` when a `recheck-clean` marker exists
-# for it (requirement 18a) — the newest such ts, for the Co-Ordinator to
-# compare a blocked GitHub issue's `updated_at` against alongside the block's
-# own `ts`. Reads LOG_FILE, or stdin if it is omitted or "-".
+# and may clear itself once the impediment has demonstrably gone — except a
+# `kind: "usage-limit-expiring"` block (agent-ops#2993) whose own `resume_at`
+# has passed, which this function drops unconditionally rather than report:
+# that block's own condition clears itself, and reporting it past its own
+# reset time would describe an impediment that is already gone. Each
+# surviving entry additionally carries `recheck_clean_ts` when a
+# `recheck-clean` marker exists for it (requirement 18a) — the newest such
+# ts, for the Co-Ordinator to compare a blocked GitHub issue's `updated_at`
+# against alongside the block's own `ts`. Reads LOG_FILE, or stdin if it is
+# omitted or "-".
 #
 # ALIASES_JSON (issue #2064, extended by #2359) is threaded into
 # `BLOCKED_ITEMS_JQ`'s own `latest_unresolved`, so an `unblocked` logged under
@@ -1354,9 +1405,28 @@ ENABLER_ELIGIBLE_JQ='
   def canon_repo($r): ($aliases[$r] // $r);
   def same_item($e): (.item // "") == ($e.item // "")
                      and ((.repo // "") == "" or canon_repo(.repo // "") == canon_repo($e.repo // ""));
+  def resume_epoch: '"$RESUME_EPOCH_JQ"';
   ($all | ('"$OPEN_BLOCKED_JQ"')) as $blocked
   | [ $blocked[]
       | . as $b
+      # Agent-ops#2993: a `usage-limit-expiring` block whose own `resume_at`
+      # reads as a time (one that reaches here at all has not yet passed it —
+      # `BLOCKED_ITEMS_JQ` already dropped it otherwise) never becomes
+      # Enabler-eligible on its own account. Its condition needs no judgement
+      # and clears itself the moment the account answers again; escalating it
+      # on a coordinator-cycle threshold would spend an Enabler engagement on
+      # exactly the condition this block exists to avoid spending one on.
+      #
+      # Gated on that `resume_at` actually parsing, because that is precisely
+      # the premise of the sentence above: a block whose `resume_at` no
+      # widening rescues is one `BLOCKED_ITEMS_JQ` can never expire either, so
+      # excluding it here as well would leave nothing automatic able to clear
+      # it — permanently blocked, silently, where an ordinary block of the
+      # same age would at least have reached the Enabler. Failing closed on
+      # the clock must not also mean failing closed on the escalation path, so
+      # such a block falls through to the ordinary eligibility rules below.
+      | select((($b.kind // "") != "usage-limit-expiring")
+               or (($b | resume_epoch) == null))
       | ([ $all[]
            | select(.event == "escalated" and same_item($b)
                     and ((.issue_number // "") | tostring | test("^[0-9]+$"))) ]

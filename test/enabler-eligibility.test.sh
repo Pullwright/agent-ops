@@ -160,6 +160,61 @@ assert_eq "a reviewer hand-back is eligible like any other block" "threshold" "$
 assert_eq "and the entry carries the pull request it is about" \
   "https://github.com/o/r/pull/111" "$(eligible | jq -r '.[0].pr_url')"
 
+# --- usage-limit-expiring never reaches the Enabler on its own account -------
+# --- (agent-ops#2993) ---------------------------------------------------------
+#
+# A stage refused by the API before it ever ran, for a usage/quota limit,
+# carries `kind: "usage-limit-expiring"` and its own parsed `resume_at`
+# (`handle_stage_failure`, lib/stage-attempt.sh). Its condition clears itself
+# at that time with no human or Enabler judgement needed, so it must stay
+# ineligible even once it has sat long past the ordinary coordinator-cycle
+# threshold — escalating it would spend the one thing this item exists to
+# stop spending on exactly the condition it names.
+
+# This one `resume_at` is computed against the wall clock rather than written
+# as a literal in this file's own July fixture dates, and it is the only value
+# here that has to be. The two halves of requirement 34q read *different*
+# clocks: `enabler_eligible_items` takes `$now` as an argument (frozen above at
+# 2026-07-25T12:00:00Z, which every other fixture in this file is dated
+# against), but `BLOCKED_ITEMS_JQ`'s own `usage_limit_expired` — spliced in
+# ahead of the eligibility rule via `OPEN_BLOCKED_JQ`, and so evaluated first —
+# reads jq's `now`, the real wall clock, which no argument of
+# `enabler_eligible_items` reaches. A literal five days past the frozen `now`
+# would therefore be months in the *past* by the time anyone ran this, and the
+# block would be dropped as expired before the rule below ever saw it: the
+# assertion would still pass, but by the next fixture's route rather than on
+# the `kind` clause it exists to hold up.
+usage_limit_live_resume_at="$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+usage_limit_line="$(jq -nc --arg r "$usage_limit_live_resume_at" \
+  '{ts:"2026-07-22T09:00:00Z",cycle:"c0",event:"attempt-failed",stage:"implementer",repo:"o/r",item:"TD1",detail:"implementer was refused by the API before it could run: api_error_429",kind:"usage-limit-expiring",resume_at:$r}')"
+
+printf '%s\n' "$usage_limit_line" > "$log"
+coord_cycles 10 >> "$log"
+assert_eq "a usage-limit-expiring block stays ineligible well past the ordinary threshold" \
+  "" "$(reason_for TD1)"
+
+# Once its own resume_at has passed, lib/cycle-state.sh's BLOCKED_ITEMS_JQ
+# drops the block entirely (test/cycle-state.test.sh's own "usage-limit-
+# expiring" section covers that half directly) — so by the time this rule
+# runs the item is simply not blocked at all, not merely ineligible.
+usage_limit_expired_line='{"ts":"2026-07-22T09:00:00Z","cycle":"c0","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD2","detail":"implementer was refused by the API before it could run: api_error_429","kind":"usage-limit-expiring","resume_at":"2026-07-22T10:00:00Z"}'
+printf '%s\n' "$usage_limit_expired_line" > "$log"
+coord_cycles 10 >> "$log"
+assert_eq "an expired usage-limit-expiring block is not blocked, so it is not eligible either" \
+  "0" "$(eligible | jq 'length')"
+
+# The exclusion above rests on that `resume_at` reading as a time: a block
+# whose `resume_at` no widening rescues is one BLOCKED_ITEMS_JQ can never
+# expire either, so excluding it here as well would leave nothing automatic
+# able to clear it — permanently blocked, in silence, where an ordinary block
+# of the same age reaches the Enabler. Failing closed on the clock must not
+# also mean failing closed on the escalation path.
+usage_limit_unparseable_line='{"ts":"2026-07-22T09:00:00Z","cycle":"c0","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD3","detail":"implementer was refused by the API before it could run: api_error_429","kind":"usage-limit-expiring","resume_at":"not-a-timestamp"}'
+printf '%s\n' "$usage_limit_unparseable_line" > "$log"
+coord_cycles 10 >> "$log"
+assert_eq "a usage-limit-expiring block whose resume_at cannot be read keeps the ordinary escalation path" \
+  "threshold" "$(reason_for TD3)"
+
 # --- The refinement threshold (requirement 35a, TD-PPagop-26072604) ---
 #
 # A block whose `kind` is `needs-refinement` ages on REFINEMENT_MIN instead of

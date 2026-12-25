@@ -1,6 +1,6 @@
 ## Requirements
 
-### Logging and state — requirements, continued (part 2 of 2; 34i–34p: A block whose work is gone is cleared without asking anyone…)
+### Logging and state — requirements, continued (part 2 of 2; 34i–34q: A block whose work is gone is cleared without asking anyone…)
 
 34i. <a id="impl-34i"></a>**A block whose work is gone is cleared without asking anyone.** The
     common way a block ends is not that the impediment lifts — it is that
@@ -1115,3 +1115,78 @@
     an automatic one would, and the item is eligible again from the next
     cycle on; nothing about this requirement makes that path harder to use
     than it already was for an ordinary block.
+34q. <a id="impl-34q"></a>**A usage-limit refusal's own block expires on a clock, not on anyone
+    noticing (agent-ops#2993).** `handle_stage_failure` (requirement 4i)
+    writes one `attempt-failed` shape — `kind: "usage-limit-expiring"` and a
+    `resume_at` field — for a refusal the stage never reached a head on
+    (`stage_reached_a_head == 0`: the API declined the request outright,
+    before any work ran) that is specifically a usage/quota limit, not any
+    other `refused` reason (`prompt_too_long`, `credit_exhausted`,
+    `authentication_failed`, …): `detect_and_log_limit_hit`
+    (`lib/candidate-select.sh`) already runs on every such refusal to raise
+    the fleet-wide stand-down (requirement 2.1), and a call that actually
+    matched and logged one — as opposed to finding nothing to classify as a
+    limit — also sets `limit_hit_resume_at` to the time it parsed or
+    estimated, for `handle_stage_failure` to read back immediately and carry
+    onto its own event. `resume_at` travels as its own field rather than
+    folded into `detail`, because `detail` is what requirement 2.7's
+    crash-loop ladder groups consecutive failures on, and a stated reset
+    time is exactly the kind of moving part that would turn one recurring
+    condition into a new "distinct" failure every time it recurred. A
+    mid-run refusal (`stage_reached_a_head != 0` — a wall-clock timeout, an
+    inactivity or rate-limit kill) is untouched: that shape is requirement
+    4i's own, unchanged by this one.
+
+    This condition needs no judgement, from a Co-Ordinator re-check or an
+    Enabler engagement alike: the account that refused the stage answers
+    again on its own, at a time the refusal already named or estimated. So
+    the block must not outlive that time waiting for something to notice,
+    and must not reach the Enabler at all in the meantime:
+
+    - **Requirement 34's blocked set expires it, with no `unblocked` event
+      ever written.** `blocked_items`/`BLOCKED_ITEMS_JQ`
+      (`lib/cycle-state.sh`) drop an entry carrying this `kind` outright the
+      moment its own `resume_at` is at or before the current time — read at
+      evaluation time, against jq's own wall clock, the same gate
+      `limit_sanitize_resume_at`'s `resume_at > now` already applies to this
+      value elsewhere. The item simply stops being reported as blocked,
+      exactly as if a human or the Co-Ordinator had appended `unblocked` —
+      except nothing did, because nothing needed to confirm what the clock
+      alone already answers. Reading that time is the one place in this
+      repository that parses a `resume_at` with jq rather than `date -d`, and
+      so the one place that must widen by hand what `date -d` widens for
+      free: `limit_decide`'s own scan matches a stated reset with its seconds
+      optional and `limit_sanitize_resume_at` passes that match through
+      unchanged, so a minute-precision `resume_at` is normalised to whole
+      seconds before parsing rather than read as malformed. A `resume_at` no
+      such widening rescues is treated as still in the future — fails closed,
+      keeping the block — rather than dropped: the one case a malformed
+      record must not read as license to release a block that may still be
+      live.
+    - **Requirement 35a's eligibility never offers one of these blocks to
+      the Enabler, independent of the clock above.** Any such entry
+      `enabler_eligible_items` sees at all has — by the previous bullet — not
+      yet passed its own `resume_at`, so it is excluded regardless of how
+      many coordinator cycles have elapsed since it was recorded. Relying on
+      the first bullet alone would still let the ordinary `threshold` reason
+      fire while the window is still open (a usage limit can run for hours,
+      long enough for several coordinator cycles to pass), spending the
+      Enabler on precisely the condition this requirement exists to stop
+      spending it on.
+
+      That exclusion is gated on the same `resume_at` reading as a time,
+      because that premise is what the whole bullet rests on. A block whose
+      `resume_at` no widening rescues is one the first bullet can never
+      expire either, so excluding it here as well would leave nothing
+      automatic able to clear it at all — permanently blocked, in silence,
+      where an ordinary block of the same age would at least have reached the
+      Enabler on the `threshold` reason. Failing closed on the clock must not
+      also mean failing closed on the escalation path, so such a block falls
+      through to the ordinary eligibility rules instead.
+
+    The PR comment `handle_stage_failure` posts for this shape (when a pull
+    request already exists to comment on) says so plainly — naming the
+    reset time and that no Enabler engagement is needed — rather than the
+    ordinary "the pipeline's Enabler will re-examine it" wording every other
+    block gets, since that wording would otherwise read as a promise this
+    shape never keeps.

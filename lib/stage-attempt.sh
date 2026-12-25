@@ -393,6 +393,7 @@ stage_api_refusal_class() {  # <out-file> -> "transient", "refused", or empty
 handle_stage_failure() {  # <stage> <rc> <out-file> [pr-url] [extra-json]
   local stage="$1" rc="$2" out_file="$3" pr_url="${4:-}" extra="${5:-{\}}" detail refusal refusal_msg refusal_class
   local wedge_sha_note="" stage_reached_a_head=1
+  local limit_hit_rc=0 usage_limit_resume_at="" block_note
   jq -e 'type == "object"' <<<"$extra" >/dev/null 2>&1 || extra='{}'
   # 124 is now both caps, and they are not the same news to whoever reads this
   # next — the Enabler, or a human asking why an item is blocked. "Ran to its
@@ -466,7 +467,7 @@ handle_stage_failure() {  # <stage> <rc> <out-file> [pr-url] [extra-json]
       fi
     fi
   fi
-  detect_and_log_limit_hit "$out_file" || true
+  detect_and_log_limit_hit "$out_file" || limit_hit_rc=$?
   # The PR travels on the event (requirement 32a) so the Enabler can open it
   # without re-deriving it from the item id — for a finishing source the item
   # may not name the PR at all. So does the API's own refusal message, which
@@ -480,18 +481,47 @@ handle_stage_failure() {  # <stage> <rc> <out-file> [pr-url] [extra-json]
     refusal_msg="$(stage_api_refusal_message "$out_file")"
     refusal_class="$(stage_api_refusal_class "$out_file")"
   fi
+  # Agent-ops#2993: a refusal the stage never ran into (`stage_reached_a_head
+  # == 0`) that is specifically a usage/quota limit — `detect_and_log_limit_hit`
+  # just matched and logged one against this very transcript, `limit_hit_rc ==
+  # 0` — needs no Enabler judgement at all: the account answers again on its
+  # own, at the time that call already parsed or estimated into
+  # `limit_hit_resume_at`. Recording that time as a distinct field (never
+  # folded into `detail`, which requirement 2.7 groups on) lets eligibility
+  # self-expire the block once it passes, rather than leaving it for an
+  # engagement to notice the obvious. Scoped to `refused` (not `transient`)
+  # because that is the class a 429 carrying a limit phrase's own
+  # `terminal_reason` already gets (`stage_api_refusal_class`'s `$r == ""`
+  # guard) — this never widens to a connection-level fault.
+  #
+  # Read with a `:-` default because `limit_hit_resume_at` is initialised in
+  # `agent-cycle.sh` — the only script that calls this function today — while
+  # `monitor-cycle.sh` sources this module too and carries its *own*
+  # `detect_and_log_limit_hit`, which does not set it. Under `set -u` a bare
+  # read would abort the whole failure handler the first time that changed,
+  # and it would abort it on a usage-limit refusal: the one moment the
+  # handler's own record matters most.
+  if [[ "$stage_reached_a_head" == "0" && "$refusal_class" == "refused" && "$limit_hit_rc" == "0" ]]; then
+    usage_limit_resume_at="${limit_hit_resume_at:-}"
+  fi
   log_attempt_failed "$stage" "$detail" \
-    "$(jq -nc --arg u "$pr_url" --arg r "$refusal" --arg m "$refusal_msg" --arg c "$refusal_class" --argjson e "$extra" \
+    "$(jq -nc --arg u "$pr_url" --arg r "$refusal" --arg m "$refusal_msg" --arg c "$refusal_class" \
+       --arg ra "$usage_limit_resume_at" --argjson e "$extra" \
        '{stage_failure: true}
         + (if $u == "" then {} else {pr_url: $u} end)
         + (if $r == "" then {} else {api_refusal: $r} end)
         + (if $m == "" then {} else {api_message: $m} end)
         + (if $c == "" then {} else {api_refusal_class: $c} end)
+        + (if $ra == "" then {} else {kind: "usage-limit-expiring", resume_at: $ra} end)
         + $e')"
+  block_note="Recorded blocked; the pipeline's Enabler will re-examine it, and will raise an issue if a human is needed."
+  if [[ -n "$usage_limit_resume_at" ]]; then
+    block_note="Recorded blocked until the usage limit this refusal named resets at $usage_limit_resume_at; it becomes selectable again automatically once that passes, with no Enabler engagement needed."
+  fi
   if [[ -n "$pr_url" ]]; then
     gh pr comment "$pr_url" --body "$(pipeline_comment_header script "$node_name")
 
-The $(pipeline_actor_label "$stage") stopped on this PR: $detail.$wedge_sha_note Recorded blocked; the pipeline's Enabler will re-examine it, and will raise an issue if a human is needed.
+The $(pipeline_actor_label "$stage") stopped on this PR: $detail.$wedge_sha_note $block_note
 
 $(pipeline_comment_marker "$cycle_id" script)" >/dev/null 2>&1 || true
     release_claim have-pr

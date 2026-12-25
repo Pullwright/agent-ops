@@ -149,6 +149,65 @@ EOF
 assert_eq "a repo-less unblock clears the item in every repo" \
   "0" "$(blocked_items "$log" | jq 'length')"
 
+# --- blocked_items: usage-limit-expiring self-expiry (agent-ops#2993) --------
+#
+# `handle_stage_failure` tags a usage/quota-limit refusal that never reached a
+# head with `kind: "usage-limit-expiring"` and its own parsed `resume_at`. No
+# `unblocked` event ever answers one of these — the block must clear itself
+# the moment that time passes, with no Co-Ordinator or Enabler involved.
+
+past="$(date -u -d '2026-07-01T00:00:00Z' +%Y-%m-%dT%H:%M:%SZ)"
+future="$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+
+cat > "$log" <<EOF
+{"ts":"2026-07-16T08:00:00Z","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD1","detail":"implementer was refused by the API before it could run: api_error_429","kind":"usage-limit-expiring","resume_at":"$past"}
+EOF
+assert_eq "a usage-limit-expiring block past its own resume_at is not reported as blocked" \
+  "0" "$(blocked_items "$log" | jq 'length')"
+
+cat > "$log" <<EOF
+{"ts":"2026-07-16T08:00:00Z","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD2","detail":"implementer was refused by the API before it could run: api_error_429","kind":"usage-limit-expiring","resume_at":"$future"}
+EOF
+assert_eq "a usage-limit-expiring block still short of its resume_at stays blocked" \
+  "TD2" "$(blocked_items "$log" | jq -r '.[].item')"
+
+cat > "$log" <<'EOF'
+{"ts":"2026-07-16T08:00:00Z","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD3","detail":"implementer was refused by the API before it could run: api_error_429","kind":"usage-limit-expiring","resume_at":"not-a-timestamp"}
+EOF
+assert_eq "a usage-limit-expiring block whose resume_at fails to parse fails closed, staying blocked" \
+  "TD3" "$(blocked_items "$log" | jq -r '.[].item')"
+
+# A *minute-precision* resume_at is not that case, and must not be read as
+# one. `limit_decide` (lib/limit-detect.sh) scans a stated reset with its
+# seconds optional — `[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z` — and
+# `limit_sanitize_resume_at` passes that match through unchanged, because its
+# own gate is `date -u -d`, which parses it happily. jq's `fromdateiso8601`
+# does not, so this reader widens the form itself: left unwidened, a limit
+# message stating its reset to the minute records a block nothing automatic
+# can ever clear (requirement 34q's second half keeps it from the Enabler too).
+past_minute="2026-07-01T00:00Z"
+future_minute="$(date -u -d '+1 hour' +%Y-%m-%dT%H:%MZ)"
+
+cat > "$log" <<EOF
+{"ts":"2026-07-16T08:00:00Z","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD3a","detail":"implementer was refused by the API before it could run: api_error_429","kind":"usage-limit-expiring","resume_at":"$past_minute"}
+EOF
+assert_eq "a minute-precision resume_at already past expires the block like any other" \
+  "0" "$(blocked_items "$log" | jq 'length')"
+
+cat > "$log" <<EOF
+{"ts":"2026-07-16T08:00:00Z","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD3b","detail":"implementer was refused by the API before it could run: api_error_429","kind":"usage-limit-expiring","resume_at":"$future_minute"}
+EOF
+assert_eq "a minute-precision resume_at still in the future keeps the block" \
+  "TD3b" "$(blocked_items "$log" | jq -r '.[].item')"
+
+# An ordinary block (no kind, or a different one) is unaffected — it keeps
+# outstanding until an explicit unblocked event, exactly as before.
+cat > "$log" <<EOF
+{"ts":"2026-07-16T08:00:00Z","event":"attempt-failed","stage":"implementer","repo":"o/r","item":"TD4","detail":"needs a human decision","resume_at":"$past"}
+EOF
+assert_eq "resume_at on a block with no usage-limit-expiring kind is inert" \
+  "TD4" "$(blocked_items "$log" | jq -r '.[].item')"
+
 # --- blocked_items/void_items/open_blocked_items: the slug-rename alias map
 # --- (issue #2064, extended to LATEST_UNRESOLVED_JQ by #2359) ---
 #
