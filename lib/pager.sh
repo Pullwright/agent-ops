@@ -86,12 +86,19 @@
 # rather than leaving it to `node-stale` to notice, up to ~15h later, that
 # the node behind the frozen marker has gone fully dark for publication too.
 #
-# `pager_state_for`/`pager_last_event` derive the current state purely from
-# the latest of these four event names for a key — no state file, no cache:
-# any node can evaluate any invariant in any window and agree with every
-# other node about what has already happened, on the same terms
-# `token_expiry_escalated_for` (lib/token-expiry.sh) already does for a
-# single-shot escalation. Those four are all a state read ever looks at, so
+# `pager_state_for`/`pager_last_event` derive the current state from these
+# four event names for a key — no state file, no cache: any node can
+# evaluate any invariant in any window and agree with every other node about
+# what has already happened, on the same terms `token_expiry_escalated_for`
+# (lib/token-expiry.sh) already does for a single-shot escalation.
+# `pager_state_for` is precedence-based, not purely newest-event
+# (agent-ops#1864): once a key's newest `pager-fired` postdates its newest
+# `pager-cleared` (or there is no `pager-cleared` at all), the state stays
+# `fired` regardless of any `pager-candidate`/`pager-candidate-cleared` event
+# with a later `ts` — a node evaluating from its own lagging union-log view
+# can still write one of those after a peer's already-filed `pager-fired`,
+# and such an event must not mask the fire and strand the page open forever.
+# Those four are all a state read ever looks at, so
 # `pager_evaluate` reads them off one extract of the union
 # (`pager_events_extract`, made once before its loop) rather than parsing
 # the whole union twice per key (agent-ops#2429). An invariant's own
@@ -316,16 +323,34 @@ pager_last_event() {
 }
 
 # pager_state_for KEY < union.jsonl -> clear|candidate|fired
+# Precedence-based, not purely newest-event (agent-ops#1864): once a key's
+# newest pager-fired postdates its newest pager-cleared (or there is no
+# pager-cleared at all), the state is fired regardless of any pager-
+# candidate/pager-candidate-cleared event with a later ts — a node
+# evaluating from its own lagging union view can still write one of those
+# after a peer's already-filed pager-fired, and it must stay inert rather
+# than mask the fire and strand the page open. Reads stdin in one jq pass,
+# the same single-read contract pager_last_event's own callers rely on.
 pager_state_for() {
-  local key="$1" last event
-  last="$(pager_last_event "$key")"
-  [[ -n "$last" ]] || { printf 'clear'; return 0; }
-  event="$(jq -r '.event' <<<"$last" 2>/dev/null)"
-  case "$event" in
-    pager-fired) printf 'fired' ;;
-    pager-candidate) printf 'candidate' ;;
-    *) printf 'clear' ;;
-  esac
+  local key="$1" result
+  result="$(jq -r -R -n --arg k "$key" '
+    [ inputs | select(length > 0) | (fromjson? // empty)
+      | select(.event == "pager-candidate" or .event == "pager-candidate-cleared"
+               or .event == "pager-fired" or .event == "pager-cleared")
+      | select((.key // "") == $k) ] as $evs
+    | ($evs | map(select(.event == "pager-fired")) | sort_by(.ts) | last) as $fired
+    | ($evs | map(select(.event == "pager-cleared")) | sort_by(.ts) | last) as $cleared
+    | if ($fired != null) and ($cleared == null or $fired.ts > $cleared.ts) then
+        "fired"
+      else
+        ($evs | sort_by(.ts) | last) as $last
+        | if $last == null then "clear"
+          elif $last.event == "pager-candidate" then "candidate"
+          else "clear"
+          end
+      end
+  ' 2>/dev/null)"
+  printf '%s' "${result:-clear}"
 }
 
 # --- Issue primitives (mirror lib/enabler.sh's create_escalation_issue /

@@ -256,6 +256,40 @@ printf '{"ts":"2026-01-01T00:20:00Z","event":"pager-cleared","key":"demo","clear
 assert_eq "a cleared event reads clear again" "clear" "$(pager_state_for demo < "$state_fixture")"
 assert_eq "a different key's events are ignored" "clear" "$(pager_state_for other < "$state_fixture")"
 
+# --- agent-ops#1864: a late candidate/candidate-cleared must not mask a fire -
+# A node evaluating from its own lagging union view can still write
+# pager-candidate or pager-candidate-cleared after a peer has already
+# written pager-fired for the same key; neither may mask the fire and strand
+# the page open. Precedence, not newest-event, decides: a fire that
+# postdates the newest clear wins regardless of any later candidate event.
+precedence_fixture="$WORKDIR/precedence-fixture.jsonl"
+{
+  printf '{"ts":"2026-09-25T02:01:12Z","event":"pager-candidate","key":"late-cleared","first_seen":"2026-09-25T02:01:12Z"}\n'
+  printf '{"ts":"2026-09-25T02:32:10Z","event":"pager-fired","key":"late-cleared","first_seen":"2026-09-25T02:01:12Z","evidence":"x"}\n'
+  printf '{"ts":"2026-09-25T02:35:48Z","event":"pager-candidate-cleared","key":"late-cleared"}\n'
+} > "$precedence_fixture"
+assert_eq "a late pager-candidate-cleared (written from a view that predates the fire) does not mask fired" \
+  "fired" "$(pager_state_for late-cleared < "$precedence_fixture")"
+printf '{"ts":"2026-09-25T02:40:00Z","event":"pager-cleared","key":"late-cleared","cleared_at":"2026-09-25T02:40:00Z"}\n' >> "$precedence_fixture"
+assert_eq "  ... a real pager-cleared written after the fire still clears it" \
+  "clear" "$(pager_state_for late-cleared < "$precedence_fixture")"
+
+# The second reported variant (issue #1864, comment 2026-11-10): a late
+# pager-candidate, not a late pager-candidate-cleared, stranded the page the
+# same way — the precedence rule covers both, since every candidate event
+# after an unanswered fire is inert.
+late_candidate_fixture="$WORKDIR/late-candidate-fixture.jsonl"
+{
+  printf '{"ts":"2026-11-09T13:37:26Z","event":"pager-fired","key":"node-stale","first_seen":"2026-11-09T13:00:00Z","evidence":"x"}\n'
+  printf '{"ts":"2026-11-09T19:13:29Z","event":"pager-candidate","key":"node-stale","first_seen":"2026-11-09T19:13:29Z"}\n'
+  printf '{"ts":"2026-11-09T20:18:17Z","event":"pager-candidate-cleared","key":"node-stale"}\n'
+} > "$late_candidate_fixture"
+assert_eq "a late pager-candidate (written before the fire reached that node) does not mask fired either" \
+  "fired" "$(pager_state_for node-stale < "$late_candidate_fixture")"
+printf '{"ts":"2026-11-10T12:54:47Z","event":"pager-cleared","key":"node-stale","cleared_at":"2026-11-10T12:54:47Z"}\n' >> "$late_candidate_fixture"
+assert_eq "  ... and a real pager-cleared after all of that still clears it" \
+  "clear" "$(pager_state_for node-stale < "$late_candidate_fixture")"
+
 # --- pager_events_extract (agent-ops#2429) -----------------------------------
 # What `pager_evaluate` and the Publisher's own `pager` array read in place of
 # the whole union: it must carry every pager event, and nothing a state read
