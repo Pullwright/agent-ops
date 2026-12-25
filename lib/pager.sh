@@ -322,6 +322,25 @@ pager_last_event() {
   ' 2>/dev/null || true
 }
 
+# pager_last_fired_event KEY < union.jsonl
+# The most recent (by ts) pager-fired event for KEY alone — the same fired
+# lookup `pager_state_for` already does internally to decide precedence,
+# exposed so a caller that needs to know which node produced a `fired`
+# state can read it directly rather than falling back to `pager_last_event`,
+# whose newest event can be a later, inert pager-candidate/pager-candidate-
+# cleared from a different, lagging node once the key is already fired
+# (agent-ops#3216 review) — the same gate/payload divergence agent-ops#3217
+# tracks for the dashboard's own, read-only sibling of this lookup.
+pager_last_fired_event() {
+  local key="$1"
+  jq -c -R -n --arg k "$key" '
+    [ inputs | select(length > 0) | (fromjson? // empty)
+      | select(.event == "pager-fired")
+      | select((.key // "") == $k) ]
+    | sort_by(.ts) | last // empty
+  ' 2>/dev/null || true
+}
+
 # pager_state_for KEY < union.jsonl -> clear|candidate|fired
 # Precedence-based, not purely newest-event (agent-ops#1864): once a key's
 # newest pager-fired postdates its newest pager-cleared (or there is no
@@ -1158,11 +1177,28 @@ pager_evaluate() {
   # of the freeze (agent-ops#2918). Only the node that itself produced the
   # last transition ever closes or clears it; a frozen peer's own page is
   # left alone here and can only be closed by that peer's own recovery.
-  local frozen_state frozen_last frozen_last_node
-  frozen_last="$(pager_last_event "pager-eval-frozen" < "${pager_events_file:-$union_log_file}")"
-  frozen_last_node="$(jq -r '.node // ""' <<<"$frozen_last" 2>/dev/null)"
+  #
+  # Which event counts as "the last transition" depends on the state, not on
+  # recency alone (agent-ops#3216 review): once `pager_state_for` reads
+  # `fired` — because the newest pager-fired postdates the newest
+  # pager-cleared, regardless of any later candidate event (its own
+  # precedence rule, agent-ops#1864) — the owning node is whoever wrote that
+  # fired event, never the writer of a later, inert pager-candidate/pager-
+  # candidate-cleared from a different, lagging peer. Reading the owner off
+  # `pager_last_event` instead let exactly that later, inert event's node
+  # stand in for the fire's own, so a lagging peer's own recovery (which
+  # legitimately writes pager-candidate-cleared once its view catches up,
+  # but after a node it never owned had already fired) satisfied this node
+  # check and closed the still-frozen owner's page out from under it.
+  local frozen_state frozen_owner_event frozen_last_node
+  frozen_state="$(pager_state_for "pager-eval-frozen" < "${pager_events_file:-$union_log_file}")"
+  if [[ "$frozen_state" == "fired" ]]; then
+    frozen_owner_event="$(pager_last_fired_event "pager-eval-frozen" < "${pager_events_file:-$union_log_file}")"
+  else
+    frozen_owner_event="$(pager_last_event "pager-eval-frozen" < "${pager_events_file:-$union_log_file}")"
+  fi
+  frozen_last_node="$(jq -r '.node // ""' <<<"$frozen_owner_event" 2>/dev/null)"
   if [[ "$frozen_last_node" == "$node" ]]; then
-    frozen_state="$(pager_state_for "pager-eval-frozen" < "${pager_events_file:-$union_log_file}")"
     if [[ "$frozen_state" == "fired" ]]; then
       pager_close "pager-eval-frozen" "the peers view is fresh again" "$pager_repo" "$label" \
         "$log_file" "$node" "$cycle" "$webhook_url" "$notify_events_json" "$notify_min_interval" \

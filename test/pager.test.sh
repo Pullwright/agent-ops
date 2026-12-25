@@ -872,6 +872,53 @@ assert_eq "a healthy peer (n2) must not clear n1's own accumulating candidate" \
 assert_eq "  ... the key is still a candidate" \
   "candidate" "$(pager_state_for pager-eval-frozen < "$union_log5")"
 
+# --- agent-ops#3216 review: a late cross-node candidate-cleared must not ---
+# mask an already-fired page either. n1 fires; n2's own union view lags
+# (it is still peers-stale, so it only ever reaches _pager_evaluate_frozen_
+# guard's own candidate:false arm) and writes a pager-candidate-cleared for
+# the same key after n1's fire — exactly `pager_state_for`'s own precedence
+# rule says is inert (agent-ops#1864), but the node check guarding this
+# ordinary-path close used to read the owner off `pager_last_event`, the
+# newest event of any of the four types, which here is n2's own, later,
+# inert pager-candidate-cleared rather than n1's pager-fired. Crafted
+# directly as raw union lines (not through pager_evaluate) so the fire and
+# the late clear land at fixed, ordered timestamps regardless of how fast
+# this test itself runs.
+union_log6="$WORKDIR/frozen-cross-node-late-clear-after-fire.jsonl"
+{
+  printf '{"ts":"2026-01-01T00:00:00Z","event":"pager-candidate","node":"n1","cycle":"c1","key":"pager-eval-frozen","first_seen":"2026-01-01T00:00:00Z"}\n'
+  printf '{"ts":"2026-01-01T01:00:00Z","event":"pager-fired","node":"n1","cycle":"c1","key":"pager-eval-frozen","evidence":"x"}\n'
+  printf '{"ts":"2026-01-01T01:30:00Z","event":"pager-candidate-cleared","node":"n2","cycle":"c1","key":"pager-eval-frozen"}\n'
+} > "$union_log6"
+assert_eq "sanity: the union reads fired despite the later, cross-node candidate-cleared" \
+  "fired" "$(pager_state_for pager-eval-frozen < "$union_log6")"
+
+: > "$GH_CALLS_FILE"; : > "$REMEDY_CALLS_FILE"
+STUB_GH_CREATE_FAIL=""; STUB_GH_LIST_OPEN="[]"; STUB_GH_LIST_ALL="[]"
+STUB_GH_LIST_OPEN="$(jq -nc --arg u "$STUB_GH_CREATE_URL" \
+  '[{number: 602, url: $u, body: "ref: pager:pager-eval-frozen", stateReason: null}]')"
+
+# n2's own peers view is fresh now — it takes the ordinary path. Its own
+# last write against this key was the late candidate-cleared above, but it
+# never owned the fire and must not close it.
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log6" "$union_log6" '[]' n2 c1
+assert_eq "a healthy peer (n2) whose own late candidate-cleared is the newest event still does not close n1's fire" \
+  "0" "$(count_events "$union_log6" pager-cleared pager-eval-frozen)"
+assert_eq "  ... nor does it call gh issue close" \
+  "0" "$(grep -c '^issue close' "$GH_CALLS_FILE")"
+assert_eq "  ... the key is still fired" \
+  "fired" "$(pager_state_for pager-eval-frozen < "$union_log6")"
+
+# n1 itself recovers: its own ordinary path still closes its own page,
+# unaffected by n2's intervening late clear.
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log6" "$union_log6" '[]' n1 c1
+assert_eq "n1's own recovery still closes its own page" \
+  "1" "$(count_events "$union_log6" pager-cleared pager-eval-frozen)"
+assert_eq "  ... and does call gh issue close" \
+  "1" "$(grep -c '^issue close' "$GH_CALLS_FILE")"
+
 # --- agent-ops#3004: a repo-scoped invariant's dedup item folds in the ------
 # repo(s) its own evidence names, so a fire naming a disjoint repo set opens
 # its own tracking issue rather than reusing whichever one the bare key

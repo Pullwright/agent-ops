@@ -1211,17 +1211,29 @@
      carries no node dimension — its fleet-wide state is one shared
      clear/candidate/fired value — but the fact it tracks is node-local, so
      this close (and the equivalent candidate-cleared reset for a candidate
-     that recovers before firing) checks the key's own last transition
-     against the evaluating node's own identity first: a different,
+     that recovers before firing) checks the evaluating node's own identity
+     against whichever event actually decided the key's current state,
+     before acting on it: when `pager_state_for` reads `fired`, that is the
+     node behind the newest `pager-fired` (`pager_last_fired_event`), never
+     merely the newest of the key's four event types — a different,
      healthy node reaching this same ordinary path and reading a frozen
      peer's own `pager-fired` out of the union leaves it alone rather than
      closing it as if its own recovery cleared the fact (agent-ops#2924,
      caught in review on PR #2924 against the same #2918 incident, where
      `ockham-2`/`ockham-container` were the frozen nodes in a fleet that
-     also had healthy nodes publishing). Before this, a frozen peers-view
-     refresh was caught only by `node-stale`, up to twice that same
-     threshold later still — the gap agent-ops#2918 names, where the
-     frozen marker preceded the same node going fully stale for
+     also had healthy nodes publishing); a peer's own, later
+     `pager-candidate`/`pager-candidate-cleared` event — the normal
+     behaviour of a node still catching up from this same stale-peers
+     branch, written after another node's fire has already set the state
+     to `fired` for good under `pager_state_for`'s own precedence rule
+     (agent-ops#1864) — must not stand in as that owning node either, or
+     the same suppression follows it in by the back door (agent-ops#3216,
+     caught in review on PR #3216). For every other state the key's newest
+     event of any of the four types decides ownership, exactly as before.
+     Before this, a frozen peers-view refresh was caught only by
+     `node-stale`, up to twice that same threshold later still — the gap
+     agent-ops#2918 names, where the frozen marker preceded the same node
+     going fully stale for
      publication by some fifteen hours with nothing alerting on the gap
      itself. An absent or non-numeric `node_stale_after_minutes`, or an
      absent `last_ok_ts` (every call site before agent-ops#2918), leaves
