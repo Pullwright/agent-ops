@@ -70,7 +70,13 @@
 # bytes reaching it shrinks. `-a`: a stray NUL must not turn the whole union
 # into one "binary file matches" line that `jq` then fails to parse, the same
 # reason `union_prefilter` carries it; `LC_ALL=C`, as `union_prefilter` also
-# reads.
+# reads. Its stderr is discarded for the same reason the probe it replaces
+# discarded it: this function's contract already answers an unreadable union
+# with "nothing stands this model down", and a `grep:` diagnostic on every
+# one of `run_model_stage`'s launches is noise the caller cannot act on.
+# A failed read is still distinguishable from an empty one under the
+# `pipefail` every cycle sets — only grep's own 1 ("nothing matched") is
+# masked, so exit 2 still reaches the `|| return 1` below.
 #
 # A plain `jq -s` over the matches, not the tolerant `union_stream` pipeline:
 # this mirrors lib/approver.sh's own `approver_unreviewed_prior_engagement`
@@ -80,7 +86,8 @@
 credit_refusal_union_record() {
   local model="$1" lane="${2:-}" union="${union_log:-}" out
   [[ -n "$model" && -s "$union" ]] || return 1
-  out="$({ LC_ALL=C grep -a -F 'credits-required' -- "$union" || [[ $? -eq 1 ]]; } | jq -s -c --arg m "$model" --arg lane "$lane" '
+  out="$({ LC_ALL=C grep -a -F 'credits-required' -- "$union" 2>/dev/null || [[ $? -eq 1 ]]; } \
+    | jq -s -c --arg m "$model" --arg lane "$lane" '
     [.[] | select((.event // "") == "stage-end"
                   and (.kill_reason // "") == "credits-required"
                   and (.model // "") == $m
