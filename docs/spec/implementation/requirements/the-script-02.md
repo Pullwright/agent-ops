@@ -996,6 +996,37 @@
       overrides whatever auto record is current — honoured until its
       `resume_at` passes or `--clear-limit` lifts it, never probed (1b) or
       escalated (1c).
+
+      **Beyond a usage-limit freeze** (#2243): a lane also closes on a
+      ledger threshold its own `lanes` config sets (D30, #2240) — a
+      `spend_cap_usd` reached over `spend_window_hours`, `balance_usd` (as
+      of `balance_as_of`) minus spend since then reaching
+      `balance_floor_usd`, or (requirement 2.6d, enforced here first) a
+      `balance_as_of` older than `analytics_retained_days`, which closes
+      the lane `balance-stale` rather than compute a wrong
+      remaining figure. `lane_closure` (`lib/limit-detect.sh`) folds this
+      requirement's frozen-record check with those thresholds, once per
+      call (agent-ops#3191); `stage_lane_frozen` (`lib/stage-run.sh`) calls
+      it in place of a bare `limit_governing_record_for` read, excluding a
+      cap/floor-closed lane from the draw as a freeze already does.
+      Neither threshold is read when a lane's config sets neither.
+
+      **The Console's own monthly workspace-limit refusal** ("You have
+      reached your specified workspace API usage limits. You will regain
+      access on `<date>` at `<time>` UTC.") already matches this
+      requirement's phrase ("usage limits" contains "usage limit"), but is
+      graded `exhausted`, not `other`, its stated date/time parsed
+      (`limit_parse_console_reset`) to `reset_known: true` — not the
+      invented, provider-wide cooldown that stood its healthy sibling down
+      with it (ockham-2, 2026-10-17). The account-wide
+      credit-exhaustion refusal ("Your credit balance is too low …") is a
+      new phrase match, graded `exhausted` with `reset_known: false`: no
+      stated reset, so 1b's probe is its only automatic exit, once a
+      top-up happens. xAI's three exhaustion texts ("resource has been
+      exhausted", "used all available credits", "spending limit"; #2135)
+      grade `exhausted` too — a drained account, not a window that rolls. Not
+      its fourth, "too many requests", which also opens xAI's transient
+      429 text.
    1b. *An estimated stand-down probes its own exit, independently per lane.*
       When a lane's own governing record has `reset_known` false, the
       Script spends one minimal headless invocation of a model resolving
@@ -1071,6 +1102,27 @@
       (`guard-degraded`, site `freeze_since:flag`, or `freeze_since:api`/
       `:subscription` for the split-lane form) rather than run on an empty
       time.
+   1d. *A closure only the owner can clear pages at once, sibling open or
+      not* (#2243). `_standdown_lane_closure_escalation` runs ahead of
+      this check — so an exhaustion closing every lane
+      still pages before 1c absorbs it — and, for `check_provider`'s own two
+      lanes, a `lane_closure` cause of `balance-floor`, `balance-stale` or
+      `exhausted` files an escalation in `crash_loop_repo` at once:
+      never aged against `limit_escalate_after_hours`, and never
+      conditioned on the sibling's own state, because none of the three
+      clears on its own the way an ordinary usage-limit or spend-cap closure
+      does (the first two need the balance restated; the third a top-up
+      before 1b's probe can notice). De-duplicated by
+      `create_escalation_issue`'s open-issue guard, keyed
+      `lane-closure:<provider>/<lane>:<cause>` — stable, not `since`-stamped
+      like 1c's own ref, since a ledger closure is recomputed every cycle
+      rather than accumulated. Logs `lane-closure-escalated` (`provider`, `lane`, `cause`,
+      `issue_number`, `issue_url`) on a filing. Skipped on
+      `--dry-run`, with no `state_repo`, or when `crash_loop_repo`/
+      `enabler_assignee` is unset — 1c's own gating. An ordinary usage-limit
+      or spend-cap closure files nothing here: the first has 1c's aged
+      escalation once the provider is down, the second clears when the
+      window rolls.
    1a. *Claim GC*: run `lib/claim.sh gc` (requirement 17a) — best-effort,
       skipped on `--dry-run` — so registry entries a dead node left behind
       are swept before back-pressure counts them. Every node runs it; no

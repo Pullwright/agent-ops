@@ -34,7 +34,19 @@
 # ("Too many requests: Rate limit exceeded …"), which is `stage_api_refusal`'s
 # business (a short retry), not a weekly/monthly stand-down — issue #2135's own
 # xAI phrases below are deliberately a disjoint set for exactly this reason.
-LIMIT_PHRASE_REGEX='hit your .* limit|usage limit|rate limit|usage cap|quota exceeded'
+#
+# `credit balance is too low` (issue #2243) is the account-wide exhaustion
+# refusal's own wording — "Your credit balance is too low to access the
+# Anthropic API." — a 400 `invalid_request_error`, distinct from either limit
+# above: it names no window and no plan rollover, and clears only on a top-up,
+# which `limit_class_of` below grades `exhausted` rather than `other`. The
+# Console's own monthly workspace-limit refusal ("You have reached your
+# specified workspace API usage limits …", agent-ops#2243's 2026-10-16/17
+# comments) needs no phrase of its own here: "usage limits" already matches
+# `usage limit` above, which is what let it mis-fire as a bare `other`-class
+# hit before this issue — `limit_class_of` and `limit_parse_console_reset`
+# below are what fix that reading, not a new phrase.
+LIMIT_PHRASE_REGEX='hit your .* limit|usage limit|rate limit|usage cap|quota exceeded|credit balance is too low'
 
 # xAI's own "you've hit a limit" phrasing (issue #2135, from #2132's record
 # and the review of #2132, PR #2195): a weekly/monthly usage limit ("too many
@@ -102,18 +114,66 @@ limit_narrow_to_phrase() {
 }
 
 # limit_class_of TEXT
-# Echoes "weekly", "monthly", or "other" depending on which class of limit the
-# text describes. The class decides both which reset-time parse applies and
-# how long the fallback cooldown should be when no reset time can be parsed.
+# Echoes "exhausted", "weekly", "monthly", or "other" depending on which class
+# of limit the text describes. The class decides both which reset-time parse
+# applies and how long the fallback cooldown should be when no reset time can
+# be parsed.
+#
+# `exhausted` (issue #2243) covers both of Anthropic's own account-wide
+# exhaustion refusals: the credit-balance-too-low `invalid_request_error`
+# (no window, no rollover — clears only on a top-up, so 2.1b's probe is its
+# only automatic exit) and the Console's own monthly workspace-limit refusal
+# ("You have reached your specified workspace API usage limits …" — a stated
+# reset date, parsed by `limit_parse_console_reset` below, so this one case
+# carries `reset_known: true` where the first never can). Checked ahead of
+# `monthly` so the Console message — which never says "monthly" itself, but
+# would otherwise fall to `other` the way the 2026-10-17 incident observed —
+# is graded by what it actually is rather than by the word it happens to omit.
+#
+# xAI's own three exhaustion texts ("resource has been exhausted", "used all
+# available credits", "spending limit" — `XAI_LIMIT_PHRASE_REGEX` above,
+# issue #2135) grade `exhausted` for the same reason, which issue #2243's own
+# Exhaustion clause names alongside the Anthropic pair: each is a drained
+# account rather than a window that rolls, so the short default cooldown
+# would retry a lane that cannot answer until someone acts. xAI's fourth
+# phrase, "too many requests", is deliberately absent — it also opens xAI's
+# transient 429 text, so grading it `exhausted` would turn an ordinary retry
+# into a long stand-down and a page.
+#
+# Unscoped by provider, like the rest of this function, and safe to be: the
+# prose path reaches it only through `limit_phrase_in`, whose tables *are*
+# provider-scoped and deliberately disjoint, so an Anthropic stage's text is
+# never graded against xAI's phrases (nor the reverse). `monthly` is not
+# shadowed either — "hit your monthly spend limit" does not contain
+# "spending limit".
 limit_class_of() {
   local text="$1"
-  if grep -qiE 'weekly' <<<"$text"; then
+  if grep -qiE 'credit balance is too low|reached your specified workspace .* usage limits|resource has been exhausted|used all available credits|spending limit' <<<"$text"; then
+    echo exhausted
+  elif grep -qiE 'weekly' <<<"$text"; then
     echo weekly
   elif grep -qiE 'monthly' <<<"$text"; then
     echo monthly
   else
     echo other
   fi
+}
+
+# limit_parse_console_reset TEXT
+# Parses the Anthropic Console's own workspace-usage-limit reset clause —
+# "You will regain access on 2026-11-01 at 00:00 UTC." (agent-ops#2243,
+# reported against anthropics/claude-code#1047) — to the same concrete UTC
+# ISO-8601 timestamp `limit_parse_human_reset` prints for the weekly clause.
+# Returns 1 with no output when no such clause is present. The date and time
+# are already UTC and already a fixed `YYYY-MM-DD`/`HH:MM` shape, so unlike
+# the weekly clause this needs no year inference and no named-zone `TZ`
+# resolution — straight substitution into the ISO-8601 shape this system
+# writes everywhere else.
+limit_parse_console_reset() {
+  local text="$1"
+  [[ "$text" =~ on[[:space:]]+([0-9]{4}-[0-9]{2}-[0-9]{2})[[:space:]]+at[[:space:]]+([0-9]{2}:[0-9]{2})[[:space:]]+UTC ]] \
+    || return 1
+  printf '%sT%s:00Z\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 }
 
 # limit_parse_human_reset TEXT
@@ -210,6 +270,15 @@ limit_decide() {
 
   resume_at="$(grep -oihE '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z' <<<"$text" | head -n1 || true)"
   if [[ -z "$resume_at" ]]; then
+    # The Console's own "on <date> at <time> UTC" shape (issue #2243) is
+    # tried before the weekly clause's named-zone parse: the two are
+    # mutually exclusive shapes (one states "UTC" literally with no
+    # parenthesised zone, the other always carries one), so trying either
+    # first would do, but this order keeps the newer, narrower parse out of
+    # the older one's way rather than the reverse.
+    resume_at="$(limit_parse_console_reset "$text" 2>/dev/null || true)"
+  fi
+  if [[ -z "$resume_at" ]]; then
     resume_at="$(limit_parse_human_reset "$text" 2>/dev/null || true)"
   fi
 
@@ -217,7 +286,13 @@ limit_decide() {
 
   if [[ -z "$resume_at" ]]; then
     reset_known=false
-    if [[ "$class" == "weekly" || "$class" == "monthly" ]]; then
+    # `exhausted` (issue #2243) joins `weekly`/`monthly` here for the same
+    # reason: an account-wide credit exhaustion with no stated reset clears
+    # only on a top-up, never on a timer this system could estimate from —
+    # the short default below is sized for a transient rate limit, and would
+    # waste a retry roughly every few hours against a limit that will not
+    # lift until a human acts.
+    if [[ "$class" == "weekly" || "$class" == "monthly" || "$class" == "exhausted" ]]; then
       resume_at="$(date -u -d "+${LIMIT_LONG_COOLDOWN_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)"
     else
       resume_at="$(date -u -d "+${cooldown_default_hours} hours" +%Y-%m-%dT%H:%M:%SZ)"
@@ -759,5 +834,208 @@ limit_describe() {
   printf 'with no stated reset; each cycle probes whether it has lifted — %s is only the estimated upper bound' "$resume_at"
   if [[ "$class" == "weekly" || "$class" == "monthly" ]]; then
     printf "%s" "; it clears at the plan's rollover — the next probe notices on its own — or sooner if you raise the cap; 'agent-cycle.sh --clear-limit' remains the manual override"
+  elif [[ "$class" == "exhausted" ]]; then
+    # Issue #2243: an exhausted account has no plan rollover to wait for —
+    # the exit is an act on the account itself, a top-up or (for an xAI
+    # spending limit) a raised limit, which the next probe (requirement
+    # 2.1b) notices the moment it happens.
+    printf "%s" "; it clears once the account's own credit is restored — topped up, or its spending limit raised — and the next probe notices on its own"
   fi
+}
+
+# limit_lane_cost_window PROVIDER LANE SINCE  < JSONL on stdin
+# Issue #2243's own ledger reading: the sum of `cost_usd` on every `stage-end`
+# event (requirement 33a, `lib/metering.sh`'s `metering_fields`) naming
+# PROVIDER and LANE exactly, at or after SINCE (ISO-8601) — plus the earliest
+# such event's own `ts`, which a spend-cap closure states its clearing time
+# from (the window measured from when the spend in it actually began, not
+# from the moment this node noticed the cap was reached). Prints
+# "<sum>\t<earliest-ts-or-empty>". A null `cost_usd` (metering unavailable for
+# that stage, e.g. a stage that never reached a billed call) contributes 0
+# rather than aborting the sum.
+#
+# No wildcard folding, unlike every LIMIT_UNION_JQ reader above: a record
+# naming no provider or no lane is never this lane's own spend, and folding
+# it in would inflate a specific lane's figure with cost that may belong to
+# the other lane, or predate lanes existing on this installation at all.
+#
+# Read as its own pass over the union, not reusing LIMIT_UNION_JQ's
+# definitions — this reduction is over `stage-end`, never one of
+# LIMIT_UNION_EVENTS, so sharing that macro's `$names` plumbing would buy
+# nothing. `lane_closure` below is the one caller, and only ever when the
+# lane's own config actually carries a threshold to measure against
+# (requirement 2.6d's own retention window bounds how far back `balance_usd`
+# may be trusted, not how far back this fold itself may read).
+limit_lane_cost_window() {
+  # -r (raw output), not -c: the result below is a bare tab-joined string,
+  # and -c alone would print it JSON-quoted with a literal backslash-t
+  # rather than an actual tab, breaking every `cut -f` caller downstream.
+  jq -nRr "$UNION_STREAM_JQ"'
+    [union_events(["stage-end"])
+     | select((.provider // "") == $prov and (.lane // "") == $lane and (.ts // "") >= $since)] as $rows
+    | (($rows | map(.cost_usd // 0) | add) // 0) as $sum
+    | (($rows | map(.ts // "") | map(select(. != "")) | sort | first) // "") as $earliest
+    | "\($sum)\t\($earliest)"' \
+    --arg prov "$1" --arg lane "$2" --arg since "$3"
+}
+
+# LANE_CLOSURE_CACHE: lane_closure's own process-lifetime memo, keyed
+# "<provider>/<lane>" — one cycle is one process, so this is "once per cycle"
+# without a caller having to say so. Declared here rather than inside
+# lane_closure itself so a test can inspect or reset it between cases.
+declare -gA LANE_CLOSURE_CACHE=()
+
+# lane_closure PROVIDER LANE STATE_REPO STATE_DIR UNION_LOG
+# Issue #2243's one openness predicate for a credit-mix lane, superseding a
+# bare `limit_governing_record_for` read wherever a caller must know not only
+# whether a *usage-limit* stand-down governs LANE (issue #2242) but whether it
+# is closed at all — the frozen-record check folded with the two ledger
+# thresholds #2240 configured and this issue reads: `{"state":"open"}`, or
+# `{"state":"closed","cause":"usage-limit"|"exhausted"|"spend-cap"|
+# "balance-floor"|"balance-stale","resume_at":…,"reset_known":…}` (`resume_at`/
+# `reset_known` present only for the three causes that ever carry a clearing
+# time at all — `balance-floor`/`balance-stale` have none; they clear only
+# when the operator restates the balance, which is a config write this
+# process cannot see coming).
+#
+# UNION_LOG is a *path*, not stdin, deliberately (unlike every reader above):
+# this function reads it twice over — once for the frozen-record check (via
+# `limit_governing_record_for`), once more for the ledger's own cost fold —
+# and a stream consumed once by the first read would leave the second with
+# nothing. Every caller already holds the fleet union as a file on disk
+# (`$union_log` in agent-cycle.sh, the same file `stage_lane_frozen` already
+# reopens this way) rather than a live pipe, so this costs nothing new.
+#
+# Memoised in LANE_CLOSURE_CACHE above: the ledger half costs a full fold of
+# the union's `stage-end` events, and a provider configuring a threshold at
+# all is asked about by both this issue's own stand-down check (once, up
+# front, so the fold never runs for the first time at a stage's own launch)
+# and every later launch's lane draw within the same cycle — the second and
+# further calls for the same (provider, lane) must answer instantly rather
+# than re-paying that fold once per launch. One cache entry per key for the
+# process's whole life is correct because nothing in a single cycle restates
+# a lane's own ledger mid-flight: `fleet/mix.json` is read once, by
+# `providers_apply_mix`, before any stage launches.
+#
+# Permissive (`open`) wherever a read cannot be trusted rather than guessed
+# closed: STATE_REPO empty (no fleet to ask — the same "nothing to check"
+# default `stage_lane_frozen` already takes), PROVIDER_LANES undeclared or
+# carrying nothing for PROVIDER (an installation that configures no `lanes`
+# block at all), or neither `spend_cap_usd` nor the balance trio set on LANE.
+lane_closure() {
+  local provider="$1" lane="$2" state_repo="${3:-}" state_dir="${4:-}" union_log="${5:-}"
+  local key="$provider/$lane"
+  if [[ -n "${LANE_CLOSURE_CACHE[$key]+set}" ]]; then
+    printf '%s' "${LANE_CLOSURE_CACHE[$key]}"
+    return 0
+  fi
+
+  local result='{"state":"open"}' now_epoch
+  now_epoch="$(date +%s)"
+
+  # 1. The frozen-record check (issue #2242): a live usage-limit or
+  #    exhaustion stand-down, read exactly as `stage_lane_frozen` already
+  #    does. `class: "exhausted"` (issue #2243) is reported as its own cause
+  #    rather than folded into "usage-limit", so a caller can tell an
+  #    account-wide credit exhaustion — which pages the owner at once,
+  #    regardless of its sibling — from an ordinary weekly/monthly cooldown,
+  #    which does not.
+  if [[ -n "$state_repo" ]]; then
+    local rec resume_at resume_epoch
+    rec="$(limit_governing_record_for "$state_repo" "$state_dir" "$provider" "$lane" \
+      < "${union_log:-/dev/null}" 2>/dev/null)"
+    if [[ -n "$rec" ]]; then
+      resume_at="$(jq -r '.resume_at // empty' <<<"$rec" 2>/dev/null)"
+      if [[ -n "$resume_at" ]]; then
+        resume_epoch="$(date -d "$resume_at" +%s 2>/dev/null || echo 0)"
+        if (( resume_epoch > now_epoch )); then
+          local rec_class cause reset_known
+          rec_class="$(jq -r '.class // "other"' <<<"$rec" 2>/dev/null || echo other)"
+          reset_known="$(limit_reset_known "$rec")"
+          if [[ "$rec_class" == "exhausted" ]]; then cause=exhausted; else cause=usage-limit; fi
+          result="$(jq -nc --arg c "$cause" --arg r "$resume_at" --argjson k "$reset_known" \
+            '{state: "closed", cause: $c, resume_at: $r, reset_known: $k}' 2>/dev/null)"
+          [[ -n "$result" ]] || result='{"state":"open"}'
+        fi
+      fi
+    fi
+  fi
+
+  # 2. The ledger thresholds (issue #2243), only ever read when LANE's own
+  #    config carries at least one — the common case, every installation
+  #    that has not set a `lanes` block (or has, with no threshold inside
+  #    it), pays nothing here at all.
+  if [[ "$result" == '{"state":"open"}' ]] && declare -p PROVIDER_LANES >/dev/null 2>&1; then
+    local lanes_json="${PROVIDER_LANES[$provider]:-}"
+    if [[ -n "$lanes_json" && "$lanes_json" != "null" ]]; then
+      local cap window bal as_of floor
+      cap="$(jq -r --arg l "$lane" '.[$l].spend_cap_usd // 0' <<<"$lanes_json" 2>/dev/null)"
+      [[ "$cap" =~ ^[0-9]+([.][0-9]+)?$ ]] || cap=0
+      window="$(jq -r --arg l "$lane" '.[$l].spend_window_hours // 24' <<<"$lanes_json" 2>/dev/null)"
+      [[ "$window" =~ ^[0-9]+$ ]] || window=24
+      bal="$(jq -r --arg l "$lane" '.[$l].balance_usd // empty' <<<"$lanes_json" 2>/dev/null)"
+      as_of="$(jq -r --arg l "$lane" '.[$l].balance_as_of // empty' <<<"$lanes_json" 2>/dev/null)"
+      floor="$(jq -r --arg l "$lane" '.[$l].balance_floor_usd // empty' <<<"$lanes_json" 2>/dev/null)"
+
+      # 2a. Balance floor / staleness — checked ahead of the spend cap: a
+      #     stale balance is "unknown", not "open", and must not be
+      #     overridden by a spend cap finding nothing wrong.
+      if [[ -n "$floor" && -n "$bal" && -n "$as_of" ]]; then
+        local as_of_epoch retained_days
+        as_of_epoch="$(date -d "$as_of" +%s 2>/dev/null || echo 0)"
+        retained_days="${analytics_retained_days:-0}"
+        [[ "$retained_days" =~ ^[0-9]+$ ]] || retained_days=0
+        if (( retained_days > 0 )) && (( as_of_epoch > 0 )) \
+           && (( now_epoch - as_of_epoch > retained_days * 86400 )); then
+          # Requirement 2.6d: a declared balance is trusted for at most
+          # `analytics_retained_days` — older than that, the union this
+          # node can read may no longer go back far enough to account for
+          # every dollar spent since `balance_as_of`, so the subtraction
+          # below would understate spend rather than merely omit it.
+          # Closing is the safe direction to be wrong in; computing a
+          # remaining figure that looks precise but may not be is not.
+          result='{"state":"closed","cause":"balance-stale"}'
+        else
+          local spent remaining
+          spent="$(limit_lane_cost_window "$provider" "$lane" "$as_of" \
+            < "${union_log:-/dev/null}" 2>/dev/null | cut -f1)"
+          [[ "$spent" =~ ^-?[0-9]+([.][0-9]+)?$ ]] || spent=0
+          remaining="$(jq -nc --argjson b "$bal" --argjson s "$spent" '$b - $s' 2>/dev/null)"
+          [[ -n "$remaining" ]] || remaining=0
+          if [[ "$(jq -nc --argjson r "$remaining" --argjson f "$floor" \
+                   'if $r <= $f then "1" else "0" end' 2>/dev/null)" == '"1"' ]]; then
+            result='{"state":"closed","cause":"balance-floor"}'
+          fi
+        fi
+      fi
+
+      # 2b. Spend cap — only once the balance check above has not already
+      #     closed the lane, and only when a cap is actually set (0 means
+      #     none, config.schema.json's own default).
+      if [[ "$result" == '{"state":"open"}' ]] \
+         && [[ "$(jq -nc --argjson c "$cap" 'if $c > 0 then "1" else "0" end' 2>/dev/null)" == '"1"' ]]; then
+        local since spend earliest resume_at
+        since="$(date -u -d "-${window} hours" +%Y-%m-%dT%H:%M:%SZ)"
+        local window_reply
+        window_reply="$(limit_lane_cost_window "$provider" "$lane" "$since" \
+          < "${union_log:-/dev/null}" 2>/dev/null)"
+        spend="$(cut -f1 <<<"$window_reply")"
+        earliest="$(cut -f2 <<<"$window_reply")"
+        [[ "$spend" =~ ^-?[0-9]+([.][0-9]+)?$ ]] || spend=0
+        if [[ "$(jq -nc --argjson s "$spend" --argjson c "$cap" \
+                 'if $s >= $c then "1" else "0" end' 2>/dev/null)" == '"1"' ]]; then
+          if [[ -n "$earliest" ]]; then
+            resume_at="$(date -u -d "$earliest +${window} hours" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
+          fi
+          [[ -n "$resume_at" ]] || resume_at="$(date -u -d "+${window} hours" +%Y-%m-%dT%H:%M:%SZ)"
+          result="$(jq -nc --arg r "$resume_at" \
+            '{state: "closed", cause: "spend-cap", resume_at: $r, reset_known: true}' 2>/dev/null)"
+          [[ -n "$result" ]] || result='{"state":"open"}'
+        fi
+      fi
+    fi
+  fi
+
+  LANE_CLOSURE_CACHE["$key"]="$result"
+  printf '%s' "$result"
 }

@@ -646,24 +646,26 @@ stage_lane_any_present() {
 }
 
 # stage_lane_frozen PROVIDER LANE
-# True (exit 0) iff LANE is currently frozen by a live usage-limit stand-down
-# for PROVIDER (issue #2242) — the same governing-record combination the
-# stand-down gate itself reads (lib/limit-detect.sh's
-# `limit_governing_record_for`: the cycle's own already-fetched `$union_log`
-# combined with the live flag, memoised within the process by
-# `fleet_flag_fetch` — lib/toggle.sh — so repeated calls across a cycle's
-# many launches cost at most one extra network read), scoped one level down
-# to the lane `stage_lane_draw` below is about to draw. This is what makes a
-# stage fall through to the provider's other open lane rather than drawing
-# the frozen one by weight and immediately re-hitting the same limit.
+# True (exit 0) iff LANE is currently closed for PROVIDER — a live
+# usage-limit or exhaustion stand-down (issue #2242), or, since issue #2243,
+# a spend cap, a balance floor or a stale balance — via `lane_closure`
+# (lib/limit-detect.sh), the one predicate that folds every cause so
+# `--status`, `scripts/node-health.sh`, the dashboard and this draw can never
+# disagree about which lanes are actually open (requirement 34a). The name
+# stays `stage_lane_frozen` (not renamed to something like
+# `stage_lane_closed`) because this is still the exact call
+# `stage_lane_draw` below makes to decide whether to exclude a lane from the
+# draw — only what it now asks has widened.
 #
-# Permissive (never frozen) when `limit_governing_record_for` is not defined —
-# every test that sources lib/stage-run.sh alone without lib/limit-detect.sh/
+# Permissive (never closed) when `lane_closure` is not defined — every test
+# that sources lib/stage-run.sh alone without lib/limit-detect.sh/
 # lib/toggle.sh (lib/lane.sh's own header explains why that stays possible) —
 # so an isolated test, or any caller that never sourced the fleet-flag
-# machinery, behaves exactly as it did before this issue. `$state_repo` empty
-# (no fleet to ask) also reads as never frozen, the same "nothing to check"
-# default every live re-check in this codebase takes.
+# machinery, behaves exactly as it did before issue #2242. `$state_repo`
+# empty (no fleet to ask) also reads as never closed by the frozen-record
+# half, the same "nothing to check" default every live re-check in this
+# codebase takes; `lane_closure` itself takes the identical default for the
+# ledger half when `PROVIDER_LANES` carries no threshold for this lane.
 #
 # The `declare -F` check lives inside the function body, evaluated on every
 # call, rather than once at source time choosing between two function
@@ -675,16 +677,11 @@ stage_lane_any_present() {
 # anywhere that would notice, since `declare -F` itself can never tell "not
 # yet sourced" apart from "never going to be".
 stage_lane_frozen() {
-  local provider="$1" lane="$2" rec resume_at resume_epoch
-  declare -F limit_governing_record_for >/dev/null 2>&1 || return 1
-  [[ -n "${state_repo:-}" ]] || return 1
-  rec="$(limit_governing_record_for "$state_repo" "${state_dir:-}" "$provider" "$lane" \
-    < "${union_log:-/dev/null}" 2>/dev/null)" || return 1
-  [[ -n "$rec" ]] || return 1
-  resume_at="$(jq -r '.resume_at // empty' <<<"$rec" 2>/dev/null)"
-  [[ -n "$resume_at" ]] || return 1
-  resume_epoch="$(date -d "$resume_at" +%s 2>/dev/null || echo 0)"
-  (( resume_epoch > $(date +%s) ))
+  local provider="$1" lane="$2" closure
+  declare -F lane_closure >/dev/null 2>&1 || return 1
+  closure="$(lane_closure "$provider" "$lane" "${state_repo:-}" "${state_dir:-}" "${union_log:-}" 2>/dev/null)" \
+    || return 1
+  [[ "$(jq -r '.state // "open"' <<<"${closure:-{\}}" 2>/dev/null)" == "closed" ]]
 }
 
 # stage_lane_draw PROVIDER SUBSTRATE SEED
