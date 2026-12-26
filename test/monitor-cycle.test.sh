@@ -498,6 +498,31 @@ assert_eq "launching no model at all" "0" \
   "$([[ -f "$d/stub/prompt.txt" ]] && echo 1 || echo 0)"
 assert_eq "and writing no report" "" "$(report_of "$d")"
 
+# A node whose tick stands down for an ordinary reason (not-due, here) still
+# ages a stale, already-threshold-crossing `monitor` streak out — the
+# unconditional `cleanup` write, not only the role-guard path in section 7
+# below (agent-ops#2945). Before this fix `cleanup` skipped the recompute
+# entirely whenever the tick never reached `stage-end`, so this streak would
+# have gone on reading `failing` forever once idle_after_hours had passed.
+d2="$(make_node not-due-stale-monitor "$BASE | .schedule.monitor_hour = $not_now")"
+mkdir -p "$(state_of "$d2")"
+old_failure="2026-01-01T00:00:00Z"
+for _ in 1 2 3 4; do
+  printf '{"ts":"%s","monitor":"m0","node":"not-due-stale-monitor","event":"stage-end","stage":"monitor","exit_code":1}\n' \
+    "$old_failure"
+done > "$(state_of "$d2")/monitor-log.jsonl"
+cat > "$(state_of "$d2")/.stage-health.json" <<EOF
+{"computed_at":"$old_failure","threshold":3,"idle_after_hours":48,
+ "stages":{"monitor":{"last_success":null,"consecutive_failures":4,
+   "last_failure":"$old_failure","last_detail":"the Monitor exited 1","verdict":"failing"}}}
+EOF
+out="$(run_monitor "$d2")"
+assert_eq "a not-due tick still ends 0" "0" "$RC"
+assert_eq "and still stands down naming the cause" "not-due" \
+  "$(events_of "$d2" | jq -r 'select(.event == "monitor-stand-down") | .cause')"
+assert_eq "...yet still ages a stale failing monitor streak out to idle" "idle" \
+  "$(jq -r '.stages.monitor.verdict' "$(state_of "$d2")/.stage-health.json")"
+
 # The same node, with a pager-fired event newer than any report: now due.
 mkdir -p "$(state_of "$d")"
 printf '{"ts":"%s","cycle":"pub","node":"peer","event":"pager-fired","key":"node-stale","evidence":"e","issue_number":1,"issue_url":"u","remedy_class":"owner-only","nodes":[]}\n' \
@@ -524,6 +549,35 @@ assert_eq "a standby node exits 0" "0" "$rc"
 assert_contains "saying which role it saw" "this node is standby" "$out"
 assert_eq "and writes nothing under state_dir" "0" \
   "$([[ -d "$(state_of "$d")" ]] && echo 1 || echo 0)"
+
+# A node that was active once, long enough ago that its Monitor's own
+# failing streak has since aged past idle_after_hours, and has stood down
+# at the role guard ever since: its published `monitor` verdict must not go
+# on reading `failing` forever just because no further tick ever ran the
+# stage again (agent-ops#2945 — this is the ockham-container case the issue
+# itself was filed from).
+d="$(make_node standby-stale-monitor "$BASE")"
+mkdir -p "$(state_of "$d")"
+old_failure="2026-01-01T00:00:00Z"
+for _ in 1 2 3 4; do
+  printf '{"ts":"%s","monitor":"m0","node":"standby-stale-monitor","event":"stage-end","stage":"monitor","exit_code":1}\n' \
+    "$old_failure"
+done > "$(state_of "$d")/monitor-log.jsonl"
+cat > "$(state_of "$d")/.stage-health.json" <<EOF
+{"computed_at":"$old_failure","threshold":3,"idle_after_hours":48,
+ "stages":{"monitor":{"last_success":null,"consecutive_failures":4,
+   "last_failure":"$old_failure","last_detail":"the Monitor exited 1","verdict":"failing"}}}
+EOF
+out="$(env HOME="$d/home" NODE_NAME=standby-stale-monitor PATH="$d/stub:$PATH" \
+  timeout 60 "$d/monitor-cycle.sh" 2>&1)"
+rc=$?
+assert_eq "a standby tick still exits 0 while refreshing a stale verdict" "0" "$rc"
+assert_eq "an aged-out failing streak stops publishing failing with no stage run" \
+  "idle" "$(jq -r '.stages.monitor.verdict' "$(state_of "$d")/.stage-health.json")"
+assert_eq "...and the streak's own last failure is carried forward, not lost" \
+  "$old_failure" "$(jq -r '.stages.monitor.last_failure' "$(state_of "$d")/.stage-health.json")"
+assert_eq "...without ever launching the model" "0" \
+  "$([[ -f "$d/stub/prompt.txt" ]] && echo 1 || echo 0)"
 
 d="$(make_node switched-off "$BASE")"
 mkdir -p "$(state_of "$d")"

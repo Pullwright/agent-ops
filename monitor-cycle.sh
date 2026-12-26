@@ -171,6 +171,27 @@ done
 # monitor pass. `--dry-run` and `--once` bypass it.
 if ! (( DRY_RUN || ONCE )) && ! role_is_active; then
   printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(role_skip_message monitor-cycle)"
+  # This tick exits before `trap cleanup EXIT` below is even installed, so
+  # it never reaches the refresh `cleanup` now does unconditionally
+  # (agent-ops#2945) — which left a standby's own `monitor` entry frozen at
+  # whatever its last active run wrote, however long ago, since a tick that
+  # never reinstalls the trap can never recompute it either. `state_dir` is
+  # read straight out of `CONFIG_FILE` here — the same unvalidated-but-
+  # defaulted read scripts/reconcile-compose.sh makes — rather than through
+  # `config_defaults`/the schema gate further down: this tick is standing
+  # down before either runs, and a malformed config.json is that gate's own
+  # problem to report on the next active tick, not this one's to surface a
+  # second time. `stage_health_write_status` only ever touches the file
+  # when the recomputed verdict actually differs from what is already
+  # there, so a node with nothing recorded yet (no `state_dir`, or none of
+  # this shape) still writes nothing, matching MON AC 10.
+  role_skip_state_dir="$(jq -r '.state_dir // empty' "$CONFIG_FILE" 2>/dev/null)" \
+    || role_skip_state_dir=""
+  if [[ -n "$role_skip_state_dir" ]]; then
+    role_skip_state_dir="$(expand_home "$role_skip_state_dir")"
+    stage_health_write_status "$role_skip_state_dir" \
+      "$role_skip_state_dir/monitor-log.jsonl" "" "" "" '["monitor"]' || true
+  fi
   exit 0
 fi
 
@@ -388,7 +409,6 @@ peer_pipeline_running() {  # peer_pipeline_running <lock-file> -> prints the pid
 
 # --- Cleanup (always runs on exit) ---
 lock_acquired=0
-stage_health_recorded=0
 cleanup() {
   local exit_code=$?
   trap '' TERM INT HUP
@@ -407,13 +427,17 @@ cleanup() {
   # computation to `monitor` and its merge leaves every implementation stage's
   # entry exactly as agent-cycle.sh last wrote it.
   #
-  # Guarded on `stage_health_recorded`, deliberately: a tick that stood down
-  # before the stage ran has nothing new to say, and recomputing the same
-  # verdict on every hourly firing would rewrite the file — and republish the
-  # heartbeat it is folded into — for no change at all.
-  if (( stage_health_recorded )); then
-    stage_health_write_status "$state_dir" "$monitor_log_file" "" "" "" '["monitor"]' || true
-  fi
+  # Called on every tick, including one that stood down before the stage
+  # ran, not only one that logged a fresh `stage-end` (agent-ops#2945): a
+  # streak that has already crossed THRESHOLD keeps reading `failing` with
+  # every passing hour unless something recomputes it against the clock, and
+  # a tick that stood down has exactly as much standing to do that as one
+  # that ran the stage. `stage_health_write_status` itself is what keeps
+  # this from rewriting the file — and republishing the heartbeat it is
+  # folded into — on a tick that changes nothing: it compares the freshly
+  # computed verdict against what is already on disk and skips the write
+  # when they match.
+  stage_health_write_status "$state_dir" "$monitor_log_file" "" "" "" '["monitor"]' || true
   log_event "monitor-end" "$(jq -nc --argjson rc "$exit_code" '{exit_code: $rc}')"
   if [[ "$lock_acquired" == "1" ]]; then
     rm -f "$lock_file"
@@ -1012,7 +1036,6 @@ fi
 log_event "stage-end" "$(jq -nc --argjson rc "$monitor_rc" --arg kr "$stage_kill_reason" \
   --argjson m "$(metering_fields "$monitor_model_launch" "$out_file" "$stage_gaps_json" "$stage_lane_json")" \
   '{stage: "monitor", exit_code: $rc} + (if $kr == "" then {} else {kill_reason: $kr} end) + $m')"
-stage_health_recorded=1
 watchdog_warning="$(stage_watchdog_warning monitor || true)"
 if [[ -n "$watchdog_warning" ]]; then
   log_event "warning" "$watchdog_warning"

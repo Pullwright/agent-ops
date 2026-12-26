@@ -252,7 +252,11 @@ stage_health_verdicts() {
 # `mv -f`, so a reader never sees a partial file. An unwritable or missing
 # STATE_DIR is a silent no-op, the same tolerance doctor's own writer gives
 # it — recording this status is never worth failing the cycle that computed
-# it. Always returns 0.
+# it. A call whose result, `computed_at` aside, is byte-identical to what is
+# already on disk is a no-op too (agent-ops#2945): nothing is written, so a
+# caller may call this on every tick — including one that engaged no stage
+# at all — without rewriting the file, and republishing the heartbeat it is
+# folded into, for no change. Always returns 0.
 #
 # STAGE_END_EVENT/ATTEMPT_FAILED_EVENT thread straight through to
 # `stage_health_verdicts` above. STATUS_FILENAME is the third and last
@@ -298,6 +302,21 @@ stage_health_write_status() {
   existing_stages="$(jq -c '.stages // {}' "$status_file" 2>/dev/null)" \
     || existing_stages='{}'
   [[ -n "$existing_stages" ]] || existing_stages='{}'
+  # A caller may now call this on every tick, including one where nothing
+  # engaged the stage (agent-ops#2945) — so skip the write, `computed_at`
+  # included, when it would change nothing: compare the document this call
+  # would produce, `computed_at` aside, against what is already on disk,
+  # and return early on a match. This is what lets `monitor-cycle.sh` call
+  # this unconditionally without rewriting the file — and republishing the
+  # heartbeat it is folded into — on every stand-down.
+  local new_doc old_doc
+  new_doc="$(jq -cn --argjson threshold "$threshold" --argjson idle_hours "$idle_after_hours" \
+        --argjson existing "$existing_stages" --argjson stages "$stages_json" \
+        '{threshold: $threshold, idle_after_hours: $idle_hours, stages: ($existing + $stages)}' \
+        2>/dev/null)" || new_doc=""
+  old_doc="$(jq -c '{threshold, idle_after_hours, stages}' "$status_file" 2>/dev/null)" \
+    || old_doc=""
+  [[ -n "$new_doc" && "$new_doc" == "$old_doc" ]] && return 0
   tmp="$(mktemp "$status_file.XXXXXX" 2>/dev/null)" || return 0
   if jq -n --arg ts "$ts" --argjson threshold "$threshold" --argjson idle_hours "$idle_after_hours" \
         --argjson existing "$existing_stages" --argjson stages "$stages_json" \
