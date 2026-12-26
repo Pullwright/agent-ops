@@ -256,6 +256,40 @@ printf '{"ts":"2026-01-01T00:20:00Z","event":"pager-cleared","key":"demo","clear
 assert_eq "a cleared event reads clear again" "clear" "$(pager_state_for demo < "$state_fixture")"
 assert_eq "a different key's events are ignored" "clear" "$(pager_state_for other < "$state_fixture")"
 
+# --- agent-ops#1864: a late candidate/candidate-cleared must not mask a fire -
+# A node evaluating from its own lagging union view can still write
+# pager-candidate or pager-candidate-cleared after a peer has already
+# written pager-fired for the same key; neither may mask the fire and strand
+# the page open. Precedence, not newest-event, decides: a fire that
+# postdates the newest clear wins regardless of any later candidate event.
+precedence_fixture="$WORKDIR/precedence-fixture.jsonl"
+{
+  printf '{"ts":"2026-09-25T02:01:12Z","event":"pager-candidate","key":"late-cleared","first_seen":"2026-09-25T02:01:12Z"}\n'
+  printf '{"ts":"2026-09-25T02:32:10Z","event":"pager-fired","key":"late-cleared","first_seen":"2026-09-25T02:01:12Z","evidence":"x"}\n'
+  printf '{"ts":"2026-09-25T02:35:48Z","event":"pager-candidate-cleared","key":"late-cleared"}\n'
+} > "$precedence_fixture"
+assert_eq "a late pager-candidate-cleared (written from a view that predates the fire) does not mask fired" \
+  "fired" "$(pager_state_for late-cleared < "$precedence_fixture")"
+printf '{"ts":"2026-09-25T02:40:00Z","event":"pager-cleared","key":"late-cleared","cleared_at":"2026-09-25T02:40:00Z"}\n' >> "$precedence_fixture"
+assert_eq "  ... a real pager-cleared written after the fire still clears it" \
+  "clear" "$(pager_state_for late-cleared < "$precedence_fixture")"
+
+# The second reported variant (issue #1864, comment 2026-11-10): a late
+# pager-candidate, not a late pager-candidate-cleared, stranded the page the
+# same way — the precedence rule covers both, since every candidate event
+# after an unanswered fire is inert.
+late_candidate_fixture="$WORKDIR/late-candidate-fixture.jsonl"
+{
+  printf '{"ts":"2026-11-09T13:37:26Z","event":"pager-fired","key":"node-stale","first_seen":"2026-11-09T13:00:00Z","evidence":"x"}\n'
+  printf '{"ts":"2026-11-09T19:13:29Z","event":"pager-candidate","key":"node-stale","first_seen":"2026-11-09T19:13:29Z"}\n'
+  printf '{"ts":"2026-11-09T20:18:17Z","event":"pager-candidate-cleared","key":"node-stale"}\n'
+} > "$late_candidate_fixture"
+assert_eq "a late pager-candidate (written before the fire reached that node) does not mask fired either" \
+  "fired" "$(pager_state_for node-stale < "$late_candidate_fixture")"
+printf '{"ts":"2026-11-10T12:54:47Z","event":"pager-cleared","key":"node-stale","cleared_at":"2026-11-10T12:54:47Z"}\n' >> "$late_candidate_fixture"
+assert_eq "  ... and a real pager-cleared after all of that still clears it" \
+  "clear" "$(pager_state_for node-stale < "$late_candidate_fixture")"
+
 # --- pager_events_extract (agent-ops#2429) -----------------------------------
 # What `pager_evaluate` and the Publisher's own `pager` array read in place of
 # the whole union: it must carry every pager event, and nothing a state read
@@ -837,6 +871,53 @@ assert_eq "a healthy peer (n2) must not clear n1's own accumulating candidate" \
   "0" "$(count_events "$union_log5" pager-candidate-cleared pager-eval-frozen)"
 assert_eq "  ... the key is still a candidate" \
   "candidate" "$(pager_state_for pager-eval-frozen < "$union_log5")"
+
+# --- agent-ops#3216 review: a late cross-node candidate-cleared must not ---
+# mask an already-fired page either. n1 fires; n2's own union view lags
+# (it is still peers-stale, so it only ever reaches _pager_evaluate_frozen_
+# guard's own candidate:false arm) and writes a pager-candidate-cleared for
+# the same key after n1's fire — exactly `pager_state_for`'s own precedence
+# rule says is inert (agent-ops#1864), but the node check guarding this
+# ordinary-path close used to read the owner off `pager_last_event`, the
+# newest event of any of the four types, which here is n2's own, later,
+# inert pager-candidate-cleared rather than n1's pager-fired. Crafted
+# directly as raw union lines (not through pager_evaluate) so the fire and
+# the late clear land at fixed, ordered timestamps regardless of how fast
+# this test itself runs.
+union_log6="$WORKDIR/frozen-cross-node-late-clear-after-fire.jsonl"
+{
+  printf '{"ts":"2026-01-01T00:00:00Z","event":"pager-candidate","node":"n1","cycle":"c1","key":"pager-eval-frozen","first_seen":"2026-01-01T00:00:00Z"}\n'
+  printf '{"ts":"2026-01-01T01:00:00Z","event":"pager-fired","node":"n1","cycle":"c1","key":"pager-eval-frozen","evidence":"x"}\n'
+  printf '{"ts":"2026-01-01T01:30:00Z","event":"pager-candidate-cleared","node":"n2","cycle":"c1","key":"pager-eval-frozen"}\n'
+} > "$union_log6"
+assert_eq "sanity: the union reads fired despite the later, cross-node candidate-cleared" \
+  "fired" "$(pager_state_for pager-eval-frozen < "$union_log6")"
+
+: > "$GH_CALLS_FILE"; : > "$REMEDY_CALLS_FILE"
+STUB_GH_CREATE_FAIL=""; STUB_GH_LIST_OPEN="[]"; STUB_GH_LIST_ALL="[]"
+STUB_GH_LIST_OPEN="$(jq -nc --arg u "$STUB_GH_CREATE_URL" \
+  '[{number: 602, url: $u, body: "ref: pager:pager-eval-frozen", stateReason: null}]')"
+
+# n2's own peers view is fresh now — it takes the ordinary path. Its own
+# last write against this key was the late candidate-cleared above, but it
+# never owned the fire and must not close it.
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log6" "$union_log6" '[]' n2 c1
+assert_eq "a healthy peer (n2) whose own late candidate-cleared is the newest event still does not close n1's fire" \
+  "0" "$(count_events "$union_log6" pager-cleared pager-eval-frozen)"
+assert_eq "  ... nor does it call gh issue close" \
+  "0" "$(grep -c '^issue close' "$GH_CALLS_FILE")"
+assert_eq "  ... the key is still fired" \
+  "fired" "$(pager_state_for pager-eval-frozen < "$union_log6")"
+
+# n1 itself recovers: its own ordinary path still closes its own page,
+# unaffected by n2's intervening late clear.
+pager_evaluate "$CLAIM_STUB" "o/r" "pw::pager" "enabler-escalation" \
+  "" "" 0 "$union_log6" "$union_log6" '[]' n1 c1
+assert_eq "n1's own recovery still closes its own page" \
+  "1" "$(count_events "$union_log6" pager-cleared pager-eval-frozen)"
+assert_eq "  ... and does call gh issue close" \
+  "1" "$(grep -c '^issue close' "$GH_CALLS_FILE")"
 
 # --- agent-ops#3004: a repo-scoped invariant's dedup item folds in the ------
 # repo(s) its own evidence names, so a fire naming a disjoint repo set opens
