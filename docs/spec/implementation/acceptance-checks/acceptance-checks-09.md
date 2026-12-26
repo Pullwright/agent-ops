@@ -158,7 +158,9 @@
     coordinator-stage `attempt-failed` marked `kind: "needs-refinement"` whose
     `unblock_condition` is the report's `missing`, while an entry short of any
     required field is dropped; the label is projected onto an issue-type item
-    and not onto a tech-debt one, and is found for removal when the block clears
+    and onto a `tech-debt` one whose ref is a bare issue number, and onto
+    neither a legacy non-numeric tech-debt ref nor any other source's prefixed
+    ref, and is found for removal when the block clears
     and when the item is voided; such a block is Enabler-eligible on the
     ordinary `enabler_after_coordinator_cycles` threshold and its entry carries
     `kind` and `refined_before`; the per-engagement cap keeps ordinary items and
