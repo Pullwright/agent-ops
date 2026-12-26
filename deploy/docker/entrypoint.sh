@@ -164,11 +164,60 @@ require_writable "$GROK_HOME" "the Grok Build configuration volume"
 # exec scheduler grok login --device-auth` — never run by this entrypoint,
 # a stage, or any check) may have written auth.json and sessions/ here since
 # this volume was created, and this seed carries no auth content of its own
-# to lose by being skipped.
+# to lose by being skipped. `[auth] preferred_method = "oidc"` (issue #2246,
+# D30) pins this home to the stored session with no fallthrough to a key
+# that might also be present on the node — the half of the dual-lane adapter
+# this file alone can set, since the pin lives in `config.toml`, not an
+# environment variable (`lib/substrate-grok-build.sh`'s own `_exec`).
 if [[ -w "$GROK_HOME" && ! -e "$GROK_HOME/config.toml" ]]; then
   printf '%s\n' '[storage]' 'cleanup_ttl_days = 1' '[models]' 'max_retries = 6' \
+    '[auth]' 'preferred_method = "oidc"' \
     > "$GROK_HOME/config.toml"
   say "seeded $GROK_HOME/config.toml"
+fi
+
+# --- Grok Build (xAI) key-only home (issue #2246, D30) ---
+# The sibling of $GROK_HOME above, on the same grok-config volume rather
+# than a second one: `substrate_grok_build_exec` points `GROK_HOME` here for
+# a forced `api` launch, so this directory's own `config.toml` pins
+# `preferred_method = "api_key"` and never receives a device-code login —
+# `grok login --device-auth` is always run against the plain `GROK_HOME`
+# above, never this one. Defaulted to a subdirectory of it, the same default
+# the adapter itself falls back to when `GROK_HOME_API` names nothing, so
+# the two never drift apart on where a forced `api` launch actually looks.
+#
+# Brought to the same shape the image gives `$GROK_HOME` itself — group
+# `stage`, group-writable, setgid (deploy/docker/Dockerfile's own
+# `chmod 2770`) — and not left to `mkdir`: Grok runs as the stage user
+# (deploy/docker/grok-shim.sh) and keeps its own sessions and logs inside
+# whichever home it is pointed at, so a forced `api` launch needs this
+# directory writable by *that* user, not merely by `agent`. A bare `mkdir`
+# under the 2770 parent inherits the group and the setgid bit but not the
+# group-write bit, which this script's own umask clears, leaving a directory
+# the stage user can read and traverse but never write. `require_writable`
+# below cannot catch that: it asks whether `agent`, which owns the directory,
+# can write it. Not fatal, same stance as the Claude configuration's own
+# reshaping above — a directory this could not fix fails the first forced
+# `api` launch loudly, which is where the cause will be looked for.
+#
+# The seeded `config.toml` itself stays `agent`'s to write (mode 0644,
+# readable by the group and no more), so the pin that forces this lane is
+# not a file the stage user can rewrite in place.
+: "${GROK_HOME_API:=$GROK_HOME/api-only}"
+export GROK_HOME_API
+mkdir -p "$GROK_HOME_API"
+if getent group stage >/dev/null 2>&1; then
+  if ! chgrp stage "$GROK_HOME_API" 2>/dev/null \
+     || ! chmod 2770 "$GROK_HOME_API" 2>/dev/null; then
+    say "WARNING: could not give the stage user the Grok Build key-only home in $GROK_HOME_API"
+  fi
+fi
+require_writable "$GROK_HOME_API" "the Grok Build key-only configuration directory"
+if [[ -w "$GROK_HOME_API" && ! -e "$GROK_HOME_API/config.toml" ]]; then
+  printf '%s\n' '[storage]' 'cleanup_ttl_days = 1' '[models]' 'max_retries = 6' \
+    '[auth]' 'preferred_method = "api_key"' \
+    > "$GROK_HOME_API/config.toml"
+  say "seeded $GROK_HOME_API/config.toml"
 fi
 
 # --- Grok Build (xAI) credential (issue #2134) ---

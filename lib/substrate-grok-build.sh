@@ -24,6 +24,14 @@
 #                                               Grok's exit code is not
 #                                               always a verdict (below)
 #
+#   substrate_grok_build_lane_of                read the credential lane a
+#                                                run actually used off its
+#                                                own `init` event
+#   substrate_grok_build_lane_present            whether a named lane's
+#                                                credential is present on
+#                                                this node at all (issue
+#                                                #2246, D30)
+#
 # This file is sourced by lib/stage-run.sh alongside lib/substrate-claude-code.sh.
 
 # substrate_grok_build_binary
@@ -48,7 +56,7 @@ substrate_grok_build_version() {
 # has no root and points this at a fixture script instead.
 : "${SUBSTRATE_GROK_BUILD_SUBREAPER:=/usr/local/libexec/agent-ops/grok-subreaper}"
 
-# substrate_grok_build_exec MODEL RESUME_SESSION_ID
+# substrate_grok_build_exec MODEL RESUME_SESSION_ID [LANE]
 # Becomes the contained Grok Build process — via `exec`, so the backgrounded
 # subshell `run_model_stage` launches this inside keeps its own pid and
 # process group (requirement 9c), same as lib/substrate-claude-code.sh's own
@@ -114,8 +122,41 @@ substrate_grok_build_version() {
 # backgrounded job's pid and process group; the wrapper's own fork for Grok
 # is one level the group-kill does not need to see, because the wrapper
 # itself forwards the signal and waits for the sweep.
+#
+# LANE (issue #2246, D30), when non-empty, forces the credential path by
+# switching `GROK_HOME` to one of two directories *before* the prompt-file
+# logic below ever reads it — the mirror image of
+# `substrate_claude_code_exec`'s own env-var switch, because Grok's own
+# precedence is the mirror image of Claude Code's (a stored session beats a
+# key) and, unlike Claude Code, the pin that forces either path
+# (`[auth] preferred_method` in `config.toml`) lives in a *file*, not an
+# environment variable — so forcing either lane means pointing `GROK_HOME` at
+# the directory whose seeded `config.toml` pins it, never merely clearing an
+# environment variable. `subscription` points at the same directory this
+# adapter has always used (whatever `GROK_HOME` already named, unchanged —
+# the directory a device-code login writes `auth.json` into, and whose
+# `config.toml` `entrypoint.sh` seeds pinned `oidc`) and clears `XAI_API_KEY`
+# and its legacy name `GROK_CODE_XAI_API_KEY`, so a key present on the node
+# can never be read once this lane is forced. `api` switches to the sibling
+# key-only directory `entrypoint.sh` seeds pinned `api_key` and never writes
+# a login into — `GROK_HOME_API`, defaulting to a subdirectory of the
+# subscription one so no second volume is needed (both live "on the
+# grok-config volume", not a new one). Empty LANE (a caller that never drew
+# a lane at all — `run_model_stage` only forces one when at least one
+# credential is present, D30's own "Presence" rule) leaves `GROK_HOME`
+# exactly as it already is, same as Claude Code's own unmanaged case.
 substrate_grok_build_exec() {
-  local model="$1" resume_session_id="$2" prompt_file prompt_dir
+  local model="$1" resume_session_id="$2" lane="${3:-}" prompt_file prompt_dir
+  local sub_home="${GROK_HOME:-$HOME/.grok-run}"
+  case "$lane" in
+    subscription)
+      export GROK_HOME="$sub_home"
+      unset XAI_API_KEY GROK_CODE_XAI_API_KEY
+      ;;
+    api)
+      export GROK_HOME="${GROK_HOME_API:-$sub_home/api-only}"
+      ;;
+  esac
   prompt_dir="${TMPDIR:-/tmp}"
   if [[ -n "${GROK_HOME:-}" && -d "$GROK_HOME" && -w "$GROK_HOME" ]]; then
     prompt_dir="$GROK_HOME"
@@ -178,6 +219,51 @@ SUBSTRATE_GROK_BUILD_NORMALIZE_JQ='
   else . end
 '
 
+# Over a *successful* envelope on the subscription lane only (issue #2246,
+# D21): xAI's `streaming-messages-json` format reports an unknown cost as the
+# literal `0` rather than omitting the field (verified against the adapter
+# specification's §"Output Formats" — there is no `cost_is_partial`/
+# `usage_is_incomplete` field in this output format to tell a withheld cost
+# apart from a genuinely free run the way the richer `json`/`streaming-json`
+# formats can), and a subscription run's cost is always unknown, never
+# genuinely free — so a `0` on this lane is read as "not measured" and nulled,
+# the same degradation `metering_fields` already gives an envelope that never
+# carried the field at all. Applied only when the stream's own `init` event
+# reports `oauth` (`substrate_grok_build_init_api_key_source` below): a `0` on
+# the `api`/key lane is a real, measured zero-cost call and stays exactly as
+# given — this is the one thing the acceptance criteria call out by name, and
+# why this is a second, separately-gated jq pass rather than folded into
+# `SUBSTRATE_GROK_BUILD_NORMALIZE_JQ` above, which runs over every envelope
+# regardless of lane.
+# shellcheck disable=SC2016  # no shell interpolation in this jq program
+SUBSTRATE_GROK_BUILD_NULL_SUBSCRIPTION_COST_JQ='
+  (if (.total_cost_usd? // null) == 0 then .total_cost_usd = null else . end)
+  | if (.modelUsage? | type) == "object" then
+      .modelUsage |= with_entries(
+        if (.value? | type) == "object" and (.value.costUSD? // null) == 0
+        then .value.costUSD = null else . end)
+    else . end
+'
+
+# substrate_grok_build_init_api_key_source STREAM_FILE
+# Print the stream's own first `system`/`init` event's `apiKeySource`, raw —
+# or nothing (returning 1) when the stream carries no readable answer — the
+# Grok Build counterpart of lib/substrate-claude-code.sh's own copy, read off
+# the identical field name but xAI's own vocabulary (`user`/`oauth`, not
+# Claude Code's `ANTHROPIC_API_KEY`/`apiKeyHelper`/`none`/managed-key string).
+# Shared by `substrate_grok_build_lane_of` below (the post-run, mapped-to-a-
+# lane reading) and `substrate_grok_build_result_line`'s own cost-nulling
+# pass above, which needs the raw string rather than the mapped lane since it
+# runs ahead of, and independently of, any metering read.
+substrate_grok_build_init_api_key_source() {
+  local stream_file="$1" source
+  [[ -s "$stream_file" ]] || return 1
+  source="$(jq -r 'select(type == "object" and .type == "system" and .subtype == "init")
+                    | .apiKeySource // empty' "$stream_file" 2>/dev/null | head -n 1)" || true
+  [[ -n "$source" ]] || return 1
+  printf '%s\n' "$source"
+}
+
 # substrate_grok_build_result_line STREAM_FILE
 # Print the run's final `result` event, normalised (above), or nothing
 # (returning 1) when the stream carries none — otherwise identical to
@@ -186,11 +272,20 @@ SUBSTRATE_GROK_BUILD_NORMALIZE_JQ='
 # `streaming-messages-json` writes the same one-terminal-line-at-the-end
 # shape (docs/reviews/2026-10-06-grok-build-evaluation.md §3).
 substrate_grok_build_result_line() {
-  local stream_file="$1" line
+  local stream_file="$1" line source normalized
   [[ -s "$stream_file" ]] || return 1
   line="$(jq -c 'select(type == "object" and .type == "result")' "$stream_file" 2>/dev/null | tail -n 1)" || true
   [[ -n "$line" ]] || return 1
-  jq -c "$SUBSTRATE_GROK_BUILD_NORMALIZE_JQ" <<<"$line" 2>/dev/null || printf '%s\n' "$line"
+  if normalized="$(jq -c "$SUBSTRATE_GROK_BUILD_NORMALIZE_JQ" <<<"$line" 2>/dev/null)" && [[ -n "$normalized" ]]; then
+    line="$normalized"
+  fi
+  source="$(substrate_grok_build_init_api_key_source "$stream_file" 2>/dev/null)" || source=""
+  if [[ "$source" == "oauth" ]] \
+     && normalized="$(jq -c "$SUBSTRATE_GROK_BUILD_NULL_SUBSCRIPTION_COST_JQ" <<<"$line" 2>/dev/null)" \
+     && [[ -n "$normalized" ]]; then
+    line="$normalized"
+  fi
+  printf '%s\n' "$line"
 }
 
 # substrate_grok_build_rejected_rate_limit STREAM_FILE
@@ -224,4 +319,60 @@ substrate_grok_build_verdict_rc() {
     fi
   fi
   printf '%s\n' "$rc"
+}
+
+# substrate_grok_build_lane_of STREAM_FILE
+# Print the credential lane this run actually used — `api` or `subscription`
+# — or nothing (returning 1) when the stream carries no readable answer
+# (issue #2246, D30). Observed, off `substrate_grok_build_init_api_key_source`
+# above, exactly as `substrate_claude_code_lane_of` observes its own: `user`
+# bills the key, `oauth` bills whichever session was active (a device-code
+# login, since the key-only home never holds one) — xAI's own vocabulary,
+# verified against the adapter specification's §"Output Formats". Anything
+# else — a vocabulary this adapter does not recognise — is left to the
+# caller's own `null` degradation, same as every other envelope-derived field
+# this pipeline cannot read.
+substrate_grok_build_lane_of() {
+  local stream_file="$1" source
+  source="$(substrate_grok_build_init_api_key_source "$stream_file")" || return 1
+  case "$source" in
+    user) printf 'api\n' ;;
+    oauth) printf 'subscription\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+# substrate_grok_build_lane_present LANE
+# Whether LANE's credential is present on this node right now (issue #2246,
+# D30) — asked of this adapter because only it knows its own credential
+# vocabulary, the same reasoning `substrate_claude_code_lane_present`'s own
+# header gives.
+#
+# `api`: present when `XAI_API_KEY` or its legacy name `GROK_CODE_XAI_API_KEY`
+# is non-empty — the same two names `substrate_grok_build_exec` above clears
+# when forcing `subscription`, so presence and forcing never drift apart on
+# which names count as "the key".
+#
+# `subscription`: present iff the subscription home's `auth.json` is
+# non-empty — a file-existence check, not a live call, the same reasoning
+# `substrate_claude_code_lane_present`'s own copy gives; `-s` rather than
+# `-e`, matching `scripts/doctor.sh`'s own presence check for this same file
+# (a device-code login writes it in one shot, so a zero-byte file mid-write
+# is the one state worth telling apart from "present and readable"). Read
+# off `GROK_HOME` as it stands *before* `substrate_grok_build_exec` would
+# switch it for a forced `api` launch — this function is asked ahead of any
+# launch, to decide whether there is anything to force in the first place,
+# so it must see the ambient, unmanaged directory a device-code login
+# actually wrote into.
+substrate_grok_build_lane_present() {
+  local lane="$1"
+  case "$lane" in
+    api)
+      [[ -n "${XAI_API_KEY:-}" || -n "${GROK_CODE_XAI_API_KEY:-}" ]]
+      ;;
+    subscription)
+      [[ -s "${GROK_HOME:-$HOME/.grok-run}/auth.json" ]]
+      ;;
+    *) return 1 ;;
+  esac
 }

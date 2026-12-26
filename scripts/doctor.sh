@@ -2980,7 +2980,7 @@ if (( grok_configured )); then
       fi
 
       if ((xai_sub_present)); then
-        warn "both XAI_API_KEY and a subscription login ($xai_auth_file) are present — grok's own auth precedence prefers the stored session, so the key above is a fallback only unless \$GROK_HOME/config.toml pins [auth] preferred_method = \"api_key\" (the dual-lane adapter, agent-ops#2246)"
+        warn "both XAI_API_KEY and a subscription login ($xai_auth_file) are present — grok's own auth precedence prefers the stored session, so the key above runs only on a launch the lane draw forces onto it; weight the api lane in this installation's providers.<name>.lanes to use it (the two lane lines above report what is enabled now). Do not hand-pin [auth] preferred_method in \$GROK_HOME/config.toml: the adapter points GROK_HOME at a key-only home of its own for a forced api launch, and an api_key pin on this home — the one holding the login — would break the subscription lane instead"
       fi
     fi
   fi

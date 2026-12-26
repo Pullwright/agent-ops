@@ -119,8 +119,16 @@ run_entrypoint() {
   # CLAUDE_CONFIG_DIR — would otherwise leak straight through each
   # `: "${VAR:=...}"` default and point every assertion below at a real,
   # already-seeded volume instead of this test's own throwaway one.
+  # GROK_HOME_API is blanked (never left unset) for the same reason: inside
+  # the real image the container's own entrypoint.sh has already exported
+  # it once at startup, pointing at the real $GROK_HOME's own api-only
+  # sibling, and `${GROK_HOME_API:-...}` (lib/substrate-grok-build.sh) and
+  # `: "${GROK_HOME_API:=...}"` (this script, below) both treat that
+  # inherited, already-non-empty value exactly like a real operator
+  # override — so every run below would keep reseeding the one real
+  # api-only home instead of each call's own throwaway one.
   APP_DIR="$stub_app" CONFIG_FILE="$cfg" HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" \
-    GROK_HOME="$home/.grok-run" GH_TOKEN="" \
+    GROK_HOME="$home/.grok-run" GROK_HOME_API="" GH_TOKEN="" \
     bash "$ENTRYPOINT" "$@" 2>&1
 }
 
@@ -295,6 +303,40 @@ out="$(XAI_API_KEY='' run_entrypoint "$grok_cfg" true)"
 unset PRESET_HOME
 assert_not_contains "grok-build provider configured, subscription login present: no warning" \
   "XAI_API_KEY is unset" "$out"
+
+# --- The key-only home (issue #2246, D30): seeded alongside the plain -----
+#     GROK_HOME above, on every run — not gated on a configured provider,
+#     the same unconditional seeding GROK_HOME's own config.toml already
+#     gets. Each home's config.toml pins its own credential path with no
+#     fallthrough, so a forced launch on either can never silently read the
+#     other's.
+pin_tmp_home="$tmp_dir/home-pin-$RANDOM"
+out="$(PRESET_HOME="$pin_tmp_home" XAI_API_KEY='' run_entrypoint "$no_xai_cfg" true)"
+assert_contains "the plain GROK_HOME's config.toml is seeded" \
+  "seeded $pin_tmp_home/.grok-run/config.toml" "$out"
+assert_eq "...pinning preferred_method to oidc (the stored session)" \
+  'preferred_method = "oidc"' \
+  "$(grep -A1 '^\[auth\]' "$pin_tmp_home/.grok-run/config.toml" 2>/dev/null | tail -n1)"
+assert_contains "the sibling key-only home's config.toml is seeded too" \
+  "seeded $pin_tmp_home/.grok-run/api-only/config.toml" "$out"
+assert_eq "...pinning preferred_method to api_key" \
+  'preferred_method = "api_key"' \
+  "$(grep -A1 '^\[auth\]' "$pin_tmp_home/.grok-run/api-only/config.toml" 2>/dev/null | tail -n1)"
+# Grok runs as the stage user and writes its own sessions and logs inside
+# whichever home it is pointed at, so the key-only home must be that user's
+# to write, not merely `agent`'s: group `stage`, group-writable and setgid,
+# the same shape the image gives $GROK_HOME itself. A bare `mkdir` under a
+# setgid parent inherits the group and the setgid bit but not the group-write
+# bit, so this is checked rather than assumed. Skipped where the group does
+# not exist (a developer's checkout rather than the image), which is the same
+# condition the entrypoint's own reshaping is gated on.
+if getent group stage >/dev/null 2>&1; then
+  assert_eq "...and is group-writable by stage, setgid, like \$GROK_HOME itself" \
+    "2770 stage" \
+    "$(stat -c '%a %G' "$pin_tmp_home/.grok-run/api-only" 2>/dev/null)"
+else
+  printf 'skip - ...and is group-writable by stage (no stage group here)\n'
+fi
 
 printf '\n'
 if (( failures > 0 )); then

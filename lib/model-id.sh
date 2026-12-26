@@ -114,9 +114,13 @@ declare -ga PROVIDER_SUBSTRATE_INSTALLED=(claude-code grok-build)
 # the substrate reports no cost on that lane, and no statement (#2248)
 # supplies one either, so no `spend_cap_usd` or `balance_floor_usd` can ever
 # be enforced on it — `config_provider_errors` refuses a `lanes` block that
-# sets either on a lane named here. Today: `xai/subscription` alone (#2246
-# has not landed Grok Build's own adapter, and #2248 has not landed its
-# statement); #2246/#2248 add to this, never remove from it.
+# sets either on a lane named here. Today: `xai/subscription` alone — xAI's
+# own wire format reports an unknown cost as a literal `0` rather than
+# omitting the field, which `lib/substrate-grok-build.sh`'s own adapter
+# (#2246) nulls back out on this lane rather than ever reporting it as a
+# genuine measurement; #2248 would add to this list were a provider's own
+# statement ever to supply a real figure for a lane named here, never remove
+# an entry from it.
 # shellcheck disable=SC2034  # read by lib/config-schema.sh's config_provider_errors, which sources this file
 declare -ga PROVIDER_LANE_NO_MEASURE=(xai/subscription)
 

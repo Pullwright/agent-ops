@@ -70,7 +70,9 @@ declare -gA MIX_SOURCE=()
 # lib/model-id.sh) has an adapter-level presence check for LANE — the same
 # `substrate_<name>_lane_present` `lib/stage-run.sh`'s `stage_lane_any_present`
 # calls — or nothing at all (and returns 1) when the substrate is unknown or
-# ships no such check yet (every substrate but `claude-code` today, #2246).
+# ships no such check at all (every substrate this image has, `claude-code`
+# and `grok-build`, manages lanes; this degradation is for a future one that
+# does not, #2198's own "an adapter either exists or it does not").
 # A thin wrapper rather than a call through lib/stage-run.sh, so a caller that
 # wants presence without the whole launcher (scripts/node-health.sh, which
 # stays read-only and claude-invocation-free by design) can have it by

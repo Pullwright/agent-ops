@@ -2405,8 +2405,8 @@ assert_contains "both present: the subscription lane reports present" \
   "[ ok ] subscription lane: $xai_home_both/auth.json is present — grok is authenticated via a device-code login (weight 0, enabled by default)" "$out"
 assert_contains "both present: the live probe reports the key works, enabled not by default (the login takes precedence)" \
   "[ ok ] api lane: XAI_API_KEY is live (GET /v1/api-key answered 200, every block/disable flag false) (weight 1, enabled not by default)" "$out"
-assert_contains "both present: a warning names the precedence rule" \
-  "[warn] both XAI_API_KEY and a subscription login ($xai_home_both/auth.json) are present — grok's own auth precedence prefers the stored session, so the key above is a fallback only unless \$GROK_HOME/config.toml pins [auth] preferred_method = \"api_key\" (the dual-lane adapter, agent-ops#2246)" "$out"
+assert_contains "both present: a warning names the precedence rule and the lane weight that overrides it" \
+  "[warn] both XAI_API_KEY and a subscription login ($xai_home_both/auth.json) are present — grok's own auth precedence prefers the stored session, so the key above runs only on a launch the lane draw forces onto it; weight the api lane in this installation's providers.<name>.lanes to use it (the two lane lines above report what is enabled now). Do not hand-pin [auth] preferred_method in \$GROK_HOME/config.toml: the adapter points GROK_HOME at a key-only home of its own for a forced api launch, and an api_key pin on this home — the one holding the login — would break the subscription lane instead" "$out"
 assert_eq "a warning alone still exits 0" "0" "$rc"
 
 # Neither present: a failure naming both lanes.

@@ -201,6 +201,45 @@ assert_eq "...and logs no limit-hit event either" "" "$(last_limit_hit_event)"
 
 unset stage_kill_reason
 
+# --- xAI's own lane scoping (issue #2246): the pool's exhaustion closes ----
+#     xai/subscription, never the whole provider, and a credit-exhaustion
+#     closes xai/api the same way — the opposite lane stays untouched ------
+# Both phrases reach `detect_and_log_limit_hit` through the exact same
+# `XAI_LIMIT_PHRASE_REGEX` (lib/limit-detect.sh) — what scopes the resulting
+# stand-down to one lane rather than the other is `stage_lane`, which
+# `run_model_stage` sets from whichever credential the stage that hit the
+# limit was actually forced onto (issue #2246 gave Grok Build's own adapter
+# a `substrate_grok_build_lane_present`, so a stage now always carries one),
+# not anything this function parses out of the phrase text itself.
+rm -f "$log_file"; log_file="$(mktemp)"
+unset stage_rate_limit_json
+stage_provider="xai"
+stage_lane="subscription"
+printf 'Error: too many requests, resource has been exhausted\n' > "$work_dir/out"
+: > "$work_dir/out.stderr"
+limit_phrase_provider=xai
+detect_and_log_limit_hit "$work_dir/out"
+rc=$?
+assert_eq "an exhausted-pool message on the subscription lane reports success" "0" "$rc"
+event="$(last_limit_hit_event)"
+assert_eq "...names the xai provider" "xai" "$(jq -r '.provider' <<<"$event")"
+assert_eq "...and scopes the hit to the subscription lane, never the whole provider" \
+  "subscription" "$(jq -r '.lane' <<<"$event")"
+
+rm -f "$log_file"; log_file="$(mktemp)"
+stage_lane="api"
+printf 'Error: you have used all available credits for this billing period\n' > "$work_dir/out"
+: > "$work_dir/out.stderr"
+detect_and_log_limit_hit "$work_dir/out"
+rc=$?
+assert_eq "a credit-exhaustion message on the api lane reports success" "0" "$rc"
+event="$(last_limit_hit_event)"
+assert_eq "...names the xai provider" "xai" "$(jq -r '.provider' <<<"$event")"
+assert_eq "...and scopes the hit to the api lane, leaving subscription alone" \
+  "api" "$(jq -r '.lane' <<<"$event")"
+
+unset limit_phrase_provider stage_provider stage_lane
+
 # --- All three copies of the function carry the same guard -------------------
 # `detect_and_log_limit_hit` exists three times — here in
 # lib/candidate-select.sh, and again in review-cycle.sh and monitor-cycle.sh,

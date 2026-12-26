@@ -937,10 +937,10 @@
       `limit_flag_record_for`, each widening applied one level down from
       #2135's own provider-only form). `api` and `subscription` are read as
       two independent whole-record comparisons; when they resolve to the
-      identical record (every pre-#2242 hit, or a substrate with no lanes
-      at all, e.g. xai) this collapses onto #2135's single-record form,
-      spending one probe and one escalation read, not two. If both lanes'
-      governing `resume_at` are still future, stand down.
+      identical record (every pre-#2242 hit; no installed substrate is
+      lane-less, since #2246) this collapses onto #2135's single-record
+      form, spending one probe and one escalation read, not two. If both
+      lanes' governing `resume_at` are still future, stand down.
 
       The flag is written by whichever node hits a limit (requirement 10's
       `limit_decide` supplies `resume_at`/`class`/`reset_known`, the node's
