@@ -1690,6 +1690,61 @@ release_refinement_label() {
   done < <(refinement_blocked_label_targets "$blocked" "$item" "$repo")
 }
 
+# owner_only_reservation_claim TEXT
+# True (prints nothing, returns 0) iff TEXT — an entry's own
+# `reason`/`missing`/`evidence`, joined — reads as declining under
+# requirement 36a's condition 9 specifically: a claim that the item's author
+# *reserved* a choice, rather than one of the boundary's other eight
+# conditions (a credential, a budget, an external account, and so on, none
+# of which are phrased as a reservation). Matched on the boundary's own
+# vocabulary for this condition alone — "reserve"/"reserved"/"reserves"/
+# "reservation", the word requirement 36a's own text uses ("was explicitly
+# reserved by the item's author"), or an explicit "condition 9"/"36a"
+# citation beside the word "marker" — never the broader "owner-only" language
+# every condition shares, so a decline that genuinely needs a credential or a
+# budget call is left alone: this check only ever second-guesses a
+# *reservation* claim, the one `owner_only_marker_gap_detail` below can
+# actually verify against the two markers requirement 39d names.
+owner_only_reservation_claim() {
+  local text="$1"
+  [[ "$text" =~ [Rr]eserv(e|ed|es|ation) ]] && return 0
+  [[ "$text" =~ ([Cc]ondition[[:space:]]+9|36a) ]] && [[ "$text" =~ [Mm]arker ]] && return 0
+  return 1
+}
+
+# owner_only_marker_gap_detail ENTRY THREAD_TEXT
+# Prints a one-line detail and returns 0 when ENTRY (a needs_refinement-shaped
+# `{repo, item, source, reason, missing, evidence}`) reads, by
+# `owner_only_reservation_claim`, as declining under condition 9's
+# marker-only reservation for an item that carries **neither** of requirement
+# 39d's two markers: a literal `Owner decision: yes` line in THREAD_TEXT (the
+# item's own gathered body and comments, from `issues_by_repo_json` — a
+# record's marker is body text by design, `lib/tech-debt-file.sh`'s own
+# `techdebt_default_section`), or the `pw::owner-decision` label, read live
+# the same way `refinement_label_project` already does before any write
+# (`gh issue view --json labels`).
+#
+# Prints nothing and returns 1 otherwise — including whenever the live label
+# read itself fails. An unreadable label list proves nothing either way (the
+# same "unknown is never gone" stance `dependency_refusal_reason` already
+# takes for its own refusal), and asserting a confirmed gap on no real
+# evidence would itself be a misreading, worse than the silence it would
+# replace.
+owner_only_marker_gap_detail() {
+  local entry="$1" thread_text="$2" repo item text gh_bin="${REFINEMENT_GH:-gh}" labels
+  text="$(jq -r '[(.reason // ""), (.missing // ""), (.evidence // "")] | join("\n")' \
+    <<<"$entry" 2>/dev/null || true)"
+  owner_only_reservation_claim "$text" || return 1
+  repo="$(jq -r '.repo // ""' <<<"$entry" 2>/dev/null || true)"
+  item="$(jq -r '(.item // "") | tostring' <<<"$entry" 2>/dev/null || true)"
+  [[ -n "$repo" && "$item" =~ ^[0-9]+$ ]] || return 1
+  grep -qxF "Owner decision: yes" <<<"$thread_text" && return 1
+  labels="$("$gh_bin" issue view "$item" -R "$repo" --json labels --jq '.labels[].name' 2>/dev/null)" \
+    || return 1
+  grep -qxF "pw::owner-decision" <<<"$labels" && return 1
+  printf "declines on condition 9 (requirement 36a's \"Markers, not prose\") but the item carries neither the pw::owner-decision label nor an \"Owner decision: yes\" line"
+}
+
 # record_needs_refinement_block ENTRY STAGE
 # Record one needs_refinement-shaped ENTRY (`{repo, item, source, reason,
 # missing, evidence}`) as a block attributed to STAGE (requirement 34e).
@@ -1738,6 +1793,22 @@ release_refinement_label() {
 #     the Refiner and Implementer read the repository live rather than off
 #     this cycle's Co-Ordinator input, so a fit-ladder mark on that input says
 #     nothing about what either of them actually had in front of them.
+#
+# A fourth case is *warned on, never refused* (agent-ops#3229): a
+# `stage == "refiner"` entry whose own `reason`/`missing`/`evidence` reads as
+# declining under requirement 36a's condition 9 (`owner_only_reservation_claim`
+# below) for an item that, checked live, carries neither of requirement 39d's
+# two markers (`owner_only_marker_gap_detail`) — the shape six consecutive
+# Refiner engagements on agent-ops#3179 took, each quoting the item's own
+# prose hedge ("explicitly reserves … for the maintainer") as though it were
+# one of the markers requirement 36a's "Markers, not prose" reading says only
+# the label or the literal line may be. This block is still recorded: the
+# text match here is a heuristic over free-form prose, not the mechanical,
+# by-number certainty `dependency_refusal_reason` has for its own refusal
+# above, and silently dropping a block on a probable misreading would trade a
+# visible defect for an invisible one — an escalation a human never sees.
+# Logging the warning is the whole fix available at this layer; it makes the
+# misreading visible in the log rather than priced again on every cycle.
 record_needs_refinement_block() {
   local entry="$1" stage="$2" repo item reason problem label blocked_label blocked_reason_label reason_label number who
   local rework_bounce_back_json
@@ -1771,6 +1842,22 @@ record_needs_refinement_block() {
     log_event "warning" "$(jq -nc --arg d "$who needs_refinement entry for $repo $item refused — it $problem" \
       '{detail: $d}')"
     return 1
+  fi
+
+  # agent-ops#3229: a warning, never a refusal — see this function's own
+  # header for why. Scoped to `stage == "refiner"`, the only reporter this
+  # condition-9 misreading was ever observed from.
+  if [[ "$stage" == "refiner" ]]; then
+    local owner_marker_detail owner_marker_thread
+    owner_marker_thread="$(jq -r --arg r "$repo" --arg i "$item" \
+      '(((.[$r] // {})[$i])) as $e | if $e == null then "" else
+         ([($e.body // "")] + (($e.comments // []) | map(.body // "")) | join("\n")) end' \
+      <<<"${issues_by_repo_json:-{\}}" 2>/dev/null || true)"
+    if owner_marker_detail="$(owner_only_marker_gap_detail "$entry" "$owner_marker_thread")"; then
+      log_event "warning" "$(jq -nc \
+        --arg d "$who needs_refinement entry for $repo $item $owner_marker_detail — recorded as a block regardless" \
+        '{detail: $d}')"
+    fi
   fi
 
   # No label on a dry run, and — because the event records what was actually

@@ -278,13 +278,28 @@
     information that exists only in a human's head, or the item's own premise
     looks wrong to it (a `void` it has no power to declare) — it declines with
     `needs-refinement`, carrying `missing` and `evidence` on the same
-    discipline as a Co-Ordinator's own `needs_refinement` report. The Script
-    records this through `record_needs_refinement_block`, attributed
+    discipline as a Co-Ordinator's own `needs_refinement` report. Where the
+    decision belongs to requirement 36a's condition 9 specifically, "Markers,
+    not prose" binds exactly as it does anywhere else that boundary is read:
+    the decline must name the literal marker it found — the `pw::owner-decision`
+    label, or the exact `Owner decision: yes` line, quoted — in `missing`,
+    never a filer's prose hedge standing in for one (agent-ops#3229). The
+    Script records this through `record_needs_refinement_block`, attributed
     `stage: "refiner"` — the identical recorder requirement 34e's
     Co-Ordinator path and requirement 9f's Implementer path use, so the block,
     its label and assignment projections, and its eligibility for the
     Enabler's own threshold (requirement 35a) never differ by which stage
-    reported it.
+    reported it. For a `stage: "refiner"` entry specifically, the same
+    recorder also runs `owner_only_marker_gap_detail`
+    (`lib/candidate-select.sh`): where the entry's own
+    `reason`/`missing`/`evidence` reads as a condition-9 reservation claim
+    (`owner_only_reservation_claim`) but the item, checked live, carries
+    neither marker, it logs a `warning` naming the gap rather than refusing
+    the block — the text match is a heuristic, not the by-number certainty
+    `dependency_refusal_reason` has for its own refusal, so the block is
+    still recorded even then; the warning is what makes a misapplied
+    condition-9 decline visible in the log instead of silently recurring
+    every cycle it is re-offered.
 
     No second-pass thrash guard is needed here, unlike requirement 36b's for
     the Enabler's `unblocked` verdict on a refinement item: requirement 39a's

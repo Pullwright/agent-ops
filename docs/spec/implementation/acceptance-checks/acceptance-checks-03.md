@@ -784,6 +784,28 @@
    under-specification report on an item present in it, are both recorded
    exactly as requirement 34e already describes, proving the refusal is scoped
    to the false dependency claim and leaves the judgement half untouched.
+8i-j. <a id="impl-ac-8i-j"></a>**A Refiner `needs-refinement` decline that misreads a filer's prose
+   hedge as requirement 36a's condition 9 earns a warning, never a refusal
+   (requirement 39d; agent-ops#3229).** `test/owner-only-marker-warning.test.sh`
+   passes: `owner_only_reservation_claim` reads an entry's own
+   `reason`/`missing`/`evidence` as a condition-9 reservation claim only on the
+   boundary's own vocabulary for that condition — "reserve"/"reserved"/
+   "reserves"/"reservation", or an explicit "condition 9"/"36a" citation
+   beside the word "marker" — and leaves an ordinary owner-only decline (a
+   credential, a budget call) alone. Then, driving `record_needs_refinement_block`
+   itself — lifted verbatim from `lib/candidate-select.sh`, the same technique
+   `test/dependency-block-refusal.test.sh` uses — a `stage: "refiner"` entry
+   shaped like the agent-ops#3179 incident (a reservation-flavoured decline for
+   an item whose live labels and gathered thread body carry neither the
+   `pw::owner-decision` label nor an `Owner decision: yes` line) is still
+   recorded as an ordinary block — one `attempt-failed`, `rc 0` — but earns an
+   additional `warning` naming the gap; the identical entry is recorded with no
+   such warning once either marker is actually present (the label live, or the
+   line in the gathered body), once reported by `stage: "coordinator"` instead
+   of `"refiner"`, once the decline carries no reservation language at all, and
+   once the live label read itself fails — "unknown is never gone" extended to
+   this check, on the same terms `dependency_refusal_reason` already takes for
+   its own refusal above.
 8j. <a id="impl-ac-8j"></a>**A corroborated void closes the GitHub object it names, exactly once
    (requirement 34k).** `test/close-void-github-items.test.sh` passes against
    a stubbed `gh`: an open issue or an open, obsolete pull request named by a
