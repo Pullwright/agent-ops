@@ -200,8 +200,15 @@
       counts as one this cycle did not walk, and is narrowed out of the map
       before the reshape: its bands carry the holding check's verdict from
       whenever its own last turn was, which is not the proof this release
-      reads. Logged `unblocked` with `by: "dependency-resolved"` and a
-      `detail` naming the reference(s) that resolved.
+      reads. A blocked entry whose own `kind` is `"needs-refinement"`
+      (requirement 34e) is never released this way, whatever its thread
+      still carries (agent-ops#3219): that block's premise is "nobody has
+      specified what done means for this item", a question a resolved
+      dependency never answers, unlike an ordinary block's "waiting on this
+      dependency" — clearing one on a stale `Blocked-by:` line it merely
+      predates only re-exposed it to the identical Refiner verdict on no new
+      facts, repeatedly. Logged `unblocked` with `by: "dependency-resolved"`
+      and a `detail` naming the reference(s) that resolved.
 
     The rule has one implementation, `dependency_clearances` in
     `lib/dependency-gate.sh`, alongside the parser, `dependency_refs`, that

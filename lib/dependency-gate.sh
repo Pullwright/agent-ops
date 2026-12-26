@@ -123,10 +123,26 @@ dependency_refs() {
 # because that is the one blocked-item shape with a thread this cycle reads
 # whole — a tech-debt item among them, its own ref being the issue number.
 #
+# A blocked entry whose own `kind` is a refinement block (`needs-refinement`,
+# `REFINEMENT_BLOCK_KIND` in lib/refinement.sh — read with a literal fallback
+# here, since this file is sourced before lib/refinement.sh in agent-cycle.sh
+# and some callers source this file alone) is never cleared here, even when
+# its thread still carries a resolved `Blocked-by:` reference. Every other
+# comment in this function argues the opposite direction for the ordinary
+# case — presence in ISSUES_BY_REPO_JSON *is* the resolved verdict — but an
+# ordinary block's own premise is "waiting on this dependency", which a
+# resolved reference genuinely answers; a refinement block's premise is
+# "nobody has specified what done means for this item" instead, a question a
+# dependency resolving says nothing about either way. Clearing one on this
+# evidence only re-exposed it to the same Refiner verdict on no new facts
+# (agent-ops#3219): a `Blocked-by:` reference that outlives the block it
+# predates must stay inert for it rather than rediscovered as new.
+#
 # Always succeeds, printing `[]` for input it cannot read.
 dependency_clearances() {
   local blocked="${1:-[]}" issues_by_repo="${2:-{\}}" out='[]'
   local repo item entry text refs reason
+  local refinement_kind="${REFINEMENT_BLOCK_KIND:-needs-refinement}"
   while IFS=$'\t' read -r repo item; do
     [[ -n "$repo" && -n "$item" ]] || continue
     [[ "$item" =~ ^[0-9]+$ ]] || continue
@@ -141,7 +157,9 @@ dependency_clearances() {
       <<<"$refs" 2>/dev/null || echo "Blocked-by dependency resolved")"
     out="$(jq -c --arg r "$repo" --arg i "$item" --arg reason "$reason" \
       '. + [{repo: $r, item: $i, reason: $reason}]' <<<"$out" 2>/dev/null || printf '%s' "$out")"
-  done < <(jq -r '.[] | [(.repo // ""), (.item // "")] | @tsv' <<<"$blocked" 2>/dev/null || true)
+  done < <(jq -r --arg k "$refinement_kind" \
+      '.[] | select((.kind // "") != $k) | [(.repo // ""), (.item // "")] | @tsv' \
+      <<<"$blocked" 2>/dev/null || true)
   printf '%s' "$out"
 }
 

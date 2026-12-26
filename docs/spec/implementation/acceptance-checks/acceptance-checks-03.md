@@ -724,7 +724,10 @@
    line at all; `dependency_clearances` clears a blocked issue present in the
    reshaped `issues` map with a `Blocked-by:` line still in its thread, and
    clears nothing for a blocked issue absent from that map, present but with
-   no `Blocked-by:` line, or of a shape other than a bare issue number. Then
+   no `Blocked-by:` line, of a shape other than a bare issue number, or whose
+   own `kind` is `"needs-refinement"` even with a resolved reference still in
+   its thread (agent-ops#3219) — an ordinary block with the identical thread
+   still clears. Then
    the #196–#199-shaped scenario, end to end against a stubbed `gh`: an issue
    whose body reads `Blocked-by: #195` while #195 is open is absent from
    `scripts/gather-issues.sh`'s candidates and present in its `excluded`

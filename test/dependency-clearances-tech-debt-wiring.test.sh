@@ -123,6 +123,15 @@ reshaped_held="$(run_reshape "$repos_td_held")"
 assert_eq "a tech-debt item this cycle never gathered clears nothing" \
   '0' "$(jq 'length' <<<"$(dependency_clearances "$blocked_td_200" "$reshaped_held")")"
 
+# A `needs-refinement`-kind block on a tech-debt-band item (agent-ops#3219)
+# is never cleared this way either, even though its thread is reachable here
+# and still carries a resolved reference — the same distinction
+# test/dependency-gate.test.sh already proves for the issues band, restated
+# for tech-debt so the wiring this file covers cannot bypass it.
+blocked_td_200_refinement='[{"repo":"o/r","item":"200","ts":"2026-08-01T00:00:00Z","kind":"needs-refinement"}]'
+assert_eq "a needs-refinement-kind tech-debt block clears nothing despite a resolved reference" \
+  '0' "$(jq 'length' <<<"$(dependency_clearances "$blocked_td_200_refinement" "$reshaped")")"
+
 # --- No regression: a repo number colliding across bands never drops either -
 #
 # Not a case gather-issues.sh/gather-tech-debt.sh's own label partition
