@@ -278,8 +278,8 @@ handoff) are what actually confirm it.
   `Owner decision: yes` line. An item naming neither marker is not owner-only
   under condition 9 merely because its prose reads that way; check whether
   one of the other eight conditions genuinely binds instead, and if none of
-  them do either, this is the default-first or in-boundary-option case below,
-  not a decline.
+  them do either, this is the "Neither marker" case under "Choosing a
+  verdict" below, not a decline.
   **Specifying to a default the item itself already states is not guessing**
   (agent-ops#938, see "Choosing a verdict" below) — the item has told you
   which side of this line it is on; only an item that names none, and where

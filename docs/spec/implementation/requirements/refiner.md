@@ -294,12 +294,20 @@
     (`lib/candidate-select.sh`): where the entry's own
     `reason`/`missing`/`evidence` reads as a condition-9 reservation claim
     (`owner_only_reservation_claim`) but the item, checked live, carries
-    neither marker, it logs a `warning` naming the gap rather than refusing
-    the block — the text match is a heuristic, not the by-number certainty
-    `dependency_refusal_reason` has for its own refusal, so the block is
-    still recorded even then; the warning is what makes a misapplied
-    condition-9 decline visible in the log instead of silently recurring
-    every cycle it is re-offered.
+    neither marker — the `pw::owner-decision` label, read live, nor an
+    `Owner decision: yes` line in its own thread, read from this cycle's
+    gathered `issues_by_repo_json` — it logs a `warning` naming the gap
+    rather than refusing the block. Requirement 48 gathers one repository
+    fresh per cycle, so an item whose repo was not walked this cycle carries
+    no gathered thread to check at all: `owner_only_marker_gap_detail` bails
+    without asserting the gap there, the same "unknown is never gone" stance
+    `dependency_refusal_reason` already takes for its own refusal, rather
+    than treating an unread thread as proof the body marker is absent. Either
+    way the text match driving this is a heuristic, not the by-number
+    certainty `dependency_refusal_reason` has for its own refusal, so the
+    block is still recorded even when the warning fires; the warning is what
+    makes a misapplied condition-9 decline visible in the log instead of
+    silently recurring every cycle it is re-offered.
 
     No second-pass thrash guard is needed here, unlike requirement 36b's for
     the Enabler's `unblocked` verdict on a refinement item: requirement 39a's

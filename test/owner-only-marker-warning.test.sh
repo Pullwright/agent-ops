@@ -268,6 +268,30 @@ assert_eq "(f) rc 0 even when the live label read fails" "rc 0" "$(grep -m1 '^rc
 assert_not_contains "(f) no warning is logged from an unreadable label list" \
   "pw::owner-decision" "$out"
 
+# ==============================================================================
+# (g) An item absent from issues_by_repo_json altogether — the dominant case,
+# not an edge one: requirement 48 gathers exactly one repository fresh per
+# cycle, so every other configured repo's `issues_by_repo_json` entry is
+# simply never populated that cycle (agent-ops#3233 review). An item
+# genuinely holding an empty thread is otherwise indistinguishable from one
+# this cycle never gathered at all, so an absent key must not read as "no
+# match found" the way an actually-gathered empty thread would — mirrors
+# test/dependency-block-refusal.test.sh case (c). Restore the working `gh`
+# stub first: if the presence guard did not fire, the empty label file below
+# would make the live label check succeed too, and the warning would (wrongly)
+# still fire — this is what actually exercises the guard, not a side effect
+# of the broken stub from (f).
+# ==============================================================================
+export REFINEMENT_GH="$tmp_dir/gh"
+: > "$tmp_dir/issue-labels"
+# shellcheck disable=SC2034
+issues_by_repo_json='{}'
+out="$(run_block "$entry_3179" "refiner")"
+assert_eq "(g) the #3179-shaped entry is still recorded as an ordinary block when ungathered" \
+  "rc 0" "$(grep -m1 '^rc ' <<<"$out")"
+assert_eq "(g) no warning is manufactured for an item absent from issues_by_repo_json" \
+  "0" "$(grep -cE '^warning ' <<<"$out")"
+
 echo
 if (( failures == 0 )); then
   echo "All owner-only-marker-warning assertions passed."

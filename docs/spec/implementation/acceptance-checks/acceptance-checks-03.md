@@ -802,10 +802,13 @@
    additional `warning` naming the gap; the identical entry is recorded with no
    such warning once either marker is actually present (the label live, or the
    line in the gathered body), once reported by `stage: "coordinator"` instead
-   of `"refiner"`, once the decline carries no reservation language at all, and
-   once the live label read itself fails — "unknown is never gone" extended to
-   this check, on the same terms `dependency_refusal_reason` already takes for
-   its own refusal above.
+   of `"refiner"`, once the decline carries no reservation language at all,
+   once the live label read itself fails, and once the item's own key is
+   absent from `issues_by_repo_json` altogether (requirement 48 gathers one
+   repository fresh per cycle, so every other repo's entry is simply never
+   populated that cycle) — "unknown is never gone" extended to this check, on
+   the same terms `dependency_refusal_reason` already takes for its own
+   refusal above.
 8j. <a id="impl-ac-8j"></a>**A corroborated void closes the GitHub object it names, exactly once
    (requirement 34k).** `test/close-void-github-items.test.sh` passes against
    a stubbed `gh`: an open issue or an open, obsolete pull request named by a
