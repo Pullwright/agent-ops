@@ -53,12 +53,24 @@
 # return 1) when there is none, `$union_log` is unset or unreadable, or the
 # log carries no hint of this kill reason at all.
 #
-# The `grep -qF` is a pre-filter, not the decision (the same role
-# `substrate_claude_code_rejected_rate_limit`'s own `grep` already plays):
-# `run_model_stage` calls `credit_refusal_should_skip` on *every* launch, so
-# the overwhelmingly common case — a union that has never recorded this kill
-# reason at all — must cost one cheap byte scan, never a full `jq -s` parse
-# of a log this fleet never rotates (lib/union-stream.sh's own header).
+# The `grep` feeds the slurp; it does not merely gate it (agent-ops#2341). A
+# bare `grep -qF` existence probe only ever answers "has this fleet ever
+# recorded this kill reason at all" — true forever after the first refusal,
+# since nothing rotates the union (lib/union-stream.sh's own header) and the
+# stand-down record this same refusal later writes (`credits-required-
+# standdown`) matches the identical substring — so a probe like that stops
+# protecting `run_model_stage`'s every-launch hot path the moment it first
+# finds anything, and every later launch of a once-refused model pays the
+# full `jq -s` parse again regardless. Piping the matching *lines* into the
+# slurp instead (the `union_prefilter` idiom, lib/union-stream.sh) keeps that
+# cost proportional to how many lines actually match, on every call, not just
+# the first; `jq`'s own `select` below is unchanged and still the one place
+# that tells a real `credits-required` kill apart from a same-substring
+# stand-down record, so precision is exactly as before — only the number of
+# bytes reaching it shrinks. `-a`: a stray NUL must not turn the whole union
+# into one "binary file matches" line that `jq` then fails to parse, the same
+# reason `union_prefilter` carries it; `LC_ALL=C`, as `union_prefilter` also
+# reads.
 #
 # A plain `jq -s` over the matches, not the tolerant `union_stream` pipeline:
 # this mirrors lib/approver.sh's own `approver_unreviewed_prior_engagement`
@@ -68,8 +80,7 @@
 credit_refusal_union_record() {
   local model="$1" lane="${2:-}" union="${union_log:-}" out
   [[ -n "$model" && -s "$union" ]] || return 1
-  grep -qF 'credits-required' "$union" 2>/dev/null || return 1
-  out="$(jq -s -c --arg m "$model" --arg lane "$lane" '
+  out="$({ LC_ALL=C grep -a -F 'credits-required' -- "$union" || [[ $? -eq 1 ]]; } | jq -s -c --arg m "$model" --arg lane "$lane" '
     [.[] | select((.event // "") == "stage-end"
                   and (.kill_reason // "") == "credits-required"
                   and (.model // "") == $m
@@ -84,7 +95,7 @@ credit_refusal_union_record() {
         count: length,
         stages: ([.[].stage] | unique)
       } end
-  ' "$union" 2>/dev/null)" || return 1
+  ' 2>/dev/null)" || return 1
   [[ -n "$out" ]] || return 1
   printf '%s' "$out"
 }
