@@ -734,7 +734,9 @@ limit_lane_managed() {
 # own precedence and `stage_lane_draw`'s default weighting. Nothing, where
 # `limit_lane_managed` is false: `run_model_stage` then launches unmanaged
 # exactly as it did before this issue, which is the right answer for a
-# substrate with no lanes (xai) and for a node holding neither credential.
+# future substrate with no lane management at all (`claude-code` and
+# `grok-build`, since #2246, both manage lanes) and for a node holding
+# neither credential.
 limit_probe_lane() {
   local provider="$1" rec="$2" lane
   lane="$(jq -r '.lane // empty' <<<"$rec" 2>/dev/null || true)"
@@ -820,10 +822,11 @@ _standdown_usage_limit_cooldown() {
 # compared as whole JSON records rather than folded together: when they are
 # byte-identical (every hit before this issue named no lane at all, so both
 # resolve to the same lane-wildcard bucket; so does a provider whose
-# substrate manages no lanes at all, e.g. xai today), this check and 2.1b's
-# probe below collapse to exactly the single-record form #2135 shipped,
-# spending one probe, not two, for a provider this issue changes nothing
-# about in practice.
+# substrate manages no lanes at all — no substrate installed today, since
+# `claude-code` and `grok-build` (#2246) both manage lanes), this check and
+# 2.1b's probe below collapse to exactly the single-record form #2135
+# shipped, spending one probe, not two, for a provider this issue changes
+# nothing about in practice.
 check_provider="${MODEL_PROVIDER[$coordinator_model]:-anthropic}"
 union_state_ok=1
 (( union_build_ok )) || union_state_ok=0

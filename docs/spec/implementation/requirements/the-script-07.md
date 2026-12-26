@@ -635,17 +635,16 @@
    requirement 2.1b, `doctor`'s own per-lane check, and requirement 9e's
    salvage (pinning the resume onto the run it resumes rather than letting
    it draw again) are the three that do — in which case only presence is
-   still required. The chosen lane is forced
-   onto the adapter (a forced `subscription` launch strips
-   `ANTHROPIC_API_KEY` from the launched process's own environment) and
-   verified against the stream's own `init` event as soon as it arrives
-   (requirement 4e's own stop conditions). A node holding neither credential
-   at all launches unmanaged, exactly as this function always has before
-   this issue; a node holding a credential that is configured into total
-   unavailability — both lanes closed, or the only present one — is refused
-   outright, the same way requirement 4k's own settings refusal is, rather
-   than launched at all. Grok Build manages both lanes too, by its own means
-   (#2246).
+   still required. The chosen lane is forced onto the adapter (a forced
+   `subscription` launch strips `ANTHROPIC_API_KEY` from the launched
+   process's own environment) and verified against the stream's own `init`
+   event as soon as it arrives (requirement 4e). A node holding neither
+   credential launches unmanaged, exactly as before this issue; a node
+   holding a credential configured into total unavailability — both lanes
+   closed, or the only present one — is refused outright, as requirement
+   4k's own settings refusal is, rather than launched. Grok Build manages
+   both lanes too (#2246) via a `GROK_HOME` switch, not an env strip; its
+   lane is read post-run, for metering, never live.
 
    **The model, drawn before the lane (issue #2247).** A key whose
    configured value is a weighted set rather than one bare/qualified id
