@@ -181,16 +181,24 @@ if ! (( DRY_RUN || ONCE )) && ! role_is_active; then
   # `config_defaults`/the schema gate further down: this tick is standing
   # down before either runs, and a malformed config.json is that gate's own
   # problem to report on the next active tick, not this one's to surface a
-  # second time. `stage_health_write_status` only ever touches the file
-  # when the recomputed verdict actually differs from what is already
-  # there, so a node with nothing recorded yet (no `state_dir`, or none of
-  # this shape) still writes nothing, matching MON AC 10.
+  # second time. This path *refreshes* an entry; it never creates one, which
+  # is what keeps MON AC 10's "writes nothing under `state_dir`" true of a
+  # standby that has none: `stage_health_write_status` only touches the file
+  # when the recomputed verdict differs from what is already there, and the
+  # `-f` test below is what stops a node with no `.stage-health.json` at all
+  # from getting its first one minted by a tick that stood down. That second
+  # rule cannot live in the library — `agent-cycle.sh` and `review-cycle.sh`
+  # both depend on `stage_health_write_status` creating this file on a
+  # node's first-ever write — so it lives here, at the one call site that
+  # wants it.
   role_skip_state_dir="$(jq -r '.state_dir // empty' "$CONFIG_FILE" 2>/dev/null)" \
     || role_skip_state_dir=""
   if [[ -n "$role_skip_state_dir" ]]; then
     role_skip_state_dir="$(expand_home "$role_skip_state_dir")"
-    stage_health_write_status "$role_skip_state_dir" \
-      "$role_skip_state_dir/monitor-log.jsonl" "" "" "" '["monitor"]' || true
+    if [[ -f "$role_skip_state_dir/.stage-health.json" ]]; then
+      stage_health_write_status "$role_skip_state_dir" \
+        "$role_skip_state_dir/monitor-log.jsonl" "" "" "" '["monitor"]' || true
+    fi
   fi
   exit 0
 fi

@@ -579,6 +579,26 @@ assert_eq "...and the streak's own last failure is carried forward, not lost" \
 assert_eq "...without ever launching the model" "0" \
   "$([[ -f "$d/stub/prompt.txt" ]] && echo 1 || echo 0)"
 
+# The other half of MON AC 10, and the reason the refresh above is guarded on
+# the file already existing rather than left to `stage_health_write_status`'s
+# own no-change comparison: that comparison can only ever match an existing
+# document, so on a node whose `state_dir` exists but holds no
+# `.stage-health.json`, an unguarded call would *create* one — the role guard
+# minting state on a standby it exists to leave inert. The case the first
+# assertion in this section covers is a `state_dir` that was never created at
+# all, which the library short-circuits on its own `-d` test and so says
+# nothing about this one.
+d="$(make_node standby-no-stage-health "$BASE")"
+mkdir -p "$(state_of "$d")"
+printf '{"ts":"%s","monitor":"m0","node":"standby-no-stage-health","event":"stage-end","stage":"monitor","exit_code":1}\n' \
+  "2026-01-01T00:00:00Z" > "$(state_of "$d")/monitor-log.jsonl"
+out="$(env HOME="$d/home" NODE_NAME=standby-no-stage-health PATH="$d/stub:$PATH" \
+  timeout 60 "$d/monitor-cycle.sh" 2>&1)"
+rc=$?
+assert_eq "a standby with an existing state_dir still exits 0" "0" "$rc"
+assert_eq "and mints no .stage-health.json where there was none (MON AC 10)" "0" \
+  "$([[ -f "$(state_of "$d")/.stage-health.json" ]] && echo 1 || echo 0)"
+
 d="$(make_node switched-off "$BASE")"
 mkdir -p "$(state_of "$d")"
 cat > "$(state_of "$d")/disabled.json" <<'EOF'

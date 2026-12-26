@@ -736,7 +736,13 @@ M17. <a id="mon-m17"></a>**A stage-health verdict, from day one.** The Monitor l
    `stage_health_write_status` itself is what keeps this from rewriting the
    file — and republishing the heartbeat it is folded into — on a tick that
    changes nothing: it compares the freshly computed verdict against what is
-   already on disk and writes only when they differ. The merge is what makes
+   already on disk and writes only when they differ. The role-guard path adds
+   one rule of its own on top of that, at the call site rather than in the
+   library: it refreshes an existing `.stage-health.json` and never creates
+   one, so a standby still writes nothing at all on a node that has none
+   (MON AC 10) — the library cannot carry that rule, since `agent-cycle.sh`
+   and `review-cycle.sh` both depend on it creating the file on a node's
+   first-ever write. The merge is what makes
    two writers of one file safe: each computes only its own stages and
    carries every other entry forward, so neither files the other's stages as
    `idle`. The dashboard's stage-health panel, its fleet-strip badge
@@ -965,8 +971,9 @@ supplies its own values.
    Same file: `AGENT_OPS_ROLE` unset exits 0 with one line, and writes nothing
    under `state_dir` beyond refreshing an existing `.stage-health.json`'s own
    `monitor` entry when (and only when) the verdict `stage_health_verdicts`
-   computes for it has actually changed (M17, agent-ops#2945) — a node with
-   no prior entry of that shape still writes nothing at all; a set node
+   computes for it has actually changed (M17, agent-ops#2945) — this path
+   refreshes that file and never creates it, so a node with no
+   `.stage-health.json` at all still writes nothing at all; a set node
    switch logs `monitor-stand-down` and launches no `claude`.
 11. <a id="mon-ac-11"></a>**The config tables regenerate clean.** `scripts/render-config-table.sh
    --check` passes.
