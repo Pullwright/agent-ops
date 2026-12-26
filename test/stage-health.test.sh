@@ -545,6 +545,19 @@ assert_eq "and carries the same coordinator verdict just computed directly" \
 assert_contains "computed_at looks like a real UTC instant" \
   "$(jq -r '.computed_at' "$status_file")" "T"
 
+# A repeat call over the same stream and the same NOW_EPOCH recomputes the
+# identical verdict, and must not rewrite the file for it — the real wall
+# clock moving between the two calls is the only thing that would otherwise
+# show up, as a bumped computed_at (agent-ops#2945). This is what lets a
+# caller recompute on every tick, including one that engaged no stage,
+# without rewriting the file — and republishing the heartbeat it is folded
+# into — for no change at all.
+first_computed_at="$(jq -r '.computed_at' "$status_file")"
+sleep 1
+stage_health_write_status "$scratch" "$log_file" 3 48 "$NOW_EPOCH"
+assert_eq "an identical recompute leaves computed_at untouched" "$first_computed_at" \
+  "$(jq -r '.computed_at' "$status_file")"
+
 assert_eq "an unwritable state_dir is a silent no-op, not a failure" "0" \
   "$(stage_health_write_status "$scratch/does-not-exist" "$log_file" 3 48 "$NOW_EPOCH"; echo $?)"
 

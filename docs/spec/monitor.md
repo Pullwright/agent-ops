@@ -723,14 +723,23 @@ M17. <a id="mon-m17"></a>**A stage-health verdict, from day one.** The Monitor l
    (`docs/spec/implementation/requirements` requirement 2.8): the Monitor
    selects and blocks no item, so it writes no item-verdict `attempt-failed`
    and every one of its own is unconditionally a genuine stage failure. At
-   the end of a
-   run that actually engaged the stage, `stage_health_write_status` computes
-   the verdict for `["monitor"]` over `monitor-log.jsonl` and **merges** it
-   into `state_dir/.stage-health.json`, which `scripts/state-sync.sh` folds
-   into the heartbeat and `scripts/publish-dashboard.sh` renders. The merge
-   is what makes two writers of one file safe: each computes only its own
-   stages and carries every other entry forward, so neither files the other's
-   stages as `idle`. The dashboard's stage-health panel, its fleet-strip badge
+   the end of every run — whether or not it engaged the stage, and including
+   one that stands down at the role guard before `cleanup` is even installed
+   (agent-ops#2945) — `stage_health_write_status` computes the verdict for
+   `["monitor"]` over `monitor-log.jsonl` and **merges** it into
+   `state_dir/.stage-health.json`, which `scripts/state-sync.sh` folds into
+   the heartbeat and `scripts/publish-dashboard.sh` renders. This is what
+   lets a streak that has already crossed THRESHOLD age from `failing` to
+   `idle` purely from the clock, on a node whose Monitor runs no further
+   stage at all — otherwise the published verdict would simply be whatever
+   the last run that engaged the stage last wrote, however long ago.
+   `stage_health_write_status` itself is what keeps this from rewriting the
+   file — and republishing the heartbeat it is folded into — on a tick that
+   changes nothing: it compares the freshly computed verdict against what is
+   already on disk and writes only when they differ. The merge is what makes
+   two writers of one file safe: each computes only its own stages and
+   carries every other entry forward, so neither files the other's stages as
+   `idle`. The dashboard's stage-health panel, its fleet-strip badge
    and its red banner all iterate the `stages` object rather than a fixed
    list, so the monitor row appears wherever the implementation pipeline's own
    stages do (`docs/spec/dashboard/README.md`). This closes for this pipeline, at
@@ -953,9 +962,12 @@ supplies its own values.
    stands down with `cause: "not-due"` and launches no `claude`; a
    `pager-fired` newer than the last report makes the same tick due.
 10. <a id="mon-ac-10"></a>**The role guard and the switch stand this pipeline down too (M2a/M2b).**
-   Same file: `AGENT_OPS_ROLE` unset exits 0 with one line and writes nothing
-   under `state_dir`; a set node switch logs `monitor-stand-down` and launches
-   no `claude`.
+   Same file: `AGENT_OPS_ROLE` unset exits 0 with one line, and writes nothing
+   under `state_dir` beyond refreshing an existing `.stage-health.json`'s own
+   `monitor` entry when (and only when) the verdict `stage_health_verdicts`
+   computes for it has actually changed (M17, agent-ops#2945) — a node with
+   no prior entry of that shape still writes nothing at all; a set node
+   switch logs `monitor-stand-down` and launches no `claude`.
 11. <a id="mon-ac-11"></a>**The config tables regenerate clean.** `scripts/render-config-table.sh
    --check` passes.
 
@@ -970,7 +982,7 @@ supplies its own values.
 | The report's pages section says "no open page" while `pw::pager` issues plainly exist | The Monitor is reading a different repository from the one the pager writes to. Both resolve `pager_repo` with a `crash_loop_repo` fallback (M6); check that this script still applies it, and that the repository the pager's own `pager_evaluate` call was given matches. This was a real defect once — the Monitor read the bare key while the pager fell back — and its only symptom was a triage section that looked correctly empty. |
 | A pager page is triaged `mechanical` every run and no comment appears | The linked finding was never filed (deferred, or its repository was refused), so there is nothing to link. The comment is posted only where the finding is actually open. |
 | A page stays open long after the Monitor called it a phantom | Correct and deliberate (M15a). A page retires only through `pager_close` or `page-outlived-item`. If the fact really has cleared and the page has not, the bug is in the invariant's own evaluation, not here. |
-| `.stage-health.json` shows `monitor` as `idle` on a node that runs it | The verdict is written only by a run that actually engaged the stage. A node whose every tick stands down (not due, standby, deferring to a sibling) never writes one, which reads as `idle` — "this stage has had no work" — and is true. |
+| `.stage-health.json` shows `monitor` as `idle` on a node that runs it | Every tick recomputes the verdict, whether or not it engaged the stage (M17, agent-ops#2945), and `stage_health_verdicts` reads zero `stage-end` records for `monitor` as `idle` — "this stage has had no work" — which on a node whose every tick stands down (not due, standby, deferring to a sibling) is true. A failing streak old enough to have aged past `idle_after_hours` reads `idle` the same way, and is equally true. |
 | The Monitor's backstop never moves off 45 minutes | `lib/stage-budget.sh`'s derivation is being handed only `log.jsonl`. The monitor's own `stage-end` events live in `monitor-log.jsonl`, and M9a's concatenation is what puts them in front of the derivation. |
 | A finding is promoted (or restated as `already-promoted`) that a human would swear was just fixed | Check `lib/pager-invariants.sh` in *this* checkout for the key (M13b's registry check reads the code on disk, not GitHub) and the union log for a `pager-fired`/`pager-cleared` event carrying it. If neither exists yet, the promotion issue (`pager: add invariant <key>`) is open but not yet implemented — that is `monitor-promoted` doing its job, not a bug. |
 | A promoted key never leaves the digest, run after run, even though the invariant clearly exists | The invariant's own key does not match the finding key the Monitor chose — M13b only retires by exact key equality against the union log and the registry, on purpose: a fuzzy match risks retiring the wrong key. Check `pager_register_builtin_invariants` names the finding key verbatim. |
