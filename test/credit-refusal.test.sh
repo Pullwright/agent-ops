@@ -113,6 +113,13 @@ assert_false "an unrefused model finds no record" \
 assert_false "an empty MODEL is refused outright" \
   credit_refusal_union_record "" subscription
 
+union_log="$tmp_dir/union-standdown-only.jsonl"
+{
+  stage_end "2026-12-01T00:00:00Z" claude-fable-5 subscription credits-required-standdown
+} > "$union_log"
+assert_false "a stand-down record shares the 'credits-required' substring the line prefilter matches on, but not the exact kill_reason jq selects on: still no record" \
+  credit_refusal_union_record claude-fable-5 subscription
+
 # =============================================================================
 # 2. credit_refusal_should_skip: the retry-suppression window
 # =============================================================================
