@@ -518,6 +518,20 @@
      `allowed_mcp_servers` stays empty (`[plugins]` is refused, per
      `permissions.deny` above). Same return shape either substrate, so
      `handle_stage_failure` reads it unmodified.
+   - **The launcher's Grok-Home settings check (issue #2351).** `$GROK_HOME`
+     (requirement 45e's "Grok Build configuration" bullet) sits on a volume
+     that outlives any one container, and a stage that could replace
+     `$GROK_HOME/config.toml` on it could set `[auth] auth_provider_command`
+     to a command Grok Build executes to mint its own credential, silently,
+     before every later run on the node — the limit probe and
+     `scripts/doctor.sh`'s checks included. `run_model_stage` vets it for the
+     `grok-build` substrate alone, structurally rather than by content: a
+     symbolic link, a file not owned by `agent`, or one that is
+     group-writable is refused outright, since those are the only three
+     shapes a stage could have left in its place now that the directory
+     itself denies it a fourth (requirement 45e). It carries no origin
+     clause, same as the Claude user-level file above, and
+     `handle_stage_failure` reads its refusal exactly as it reads that one.
 
 5. <a id="impl-5"></a>If the work order is `{"selected": false}`, log `none-selected` with the
    Co-Ordinator's reason **and the fingerprint computed in requirement 3b**

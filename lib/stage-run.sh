@@ -528,6 +528,46 @@ stage_user_settings_refusal() {
   return 1
 }
 
+# stage_grok_home_config_refusal
+# The Grok Build counterpart to stage_user_settings_refusal, for
+# $GROK_HOME/config.toml (defaulted the same way entrypoint.sh defaults it):
+# prints why a stage must not be launched because that file is not the
+# image's own seed, or prints nothing (returning 1) when it is absent or is
+# the image's own seed. Called only for the grok-build substrate (issue
+# #2351) — no other substrate has such a file.
+#
+# Unlike stage_user_settings_refusal, this never reads the file's content:
+# `[auth] auth_provider_command` names a command Grok Build executes to
+# obtain a token, so the whole of `[auth]` would have to be admitted by any
+# section allowlist, which is exactly the key this file exists to keep a
+# stage from reaching. Three structural tests take its place. A stage cannot
+# own an `agent`-owned 0644 file (entrypoint.sh seeds it that way and the
+# directory's own sticky bit, Dockerfile, keeps a stage from unlinking or
+# renaming it), so any replacement is necessarily stage-owned,
+# group-writable, or a symlink — the same three shapes
+# stage_user_settings_refusal's own quarantine, in entrypoint.sh, already
+# tests for the identical reason. A hardlink from an `agent`-owned file
+# elsewhere would pass the ownership test alone, but is not worth a fourth
+# test here: the linked file would itself have to already carry hostile
+# `[auth]` content, and /proc/sys/fs/protected_hardlinks blocks the general
+# case.
+stage_grok_home_config_refusal() {
+  local dir="${GROK_HOME:-$HOME/.grok-run}" file suspect
+  file="$dir/config.toml"
+  [[ -e "$file" || -L "$file" ]] || return 1
+  if [[ -L "$file" ]]; then
+    suspect="a symbolic link"
+  elif [[ "$(stat -c %u "$file" 2>/dev/null)" != "$(id -u)" ]]; then
+    suspect="not owned by $(id -un)"
+  elif [[ -n "$(find "$file" -perm -g+w 2>/dev/null)" ]]; then
+    suspect="group-writable"
+  else
+    return 1
+  fi
+  printf '%s is %s, which no stage may trust as the image'\''s own seed' "$file" "$suspect"
+  return 0
+}
+
 # stage_stream_file OUT_FILE
 # The progress stream that accompanies a stage's `.out`. Derived rather than
 # passed so that every caller — and every reader, in this repository and in
@@ -1240,6 +1280,14 @@ run_model_stage() {
     return 1
   fi
   if settings_refusal="$(stage_user_settings_refusal)"; then
+    : >"$stream_file"
+    : >"$out_file"
+    printf 'run_model_stage: the %s stage was not launched: %s (requirement 4k)\n' \
+      "$stage" "$settings_refusal" >"$out_file.stderr"
+    return 1
+  fi
+  if [[ "$substrate" == "grok-build" ]] \
+     && settings_refusal="$(stage_grok_home_config_refusal)"; then
     : >"$stream_file"
     : >"$out_file"
     printf 'run_model_stage: the %s stage was not launched: %s (requirement 4k)\n' \

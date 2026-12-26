@@ -187,6 +187,27 @@
      launch too, as a backstop for whatever reaches the volume anyway — and
      as the only one of these controls that holds within a container's own
      lifetime, since the directory around the file stays group-writable.
+   - **The Grok Build configuration** (`$GROK_HOME`) is group `stage`,
+     setgid *and* sticky, mode 3770 in the image (issue #2351), and
+     `deploy/docker/entrypoint.sh` brings a volume an older image created to
+     the same mode. Unlike the Claude configuration above, the sticky bit
+     alone keeps a stage from unlinking or renaming `config.toml` — the one
+     file here that is `agent`-owned rather than stage-owned by design — so
+     no reshaping of the rest of the directory is needed: a stage still
+     creates and removes its own sessions and prompt file there exactly as
+     before, since the sticky bit restricts only removing or renaming a file
+     a user does not own, never creating a new one. The entrypoint still
+     quarantines and reseeds `config.toml` the same way it does
+     `settings.json`, for a volume whose file predates the sticky bit, or
+     where a stage planted a symlink while the file was briefly absent — the
+     one shape the sticky bit does not stop, since `agent` (the directory's
+     own owner) may still rename or remove any file in it, which is exactly
+     what the quarantine itself does. `run_model_stage` (requirement 4k)
+     vets it before every `grok-build` stage launch too, the same backstop
+     role its Claude counterpart plays, and for the same reason: the
+     directory's sticky bit holds for the container's lifetime, but an
+     already-replaced file on an older volume needs a restart to reach this
+     entrypoint before either control takes effect.
 
    Outside the image there is no `stage` group and no sudoers rule, and
    `lib/stage-boundary.sh` degrades to what the Script did without them:

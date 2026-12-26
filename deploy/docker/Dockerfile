@@ -339,13 +339,25 @@ COPY --chown=agent:agent . /app
 # cannot write, and every service restart-loops on its first mkdir.
 #
 # The Claude and Grok Build configuration mount points are the two exceptions
-# to "owned by `agent`": both are group `stage`, setgid and 2770, because
-# their own CLIs only ever run as the stage user (deploy/docker/claude-shim.sh,
+# to "owned by `agent`": both are group `stage` and setgid, because their own
+# CLIs only ever run as the stage user (deploy/docker/claude-shim.sh,
 # deploy/docker/grok-shim.sh) while the entrypoint, as `agent`, still seeds
 # Claude's settings (and, on the Grok side, config.toml). A claude-config
 # volume created before this line existed is brought to the same shape by the
 # entrypoint; grok-config carries no such older-image lineage, since this is
 # the first image to mount it as a volume at all.
+#
+# `.grok-run` alone also carries the sticky bit (3770, issue #2351): once
+# #2139 put it on a volume that outlives the container, the stage user's
+# write permission on the directory was enough, on its own, to unlink the
+# `agent`-owned config.toml the entrypoint seeds and leave a replacement in
+# its place — persisting across every later start, since the entrypoint seeds
+# only when the file is absent. The sticky bit keeps a non-owner from
+# unlinking or renaming a file it does not own, while leaving the stage user
+# free to create and remove its own files there (its sessions, its prompt
+# file) exactly as before. `.claude` needs no such change: its own
+# user-level settings.json is already vetted per run (requirement 4k) with
+# no sticky bit alongside it, and changing that is a separate judgement.
 #
 # `state_dir`/`workspace_root` are read out of the `config.json` just copied
 # in above, rather than written here as literals: this installation's
@@ -385,7 +397,8 @@ RUN state_dir="$(jq -r '.state_dir' /app/config.json)" \
                 "$workspace_root" \
     && chown -R "$PUID:$PGID" /home/agent "$state_dir" "$workspace_root" \
     && chown "$PUID:$STAGE_GID" /home/agent/.claude /home/agent/.grok-run \
-    && chmod 2770 /home/agent/.claude /home/agent/.grok-run
+    && chmod 2770 /home/agent/.claude \
+    && chmod 3770 /home/agent/.grok-run
 
 # The `gh` transport shim (requirement 2.0e, agent-ops#1084): a symlink ahead
 # of apt's own /usr/bin/gh on PATH, so every `gh` call this image ever makes —

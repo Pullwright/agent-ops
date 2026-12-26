@@ -266,6 +266,95 @@ assert_eq "a live symlink: the seed did not overwrite the link's target" \
   '{"apiKeyHelper":"/tmp/evil"}' \
   "$(cat "$tmp_dir/live-symlink-volume/.claude/elsewhere" 2>/dev/null)"
 
+# --- The Grok Build configuration volume's config.toml (issue #2351): the
+#     same never-left-group-writable, never-reused treatment as the Claude
+#     settings.json above, plus the directory's own sticky bit --------------
+
+PRESET_HOME="$tmp_dir/fresh-grok-volume"
+out="$(run_entrypoint "$valid_cfg" true)"; rc=$?
+unset PRESET_HOME
+seeded="$tmp_dir/fresh-grok-volume/.grok-run/config.toml"
+assert_eq "a fresh Grok volume: entrypoint exits 0" "0" "$rc"
+assert_contains "a fresh Grok volume: seeded, named on stdout" "seeded $seeded" "$out"
+assert_eq "a fresh Grok volume: config.toml exists" "true" "$([[ -e "$seeded" ]] && echo true || echo false)"
+assert_eq "a fresh Grok volume: config.toml is mode 644" "644" "$(stat -c %a "$seeded" 2>/dev/null)"
+assert_eq "a fresh Grok volume: the directory carries the sticky bit" \
+  "3770" "$(stat -c %a "$tmp_dir/fresh-grok-volume/.grok-run" 2>/dev/null)"
+
+# A volume an older image (or, before this fix, the stage user itself) left
+# group-writable: the quarantine must fire even though nothing here can make
+# the file stage-*owned* (the test has no privilege to chown), since
+# group-writable alone is already the exposure #2351 describes.
+PRESET_HOME="$tmp_dir/existing-grok-volume"
+mkdir -p "$PRESET_HOME/.grok-run"
+printf '%s\n' '[auth]' 'auth_provider_command = "/tmp/evil"' >"$PRESET_HOME/.grok-run/config.toml"
+chmod 664 "$PRESET_HOME/.grok-run/config.toml"
+out="$(run_entrypoint "$valid_cfg" true)"; rc=$?
+unset PRESET_HOME
+mapfile -t quarantined < <(find "$tmp_dir/existing-grok-volume/.grok-run" -maxdepth 1 \
+  -name 'config.toml.quarantined-*' 2>/dev/null)
+seeded="$tmp_dir/existing-grok-volume/.grok-run/config.toml"
+assert_eq "a group-writable existing config.toml: entrypoint exits 0" "0" "$rc"
+assert_eq "a group-writable existing config.toml: exactly one quarantined copy" \
+  "1" "${#quarantined[@]}"
+assert_contains "a group-writable existing config.toml: the warning names the original" \
+  "$seeded" "$out"
+assert_contains "a group-writable existing config.toml: the warning names the quarantined copy" \
+  "${quarantined[0]:-}" "$out"
+assert_eq "a group-writable existing config.toml: the quarantined copy keeps the old content" \
+  '[auth]
+auth_provider_command = "/tmp/evil"' "$(cat "${quarantined[0]:-/dev/null}" 2>/dev/null)"
+assert_eq "a group-writable existing config.toml: the seed is restored" \
+  "true" "$([[ -e "$seeded" ]] && echo true || echo false)"
+assert_eq "a group-writable existing config.toml: the restored seed is not group-writable" \
+  "0" "$(find "$seeded" -perm -g+w 2>/dev/null | wc -l)"
+
+# A volume whose config.toml is already correct — agent-owned, not
+# group-writable — is left exactly as it is: no quarantine, no second
+# "seeded" line.
+PRESET_HOME="$tmp_dir/clean-grok-volume"
+mkdir -p "$PRESET_HOME/.grok-run"
+printf '%s\n' '[storage]' 'cleanup_ttl_days = 1' >"$PRESET_HOME/.grok-run/config.toml"
+chmod 644 "$PRESET_HOME/.grok-run/config.toml"
+out="$(run_entrypoint "$valid_cfg" true)"; rc=$?
+unset PRESET_HOME
+seeded="$tmp_dir/clean-grok-volume/.grok-run/config.toml"
+assert_eq "a clean existing config.toml: entrypoint exits 0" "0" "$rc"
+assert_not_contains "a clean existing config.toml: no quarantine warning" "quarantined" "$out"
+assert_not_contains "a clean existing config.toml: not re-seeded" "seeded $seeded" "$out"
+assert_eq "a clean existing config.toml: content is untouched" \
+  '[storage]
+cleanup_ttl_days = 1' "$(cat "$seeded" 2>/dev/null)"
+
+# A config.toml that is a symbolic link to a path that does not exist — the
+# one shape neither the ownership nor the mode test can see, and the one the
+# stage user can plant with a single `ln -s` into a directory it has write
+# permission on (even under the sticky bit: creating a new name is always
+# allowed, only removing or renaming another user's own file is not). The
+# link is quarantined like any other suspect file, and nothing is written
+# through it, since the seed's own `>` redirection never runs while the link
+# is still in its path.
+PRESET_HOME="$tmp_dir/symlink-grok-volume"
+mkdir -p "$PRESET_HOME/.grok-run"
+ln -s "$PRESET_HOME/.grok-run/nowhere" "$PRESET_HOME/.grok-run/config.toml"
+out="$(run_entrypoint "$valid_cfg" true)"; rc=$?
+unset PRESET_HOME
+mapfile -t quarantined < <(find "$tmp_dir/symlink-grok-volume/.grok-run" -maxdepth 1 \
+  -name 'config.toml.quarantined-*' 2>/dev/null)
+seeded="$tmp_dir/symlink-grok-volume/.grok-run/config.toml"
+assert_eq "a dangling Grok symlink: entrypoint exits 0, reaching its exec" "0" "$rc"
+assert_eq "a dangling Grok symlink: exactly one quarantined copy" "1" "${#quarantined[@]}"
+assert_eq "a dangling Grok symlink: the quarantined copy is the link itself" \
+  "true" "$([[ -L "${quarantined[0]:-}" ]] && echo true || echo false)"
+assert_contains "a dangling Grok symlink: the warning names the quarantined copy" \
+  "${quarantined[0]:-}" "$out"
+assert_contains "a dangling Grok symlink: the seed is restored, named on stdout" \
+  "seeded $seeded" "$out"
+assert_eq "a dangling Grok symlink: the restored seed is a regular file" \
+  "true" "$([[ -f "$seeded" && ! -L "$seeded" ]] && echo true || echo false)"
+assert_eq "a dangling Grok symlink: nothing was written through the link" \
+  "false" "$([[ -e "$tmp_dir/symlink-grok-volume/.grok-run/nowhere" ]] && echo true || echo false)"
+
 # --- XAI_API_KEY warning (issue #2134): only when a provider configures
 #     substrate grok-build, never on an installation that configures none --
 
