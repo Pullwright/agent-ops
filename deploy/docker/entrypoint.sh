@@ -220,14 +220,17 @@ fi
 # the adapter itself falls back to when `GROK_HOME_API` names nothing, so
 # the two never drift apart on where a forced `api` launch actually looks.
 #
-# Brought to the same shape the image gives `$GROK_HOME` itself — group
-# `stage`, group-writable, setgid (deploy/docker/Dockerfile's own
-# `chmod 2770`) — and not left to `mkdir`: Grok runs as the stage user
-# (deploy/docker/grok-shim.sh) and keeps its own sessions and logs inside
-# whichever home it is pointed at, so a forced `api` launch needs this
-# directory writable by *that* user, not merely by `agent`. A bare `mkdir`
-# under the 2770 parent inherits the group and the setgid bit but not the
-# group-write bit, which this script's own umask clears, leaving a directory
+# Group `stage`, group-writable, setgid — the shape `$GROK_HOME` carries
+# apart from the sticky bit, which the image gives `/home/agent/.grok-run`
+# alone (`chmod 3770`, issue #2351) and which this sibling does not get:
+# extending that bit, and `config.toml`'s own quarantine-and-reseed, to this
+# directory is issue #3224's scope, not this change's. Not left to `mkdir`
+# either: Grok runs as the stage user (deploy/docker/grok-shim.sh) and keeps
+# its own sessions and logs inside whichever home it is pointed at, so a
+# forced `api` launch needs this directory writable by *that* user, not
+# merely by `agent`. A bare `mkdir` under the setgid parent inherits the
+# group and the setgid bit but not the group-write bit, which this
+# script's own umask clears, leaving a directory
 # the stage user can read and traverse but never write. `require_writable`
 # below cannot catch that: it asks whether `agent`, which owns the directory,
 # can write it. Not fatal, same stance as the Claude configuration's own
