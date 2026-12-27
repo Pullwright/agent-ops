@@ -1013,11 +1013,12 @@ for i in 1 2 3 4 5 6 7 8; do
   assert_eq "both xai credentials present, no lanes configured: seed $i draws subscription, the lane grok's own CLI would use unaided" \
     "subscription" "$(stage_lane_draw xai grok-build "grok-both-seed-$i")"
 done
-# `enabled`/weight configuration still outranks a substrate's own unaided
-# default, the same as 6c does for Claude Code: closing subscription outright
-# falls through to api regardless of which lane grok itself would prefer.
-PROVIDER_LANES[xai]='{"api":{"weight":1,"enabled":null},"subscription":{"weight":0,"enabled":false}}'
-assert_eq "subscription enabled:false closes it outright, api drawn instead" \
+# An explicit `enabled` still outranks a substrate's own unaided default,
+# the same as 6c does for Claude Code: api drawn here even though grok's own
+# default (both credentials present, `enabled` unset) would otherwise prefer
+# subscription, because configuration says so explicitly for both lanes.
+PROVIDER_LANES[xai]='{"api":{"weight":1,"enabled":true},"subscription":{"weight":0,"enabled":false}}'
+assert_eq "explicit enabled overrides grok's own default: api drawn, subscription closed outright" \
   "api" "$(stage_lane_draw xai grok-build "grok-both-closed-seed")"
 unset 'PROVIDER_LANES[xai]'
 # `substrate_grok_build_lane_present subscription` is a file-existence check
