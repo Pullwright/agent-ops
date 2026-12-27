@@ -32,6 +32,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COORDINATOR_PHASE_LIB="$SCRIPT_DIR/lib/coordinator-phase.sh"
 CANDIDATE_SELECT="$SCRIPT_DIR/lib/candidate-select.sh"
 
+# compose_selected_candidate_text calls preflight_existing_branch_source
+# (agent-ops#2941) — sourced whole, the same way test/preflight.test.sh
+# already does, rather than lifted: the file sets no shell options and
+# executes nothing at source time (only the two variable assignments
+# `PREFLIGHT_EXISTING_BRANCH_SOURCES`/`PREFLIGHT_REVIEW_FEEDBACK_ITEM_RE`),
+# so sourcing it costs nothing and needs no stubbing of its other functions'
+# own dependencies (`work_gone_clearances`, `handoff_latest_positions`),
+# which this file never calls.
+# shellcheck source=lib/preflight.sh
+. "$SCRIPT_DIR/lib/preflight.sh"
+
 failures=0
 
 assert_eq() {
@@ -378,6 +389,65 @@ cand_mc_ord='{"repo":"o/r","default_branch":"main","pr_label":"autonomous-agent"
 out_mc_ord="$(compose_selected_candidate_text "$cand_mc_ord" "$repos_mc_ord" "$refinements")"
 assert_eq "an ordinary (non-takeover) merge-conflicts candidate keeps the rebase acceptance" \
   "Rebase the existing pull request onto its base and resolve the conflict." "$(jq -r '.acceptance' <<<"$out_mc_ord")"
+
+# --- compose_selected_candidate_text: agent-ops#2941 — a work order whose
+# --- own `branch` names a different, live pull request's head branch than
+# --- the one the selected candidate carries ---------------------------------
+#
+# This reproduces the real failure: the Co-Ordinator's claimed work order for
+# `pr-2929-review-5897593601` carried `"branch": "agent/2910"` — the live
+# head branch of a *different*, open pull request (#2913) — while PR #2929's
+# actual head was `agent/2923`. The Implementer caught it by hand; nothing in
+# the Script did, because `compose_selected_candidate_text` carried the
+# model's own `branch` field through unchanged, the same as every other
+# per-source field. Below, `cand_*_wrong` stands in for that model-authored
+# candidate: same `ref`/`item` as the matching entry above, but a `branch`
+# naming some other PR's head — and the fix must use the gathered entry's own
+# `branch` (`$pr.headRefName`, set by every one of these six gatherers)
+# regardless, exactly as the entry's `title`/`context`/`acceptance` already
+# are.
+#
+# One case per `PREFLIGHT_EXISTING_BRANCH_SOURCES` entry (lib/preflight.sh) —
+# the full set compose_selected_candidate_text must correct the branch for,
+# not just the one source #2929 happened to surface it on.
+
+for src in review-feedback landing-refusals merge-conflicts; do
+  case "$src" in
+    review-feedback) repos="$repos_rf"; cand="$cand_rf"; correct_branch="agent/57" ;;
+    landing-refusals) repos="$repos_lr"; cand="$cand_lr"; correct_branch="agent/td26082401" ;;
+    merge-conflicts) repos="$repos_mc_ord"; cand="$cand_mc_ord"; correct_branch="agent/57" ;;
+  esac
+  cand_wrong="$(jq -c '.branch = "agent/2910"' <<<"$cand")"
+  out_wrong="$(compose_selected_candidate_text "$cand_wrong" "$repos" "$refinements")"
+  assert_eq "agent-ops#2941: $src uses the selected candidate's own branch, never a mismatched work-order branch" \
+    "$correct_branch" "$(jq -r '.branch' <<<"$out_wrong")"
+done
+
+repos_dq='[{"slug":"o/r","dequeued":[{"ref":"pr-70-dequeued-abc","title":"pr-70-dequeued-abc","body":"The PR'"'"'s own description.","branch":"agent/70","pr_url":"https://github.com/o/r/pull/70","pr_number":70}]}]'
+cand_dq_wrong='{"repo":"o/r","default_branch":"main","pr_label":"autonomous-agent","source":"dequeued","item":"pr-70-dequeued-abc","model":"claude-sonnet-5","model_reason":"stub","branch":"agent/2910","pr_url":"https://github.com/o/r/pull/70","pr_number":70}'
+out_dq_wrong="$(compose_selected_candidate_text "$cand_dq_wrong" "$repos_dq" "$refinements")"
+assert_eq "agent-ops#2941: dequeued uses the selected candidate's own branch, never a mismatched work-order branch" \
+  "agent/70" "$(jq -r '.branch' <<<"$out_dq_wrong")"
+
+repos_rh='[{"slug":"o/r","red_heads":[{"ref":"pr-71-redhead-abc","title":"pr-71-redhead-abc","body":"The PR'"'"'s own description.","branch":"agent/71","pr_url":"https://github.com/o/r/pull/71","pr_number":71}]}]'
+cand_rh_wrong='{"repo":"o/r","default_branch":"main","pr_label":"autonomous-agent","source":"red-heads","item":"pr-71-redhead-abc","model":"claude-sonnet-5","model_reason":"stub","branch":"agent/2910","pr_url":"https://github.com/o/r/pull/71","pr_number":71}'
+out_rh_wrong="$(compose_selected_candidate_text "$cand_rh_wrong" "$repos_rh" "$refinements")"
+assert_eq "agent-ops#2941: red-heads uses the selected candidate's own branch, never a mismatched work-order branch" \
+  "agent/71" "$(jq -r '.branch' <<<"$out_rh_wrong")"
+
+repos_ad='[{"slug":"o/r","abandoned_drafts":[{"ref":"pr-72-abandoned-abc","title":"pr-72-abandoned-abc","body":"The PR'"'"'s own description.","branch":"agent/72","pr_url":"https://github.com/o/r/pull/72","pr_number":72}]}]'
+cand_ad_wrong='{"repo":"o/r","default_branch":"main","pr_label":"autonomous-agent","source":"abandoned-drafts","item":"pr-72-abandoned-abc","model":"claude-sonnet-5","model_reason":"stub","branch":"agent/2910","pr_url":"https://github.com/o/r/pull/72","pr_number":72}'
+out_ad_wrong="$(compose_selected_candidate_text "$cand_ad_wrong" "$repos_ad" "$refinements")"
+assert_eq "agent-ops#2941: abandoned-drafts uses the selected candidate's own branch, never a mismatched work-order branch" \
+  "agent/72" "$(jq -r '.branch' <<<"$out_ad_wrong")"
+
+# A source the Script still derives itself live (never band-pre-fetched, and
+# outside PREFLIGHT_EXISTING_BRANCH_SOURCES) must not be touched by this
+# fix — there is no entry to correct it from, and none is owed one.
+cand_pr_wrong='{"repo":"o/r","item":"R-01","source":"project-review","context":"model wrote this","acceptance":"model wrote this too","branch":"agent/2910"}'
+rc_pr=0
+compose_selected_candidate_text "$cand_pr_wrong" '[]' "$refinements" >/dev/null || rc_pr=$?
+assert_eq "…a self-derived source (project-review) still no-ops, branch and all" "2" "$rc_pr"
 
 # --- The claim loop wires this in before requirement 17f, and folds a ------
 # --- compose failure into the existing "untraceable" cause ------------------
