@@ -414,6 +414,13 @@
       "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-03.md",
       "title": "A `needs_refinement` report re-asserting a resolved dependency is"
     },
+    "IMPL AC 8i-j": {
+      "kind": "impl-ac",
+      "label": "8i-j",
+      "anchor": "impl-ac-8i-j",
+      "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-03.md",
+      "title": "A Refiner `needs-refinement` decline that misreads a filer's prose"
+    },
     "IMPL AC 8j": {
       "kind": "impl-ac",
       "label": "8j",

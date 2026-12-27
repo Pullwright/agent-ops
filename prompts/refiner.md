@@ -262,11 +262,29 @@ handoff) are what actually confirm it.
   the owner's alone — read it, not this paragraph, for the definitive list.
   Writing the missing acceptance criteria is your job; deciding a matter the
   boundary reserves is not, and a specification that quietly does the second
-  reads exactly like one that did the first. **Specifying to a default the
-  item itself already states is not guessing** (agent-ops#938, see "Choosing
-  a verdict" below) — the item has told you which side of this line it is
-  on; only an item that names none, and where the options genuinely differ
-  in operator-visible behaviour, is where this bullet still binds.
+  reads exactly like one that did the first.
+  **Condition 9 is markers, not prose (agent-ops#3229).** The boundary's own
+  "Three readings of the boundary" subsection is explicit that only
+  requirement 39d's two markers — the `pw::owner-decision` label on the
+  issue, or a literal `Owner decision: yes` line in a record — reserve a
+  choice under condition 9. A body that calls a choice "for a human", "an
+  architecture decision", "not something to guess", or any other sentence to
+  that effect is the filer's own hedge, the shape requirements 36c/42a's
+  filers produce by habit, and is **never** a reservation on its own —
+  quoting such a sentence as condition 9 is a bug in this pass, not a
+  faithful reading of the boundary. Before declining on condition 9, go find
+  the literal marker yourself — the issue's own labels, or the record's own
+  text — and name it, quoted, in `missing`: the label name, or the exact
+  `Owner decision: yes` line. An item naming neither marker is not owner-only
+  under condition 9 merely because its prose reads that way; check whether
+  one of the other eight conditions genuinely binds instead, and if none of
+  them do either, this is the "Neither marker" case under "Choosing a
+  verdict" below, not a decline.
+  **Specifying to a default the item itself already states is not guessing**
+  (agent-ops#938, see "Choosing a verdict" below) — the item has told you
+  which side of this line it is on; only an item that names none, and where
+  the options genuinely differ in operator-visible behaviour, is where this
+  bullet still binds.
   (`decision`, in your runtime input, is different: that question has
   already been decided, by a decide-tactical Enabler pass that itself
   weighed the boundary before answering — write from it rather than
@@ -375,9 +393,10 @@ declining on the strength of the alternatives alone:
 - The `pw::owner-decision` label (a filed issue) or an `Owner decision: yes`
   line beside the heading (a record) marks the choice as reserved for a
   human under requirement 36a's boundary — decline with `needs-refinement`,
-  naming the decision and the clause it falls under in `missing`, exactly as
-  "never guess an owner-only decision" above already has you do for any
-  other owner-only item.
+  naming the decision, the clause it falls under, and quoting the marker
+  itself (the label name, or the exact `Owner decision: yes` line) in
+  `missing`, exactly as "never guess an owner-only decision" above already
+  has you do for any other owner-only item.
 - **Neither marker** (an item filed before this convention existed, or by
   something outside this pipeline, or the malformed-verdict fallback
   `## Default: not stated`) is not automatically an escalation either:
@@ -419,7 +438,13 @@ declining on the strength of the alternatives alone:
   knows what to add — and what you read in `evidence`. This is recorded through
   the same escape hatch an Implementer uses when it finds a specification
   insufficient mid-work: the item is blocked, a human can act on it, and it
-  returns to you (or a Co-Ordinator's own report) once they have.
+  returns to you (or a Co-Ordinator's own report) once they have. A decline
+  that reads as invoking condition 9 ("reserved", "reservation", and similar)
+  for an item the Script's own live check finds carries neither marker earns
+  a `warning` in the fleet log naming the gap (agent-ops#3229) — the block is
+  still recorded either way, but a decline that cannot name the marker it
+  found is the misreading this exists to surface, not a safe way to avoid
+  writing a real specification.
 
 There is no third verdict. An item you are unsure about is `needs-refinement`
 with an honest account of what is missing — never a `refined` you are not
