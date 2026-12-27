@@ -1162,17 +1162,21 @@ CANDIDATE_TEMPLATE_JQ='
 #
 # Exit 0: prints the candidate with `context`/`acceptance`/`title` replaced
 # (every other field — `repo`, `default_branch`, `pr_label`, `source`,
-# `item`, `model`, `model_reason`, and any per-source `branch`/`pr_url`/
-# `pr_number`/`base`/`takeover` — is carried over unchanged). Exit 1: the
-# entry could not be found in `ordered_repos_json`, or the live fetch failed
-# — a fail-closed compose failure the caller must treat as a hard skip, never
-# a fallback to the trimmed band entry (requirement 17f's own "untraceable"
-# cause already names exactly this: a construction-time check refusing to
-# hand a candidate on, no peer involved). Exit 2: `source` is one of the
-# three self-derived sources above — not a fault, just "nothing to compose
-# here."
+# `item`, `model`, `model_reason`, and any per-source `pr_url`/`pr_number`/
+# `base`/`takeover` — is carried over unchanged). `branch` is the one
+# exception: for a `preflight_existing_branch_source` source (agent-ops#2941)
+# it is overwritten from the entry's own value too, never left as whatever
+# the Co-Ordinator's model echoed back — see the assignment below for why.
+# Exit 1: the entry could not be found in `ordered_repos_json`, or the live
+# fetch failed — a fail-closed compose failure the caller must treat as a
+# hard skip, never a fallback to the trimmed band entry (requirement 17f's
+# own "untraceable" cause already names exactly this: a construction-time
+# check refusing to hand a candidate on, no peer involved). Exit 2: `source`
+# is one of the three self-derived sources above — not a fault, just
+# "nothing to compose here."
 compose_selected_candidate_text() {  # <cand-json> <ordered-repos-json> <refinements-json>
-  local cand="$1" repos="$2" refinements="${3:-{\}}" repo source item entry live composed out repaired
+  local cand="$1" repos="$2" refinements="${3:-{\}}"
+  local repo source item entry live composed out repaired entry_branch
   repo="$(jq -r '.repo // ""' <<<"$cand" 2>/dev/null || true)"
   source="$(jq -r '.source // ""' <<<"$cand" 2>/dev/null || true)"
   item="$(jq -r '.item // ""' <<<"$cand" 2>/dev/null || true)"
@@ -1196,6 +1200,23 @@ compose_selected_candidate_text() {  # <cand-json> <ordered-repos-json> <refinem
 
   composed="$(jq -ce --arg source "$source" --arg item "$item" "$CANDIDATE_TEMPLATE_JQ" <<<"$entry" 2>/dev/null)" \
     || return 1
+  # agent-ops#2941: for the six `preflight_existing_branch_source` sources,
+  # the branch to work on already exists and is never the Co-Ordinator's (or
+  # its model's) to choose — the gathered entry's own `branch` (every
+  # gatherer for these sources sets it from `$pr.headRefName`) is the one
+  # correct value. A work order observed in the wild named a different, live
+  # pull request's head branch here instead, trusted unchecked all the way
+  # down to the push — so it is re-asserted from the entry, overwriting
+  # whatever the model's own candidate JSON carried, rather than merely
+  # carried over like every other field above. A missing/empty entry branch
+  # (should not happen for these sources, but fail safe rather than discard a
+  # branch the model did supply) leaves `composed` untouched.
+  if preflight_existing_branch_source "$source"; then
+    entry_branch="$(jq -r '.branch // ""' <<<"$entry" 2>/dev/null)" || entry_branch=""
+    if [[ -n "$entry_branch" ]]; then
+      composed="$(jq -c --arg b "$entry_branch" '. + {branch: $b}' <<<"$composed" 2>/dev/null)" || return 1
+    fi
+  fi
   out="$(jq -c --argjson c "$composed" '. + $c' <<<"$cand" 2>/dev/null)" || return 1
   repaired="$(refinement_traceability_repair "$out" "$refinements" 2>/dev/null)"
   [[ -n "$repaired" ]] && out="$repaired"

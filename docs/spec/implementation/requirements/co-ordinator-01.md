@@ -840,6 +840,19 @@
       the trimming this requirement exists to close, and unifying the two
       paths costs nothing extra for the other eight sources, whose template
       output is identical either way.
+    - **For a `preflight_existing_branch_source` source, `branch` is also
+      composed, not carried over (agent-ops#2941).** `review-feedback`,
+      `merge-conflicts`, `dequeued`, `red-heads`, `landing-refusals` and
+      `abandoned-drafts` (`lib/preflight.sh`'s
+      `PREFLIGHT_EXISTING_BRANCH_SOURCES`) name a branch and pull request
+      that already exist, and the gatherer's own entry sets `branch` from
+      the pull request's `headRefName` — never from the Co-Ordinator. This
+      step overwrites `branch` from that entry for these six sources, the
+      same as `context`/`acceptance`/`title`, rather than carrying it over
+      from the work order the way `pr_url`/`pr_number`/`base`/`takeover`
+      still are. A claimed work order was observed naming a different, live
+      pull request's head branch instead of its own — unchecked by every
+      downstream reader of `branch` until an Implementer happened to notice.
 17a. <a id="impl-17a"></a>**The claim.** The Script — never the model — takes an atomic per-item
     claim before the Implementer starts, walking the ranked candidates in
     order and handing the first successful claim onward (`lib/claim.sh`).
