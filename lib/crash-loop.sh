@@ -34,7 +34,12 @@
 # event's own `cycle` field (every event carries one via `log_event`), never
 # on `stage` alone, copying the precedent `lib/stage-health.sh`'s
 # `stage_health_verdicts` already set for the identical problem
-# (TD-PPagop-26082504). An event with no `cycle` at all — history that
+# (TD-PPagop-26082504) — and it runs *within* each repository's own group
+# (below), so the effective key is (repo, cycle): one cycle runs one
+# Co-Ordinator engagement per configured repository and may run more than one
+# Approver round, all under that single cycle id, and a failing engagement
+# must not cancel a sibling engagement's own success in another repository.
+# An event with no `cycle` at all — history that
 # predates the field, or any caller that cannot supply one — cannot be
 # joined either way, so its `stage-end` still resets the run exactly as
 # before: this join can only *stop* a reset from firing, never cause one to
@@ -80,10 +85,12 @@
 # independently shows THRESHOLD or more consecutive same-detail STAGE
 # failures with no intervening same-repository STAGE success; print
 # nothing when no group reaches THRESHOLD. A "success" that would reset the
-# run excludes a `stage-end exit_code: 0` whose own `cycle` also carries an
-# `attempt-failed` with `stage_failure: true` for this STAGE (issue #3179):
-# that cycle's attempt failed regardless of what its `stage-end` exited, so
-# it counts toward the run like any other failure instead of ending it.
+# run excludes a `stage-end exit_code: 0` whose own `cycle` *and repository*
+# also carry an `attempt-failed` with `stage_failure: true` for this STAGE
+# (issue #3179): that engagement's attempt failed regardless of what its
+# `stage-end` exited, so it counts toward the run like any other failure
+# instead of ending it — while a sibling engagement of the same cycle in
+# another repository keeps its own success.
 # `repo` is present iff the group's
 # own events carried one — the repo-less fallback group's object omits it,
 # exactly as every verdict object did before repositories were grouped, so a
@@ -150,22 +157,7 @@ crash_loop_verdict() {
           (.event == "attempt-failed" and (.stage // "") == $stage)
           or ((.event == "stage-end") and ((.stage // "") == $stage)
               and ((.exit_code // 1) == 0))
-        ) ] as $raw
-    # The set of cycles whose own attempt at this stage failed despite a
-    # `stage-end exit_code: 0` (issue #3179) — the join
-    # `stage_health_verdicts` in lib/stage-health.sh already uses for the
-    # identical problem (TD-PPagop-26082504). Computed once, up front, over
-    # every candidate event regardless of `repo`, since the join key is
-    # `cycle`, never `repo`.
-    | ( [ $raw[] | select(.event == "attempt-failed" and .stage_failure == true)
-          | (.cycle // "") | select(. != "") ] ) as $failed_cycles
-    # Drop exactly the `stage-end` events tainted by that join — a `stage-end`
-    # with no `cycle` at all can never be joined, so it is never dropped here
-    # and still resets the run exactly as before this filter existed.
-    | ( $raw | map(select(
-          .event != "stage-end"
-          or (((.cycle // "") as $c | $c == "" or ($failed_cycles | index($c)) == null))
-        )) )
+        ) ]
     # group_by sorts by key with a stable sort, so each group keeps the same
     # relative (time) order fleet_logs produced for that subsequence — the
     # property the reduction below depends on. Grouping by .repo // "" folds
@@ -175,11 +167,38 @@ crash_loop_verdict() {
     | group_by(.repo // "")
     | map(
         (.[0].repo // "") as $repo
+        # The cycles in *this group* whose own attempt at this stage failed
+        # despite a `stage-end exit_code: 0` (issue #3179) — the join
+        # `stage_health_verdicts` in lib/stage-health.sh already uses for the
+        # identical problem (TD-PPagop-26082504).
+        #
+        # Computed inside the group, after `group_by(.repo // "")`, never once
+        # up front over the whole stream: one cycle runs one Co-Ordinator
+        # engagement per configured repository (issue #587) and can run more
+        # than one Approver round, and every one of them carries that single
+        # cycle id. A taint set gathered across repositories would therefore
+        # let a failing engagement in one repository swallow the genuine
+        # success a sibling engagement of the same cycle recorded in another
+        # repository, which is exactly the independence requirement 2.7 keeps
+        # by grouping on `repo`. Scoped here, the effective join key is
+        # (repo, cycle), and every repository group stays as independent as
+        # it was before this join existed.
+        | ( [ .[] | select(.event == "attempt-failed" and .stage_failure == true)
+              | (.cycle // "") | select(. != "") ] ) as $failed_cycles
+        # Drop exactly the `stage-end` events tainted by that join — a
+        # `stage-end` with no `cycle` at all can never be joined, so it is
+        # never dropped here and still resets the run exactly as before this
+        # filter existed.
+        | map(select(
+            .event != "stage-end"
+            or ((.cycle // "") as $c | $c == "" or ($failed_cycles | index($c)) == null)
+          ))
         # A success resets the run for this group. The "stage-end 0 then
         # attempt-failed: unparseable" sequence no longer resets-then-counts-
-        # one: the `stage-end` above was already dropped when the same
-        # cycle attempt-failed carried `stage_failure: true`, so the failure
-        # simply continues (or starts) the run like any other.
+        # one: the `stage-end` above was already dropped when the matching
+        # attempt-failed for that same cycle and repository carried
+        # `stage_failure: true`, so the failure simply continues (or starts)
+        # the run like any other.
         | reduce .[] as $e (
             {detail: "", count: 0, first_ts: null, last_ts: null, nodes: [],
              all_transient: true, last_api_message: ""};

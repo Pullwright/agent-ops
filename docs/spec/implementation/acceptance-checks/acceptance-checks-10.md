@@ -311,14 +311,18 @@
    anywhere in the run resets the count; a detail change restarts the count
    at one; item-stage failures and other nodes' noise never contribute; a
    threshold of 0 is the off switch. A `stage-end` exit 0 whose own `cycle`
-   also carries an `attempt-failed` for this stage with `stage_failure: true`
+   and repository also carry an `attempt-failed` for this stage with
+   `stage_failure: true`
    is not treated as that resetting success (issue #3179): threshold-many
    rounds each shaped "`stage-end` 0, then that same cycle's own
    `attempt-failed`" — the shape an empty or unparseable final message
    leaves — now reach the verdict just as threshold-many bare
    `attempt-failed`s do, for both the Co-Ordinator and the Approver class
    below; a `stage-end` exit 0 with no matching same-cycle `stage_failure:
-   true` `attempt-failed` — a genuine success — still resets the count; an
+   true` `attempt-failed` — a genuine success — still resets the count; the
+   join runs inside each repository's own group, so one repository's tainted
+   cycle leaves another repository's genuine success in that same cycle
+   resetting its own run exactly as it always did; an
    event with no `cycle` at all still resets on any exit-0 `stage-end`,
    exactly as before this join existed. `crash_loop_verdict` takes STAGE as
    a second, optional

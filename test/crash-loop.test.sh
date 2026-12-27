@@ -379,19 +379,56 @@ assert_eq "the same join covers the empty-final-message detail too" \
   '{"stage":"approver","detail":"approver returned an empty final message","count":4,"first_ts":"2026-12-19T02:00:00Z","last_ts":"2026-12-19T02:45:00Z","nodes":["n1"],"escalate":true}' \
   "$(crash_loop_verdict 4 approver <<<"$four_approver_empty_rounds")"
 
+# `unparseable final message` verbatim: that is the detail
+# `run_coordinator_stage_attempt` (lib/stage-attempt.sh) actually logs on this
+# path, alongside `stage_failure: true`, immediately after its own
+# `stage-end exit_code: 0`.
 four_coordinator_rounds="$(
-  round_at 2026-12-19T03:00:00Z n1 r1 coordinator 'coordinator returned an unparseable final message'
-  round_at 2026-12-19T03:15:00Z n1 r2 coordinator 'coordinator returned an unparseable final message'
-  round_at 2026-12-19T03:30:00Z n1 r3 coordinator 'coordinator returned an unparseable final message'
-  round_at 2026-12-19T03:45:00Z n1 r4 coordinator 'coordinator returned an unparseable final message')"
+  round_at 2026-12-19T03:00:00Z n1 r1 coordinator 'unparseable final message'
+  round_at 2026-12-19T03:15:00Z n1 r2 coordinator 'unparseable final message'
+  round_at 2026-12-19T03:30:00Z n1 r3 coordinator 'unparseable final message'
+  round_at 2026-12-19T03:45:00Z n1 r4 coordinator 'unparseable final message')"
 assert_eq "IMPL AC 5a's own documented Co-Ordinator class now also reaches threshold" \
-  '{"stage":"coordinator","detail":"coordinator returned an unparseable final message","count":4,"first_ts":"2026-12-19T03:00:00Z","last_ts":"2026-12-19T03:45:00Z","nodes":["n1"],"escalate":true}' \
+  '{"stage":"coordinator","detail":"unparseable final message","count":4,"first_ts":"2026-12-19T03:00:00Z","last_ts":"2026-12-19T03:45:00Z","nodes":["n1"],"escalate":true}' \
   "$(crash_loop_verdict 4 <<<"$four_coordinator_rounds")"
 
 assert_eq "a genuine same-cycle success (no matching stage_failure attempt-failed) still resets the run" \
   "" "$(crash_loop_verdict 2 approver <<<"$(round_at 2026-12-19T04:00:00Z n1 r1 approver 'approver returned an unparseable final message'
     genuine_success_at 2026-12-19T04:10:00Z n1 r2 approver
     round_at 2026-12-19T04:20:00Z n1 r3 approver 'approver returned an unparseable final message')")"
+
+# The join is scoped to each repository's own group, so its key is effectively
+# (repo, cycle) rather than cycle alone. This matters because one cycle runs
+# one Co-Ordinator engagement per configured repository (issue #587) and may
+# run more than one Approver round, and every one of them carries that single
+# cycle id: a cycle-only taint set would let repo A's failing engagement
+# swallow repo B's genuine success in the same cycle, manufacturing a verdict
+# for a repository that is working — the exact independence requirement 2.7
+# keeps by grouping on `repo` (agent-ops#1630).
+round_repo_at() {  # round_repo_at TS NODE CYCLE REPO STAGE DETAIL
+  jq -nc --arg ts "$1" --arg node "$2" --arg cycle "$3" --arg repo "$4" --arg stage "$5" \
+    '{ts: $ts, node: $node, cycle: $cycle, repo: $repo, event: "stage-end", stage: $stage, exit_code: 0}'
+  jq -nc --arg ts "$1" --arg node "$2" --arg cycle "$3" --arg repo "$4" --arg stage "$5" --arg d "$6" \
+    '{ts: $ts, node: $node, cycle: $cycle, repo: $repo, event: "attempt-failed", stage: $stage, detail: $d, stage_failure: true}'
+}
+genuine_success_repo_at() {  # genuine_success_repo_at TS NODE CYCLE REPO STAGE
+  jq -nc --arg ts "$1" --arg node "$2" --arg cycle "$3" --arg repo "$4" --arg stage "$5" \
+    '{ts: $ts, node: $node, cycle: $cycle, repo: $repo, event: "stage-end", stage: $stage, exit_code: 0}'
+}
+# c2 carries both repo a's tainted engagement and repo b's genuine success.
+assert_eq "one repo's tainted cycle does not swallow another repo's success in that same cycle" \
+  "" "$(crash_loop_verdict 2 <<<"$(
+    round_repo_at 2026-12-19T05:00:00Z n1 c1 org/b coordinator 'unparseable final message'
+    round_repo_at 2026-12-19T05:10:00Z n1 c2 org/a coordinator 'unparseable final message'
+    genuine_success_repo_at 2026-12-19T05:11:00Z n1 c2 org/b coordinator
+    round_repo_at 2026-12-19T05:20:00Z n1 c3 org/b coordinator 'unparseable final message')" \
+    | jq -c 'select(.repo == "org/b")')"
+assert_eq "…while the repo that actually failed in those cycles still reaches threshold" \
+  '{"stage":"coordinator","detail":"unparseable final message","count":2,"first_ts":"2026-12-19T06:00:00Z","last_ts":"2026-12-19T06:20:00Z","nodes":["n1"],"escalate":true,"repo":"org/a"}' \
+  "$(crash_loop_verdict 2 <<<"$(
+    round_repo_at 2026-12-19T06:00:00Z n1 c1 org/a coordinator 'unparseable final message'
+    genuine_success_repo_at 2026-12-19T06:10:00Z n1 c1 org/b coordinator
+    round_repo_at 2026-12-19T06:20:00Z n1 c2 org/a coordinator 'unparseable final message')")"
 
 # --- crash_loop_reverify: per-repository matching (agent-ops#1630) ---------------
 #
