@@ -249,6 +249,8 @@ scratch_enter agent-cycle || exit 1
 . "$SCRIPT_DIR/lib/crash-loop.sh"
 # shellcheck source=lib/token-expiry.sh
 . "$SCRIPT_DIR/lib/token-expiry.sh"
+# shellcheck source=lib/subscription-login-expiry.sh
+. "$SCRIPT_DIR/lib/subscription-login-expiry.sh"
 # shellcheck source=lib/stage-health.sh
 . "$SCRIPT_DIR/lib/stage-health.sh"
 # shellcheck source=lib/workspace.sh
@@ -2635,6 +2637,61 @@ if [[ "$token_expiry_days" =~ ^[0-9]+$ ]] && [[ -n "$token_expiry_expires_at" ]]
     else
       log_event "warning" "$(jq -nc \
         --arg d "this node's GitHub PAT expires in ${token_expiry_days}d but the escalation issue could not be filed — will retry next cycle" \
+        '{detail: $d}')"
+    fi
+  fi
+fi
+
+# 1d. Subscription-login-expiry escalation (agent-ops#2943). A Claude
+# subscription login lasts about four weeks from the sign-in that created
+# it, whether the node is used or not; on 2026-11-13/14 that deadline arrived
+# unread on both VM nodes and the fleet lost every model stage for hours
+# before an image roll happened to restart each container and its credential
+# preflight re-probed. This is the warning before that lapse, the
+# subscription-login analogue of 1c's own PAT-expiry warning above, and the
+# same split: `scripts/doctor.sh`'s own hourly `--unattended` pass reads the
+# deadline (lib/subscription-login-expiry.sh) into
+# `.doctor-status.json`'s `subscription_login_expiry` field — crossing the
+# stage-user boundary itself, never a GitHub or model call — and this reads
+# that file back, no credential access of its own.
+#
+# Deduplicated on the expiry timestamp itself
+# (`subscription_login_expiry_escalated_for`), not on whether an open issue
+# currently exists, for the same reason 1c's own dedup is: a human closing
+# the issue without signing in again must not reopen the gate every cycle —
+# it reopens only once the login is actually renewed, which is exactly when
+# `expires_at` changes. Before the stand-down checks, like 1b and 1c, so a
+# fleet that is also standing down still raises the alarm; the cycle then
+# proceeds normally regardless, since a login that has not yet expired
+# blocks nothing this cycle needs.
+subscription_login_days="$(jq -r '.subscription_login_expiry.days_remaining // empty' <<<"$doctor_status_json" 2>/dev/null || true)"
+subscription_login_expires_at="$(jq -r '.subscription_login_expiry.expires_at // empty' <<<"$doctor_status_json" 2>/dev/null || true)"
+if [[ "$subscription_login_days" =~ ^[0-9]+$ ]] && [[ -n "$subscription_login_expires_at" ]] \
+    && (( subscription_login_days < SUBSCRIPTION_LOGIN_WARN_DAYS )); then
+  if ! (( DRY_RUN )) && [[ -n "$crash_loop_repo" && -n "$enabler_assignee" ]] \
+      && ! subscription_login_expiry_escalated_for "$node_name" "$subscription_login_expires_at" < "$union_log"; then
+    subscription_login_body="$cycle_dir/subscription-login-expiry-issue.md"
+    # shellcheck disable=SC2016  # the backticks are the issue body's Markdown, not expansions
+    {
+      printf '## This node'"'"'s Claude subscription login is expiring soon\n\n'
+      printf -- '- node: `%s`\n- expires: `%s`\n- days remaining: **%s**\n\n' \
+        "$node_name" "$subscription_login_expires_at" "$subscription_login_days"
+      printf 'A subscription login lasts about four weeks from the sign-in that created it, whether this node runs cycles or not. Sign in again before it expires: `docker compose exec scheduler claude` — no restart needed, and no further action once that completes.\n\n'
+      printf -- '---\nItem: `subscription-login-expiry:%s:%s` · raised by the Script · node `%s`\n' \
+        "$node_name" "$subscription_login_expires_at" "$node_name"
+    } > "$subscription_login_body"
+    if subscription_login_created="$(create_escalation_issue "$crash_loop_repo" \
+         "subscription-login-expiry:$node_name:$subscription_login_expires_at" \
+         "$enabler_escalation_label" \
+         "Claude subscription login on node $node_name expires in ${subscription_login_days}d ($subscription_login_expires_at)" \
+         "$subscription_login_body")" && [[ -n "$subscription_login_created" ]]; then
+      log_event "subscription-login-expiry-escalated" "$(jq -nc \
+        --arg e "$subscription_login_expires_at" --argjson d "$subscription_login_days" \
+        --argjson n "${subscription_login_created%%$'\t'*}" --arg u "${subscription_login_created#*$'\t'}" \
+        '{expires_at: $e, days_remaining: $d, issue_number: $n, issue_url: $u}')"
+    else
+      log_event "warning" "$(jq -nc \
+        --arg d "this node's Claude subscription login expires in ${subscription_login_days}d but the escalation issue could not be filed — will retry next cycle" \
         '{detail: $d}')"
     fi
   fi

@@ -466,6 +466,35 @@
    block falls through and the cycle proceeds — unlike requirement 2.0b's,
    this check never stands the cycle down, because a token that has not yet
    expired blocks nothing the cycle needs.
+5c. <a id="impl-ac-5c"></a>**A Claude subscription login's own deadline is read, recorded, and
+   escalated once per login (requirement 2.7b).**
+   `test/subscription-login-expiry.test.sh` passes:
+   `subscription_login_expiry_parse` reads both the epoch-millisecond and the
+   ISO-8601 shape the raw field may carry into the same ISO-8601 UTC instant
+   and a day count that floors toward zero, on the identical terms
+   `token_expiry_parse` already proves for 5b; `subscription_login_expiry_
+   escalated_for` matches on the exact node *and* `expires_at`, so a renewed
+   login (a new deadline) escalates again despite the repeated event name, and
+   another node's identical deadline never cross-matches; and
+   `subscription_login_expiry_read` — against a real `.credentials.json`
+   fixture carrying live-shaped `accessToken`/`refreshToken` values alongside
+   the one field it reads — never lets either secret substring reach this
+   process's own output, and reads an absent file or one missing the field as
+   nothing, never a fabricated deadline.
+   `test/subscription-login-expiry-wiring.test.sh` passes against the block
+   lifted verbatim out of `agent-cycle.sh`: a recorded
+   `subscription_login_expiry` under `SUBSCRIPTION_LOGIN_WARN_DAYS` files
+   exactly one issue, through `create_escalation_issue` in `crash_loop_repo`
+   under `enabler_escalation_label` and keyed
+   `subscription-login-expiry:<node>:<expires_at>`, whose body states that no
+   restart is needed, and logs one `subscription-login-expiry-escalated`
+   event naming that deadline; a second cycle over the same deadline files
+   nothing and logs nothing further; a renewed login files again; and a
+   login at or above the threshold, a `subscription_login_expiry` of `null`,
+   and a missing `.doctor-status.json` each file nothing. Every one of those
+   cases falls through and the cycle proceeds — this check never stands the
+   cycle down, because a login that has not yet expired blocks nothing the
+   cycle needs.
 6a. <a id="impl-ac-6a"></a>**The switch stops both pipelines and lets go by itself.**
    `--disable 'testing'` then a plain invocation of *both* `agent-cycle.sh` and
    `review-cycle.sh`: each logs a stand-down carrying the reason, exits 0, and

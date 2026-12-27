@@ -1,6 +1,6 @@
 ## Acceptance checks
 
-### Acceptance checks — continued (part 7 of 10; items 1h–2s, 79)
+### Acceptance checks — continued (part 7 of 10; items 1h–2t, 79)
 
 1h. <a id="impl-ac-1h"></a>**A log past `log_retained_bytes` rotates, keeps `log_generations`, and
    never touches `log.jsonl`.** `test/rotate-logs.test.sh` passes: a log under
@@ -797,6 +797,25 @@
    reply on the new boot's first cycle keeps the state file's verdict at
    `"refused"` rather than resetting it, so a later genuinely clean reply on
    the new boot still retires the open escalation.
+
+2t. <a id="impl-ac-2t"></a>**A credential that fails between two preflight probes reopens the gate
+   within one cycle rather than waiting for a restart (requirement 2.0h's
+   own mid-lifetime reopen paragraph, agent-ops#2943).**
+   `test/stage-attempt-credential-reopen.test.sh` passes in two parts. Part 1
+   calls `handle_stage_failure` (`lib/stage-attempt.sh`) directly against a
+   state file already settled at `{"container_started":"boot-1","verdict":
+   "ok"}` for the current boot: an `authentication_failed` refusal rewrites
+   it to `{"container_started":"boot-1","verdict":"refused"}`; a
+   `workspace_scope_refused` refusal, a transient 5xx, and a plain wedge/
+   timeout with no API refusal at all each leave it untouched. Part 2 feeds
+   that rewritten state into requirement 2.0h's own gate (the block lifted
+   verbatim out of `lib/standdown.sh`, the same technique
+   `test/standdown-credential-preflight.test.sh` uses): a probe against the
+   untouched `"ok"` state is skipped, as 2s already proves, but a probe
+   against the reopened `"refused"` state runs — the acceptance criterion
+   this issue states in its own words, "the next cycle re-probes credentials
+   rather than waiting for a restart" — and a clean reply retires it back to
+   `"ok"` through the same #2414 retirement path 2s covers.
 
 79. <a id="impl-ac-79"></a>**A missed CI trigger is nudged exactly once, and only when genuinely
    absent (requirement 69).** `test/ci-trigger.test.sh` proves, against a stubbed `gh`: a

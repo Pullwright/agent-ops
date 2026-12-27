@@ -9,7 +9,7 @@ Split from a single file by #2094 so every part is within the 100,000-byte docum
   - [Acceptance checks — continued (part 4 of 10; items 39a–8s)](acceptance-checks/acceptance-checks-04.md)
   - [Acceptance checks — continued (part 5 of 10; items 8t–50)](acceptance-checks/acceptance-checks-05.md)
   - [Acceptance checks — continued (part 6 of 10; items 51–52d)](acceptance-checks/acceptance-checks-06.md)
-  - [Acceptance checks — continued (part 7 of 10; items 1h–2s, 79)](acceptance-checks/acceptance-checks-07.md)
+  - [Acceptance checks — continued (part 7 of 10; items 1h–2t, 79)](acceptance-checks/acceptance-checks-07.md)
   - [Acceptance checks — continued (part 8 of 10; items 11e–11e)](acceptance-checks/acceptance-checks-08.md)
   - [Acceptance checks — continued (part 9 of 10; items 8q–11d)](acceptance-checks/acceptance-checks-09.md)
   - [Acceptance checks — continued (part 10 of 10; items 2j-i–34p)](acceptance-checks/acceptance-checks-10.md)

@@ -106,7 +106,7 @@ docker compose exec scheduler /app/agent-cycle.sh --enable
 Containers are disposable and, in effect, immutable: an update is the destruction of the old container and the creation of a new one from the new image. What carries across every roll:
 
 - **The node's `.env`** — a file on the host, outside Docker. The GitHub PAT is injected from it into each new container at start.
-- **The `claude-config` volume** — Claude's OAuth credentials, which refresh themselves in place. A manual `docker compose exec scheduler claude` login is once per *node*, not per container.
+- **The `claude-config` volume** — Claude's OAuth credentials, which refresh themselves in place between logins. The login itself still expires roughly four weeks after the `docker compose exec scheduler claude` that created it, whether the node runs cycles in between or not; signing in again carries no restart, container included.
 - **The `grok-config` volume** — the xAI counterpart, for the same reason.
 - **The `state` and `workspaces` volumes** — the pipelines' memory and any in-progress clone.
 

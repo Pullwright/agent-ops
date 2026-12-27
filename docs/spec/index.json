@@ -1030,6 +1030,13 @@
       "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-07.md",
       "title": "A refused model credential stands the cycle down before the Co-Ordinator"
     },
+    "IMPL AC 2t": {
+      "kind": "impl-ac",
+      "label": "2t",
+      "anchor": "impl-ac-2t",
+      "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-07.md",
+      "title": "A credential that fails between two preflight probes reopens the gate"
+    },
     "IMPL AC 79": {
       "kind": "impl-ac",
       "label": "79",
@@ -1204,6 +1211,13 @@
       "anchor": "impl-ac-5b",
       "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-10.md",
       "title": "A personal access token's own expiry is read, recorded, and escalated"
+    },
+    "IMPL AC 5c": {
+      "kind": "impl-ac",
+      "label": "5c",
+      "anchor": "impl-ac-5c",
+      "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-10.md",
+      "title": "A Claude subscription login's own deadline is read, recorded, and"
     },
     "IMPL AC 6a": {
       "kind": "impl-ac",

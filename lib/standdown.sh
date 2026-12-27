@@ -554,7 +554,7 @@ if ! (( DRY_RUN )); then
           printf '## This node'"'"'s model credential was refused\n\n'
           printf -- '- node: `%s`\n- cycle: `%s`\n- the API'"'"'s own response:\n\n```\n%s\n```\n\n' \
             "$node_name" "$cycle_id" "$cred_message"
-          printf 'Nothing clears this automatically — replace or remove `ANTHROPIC_API_KEY` in `.env`, or complete the subscription login, then `docker compose up -d`, and the next cycle proceeds normally.\n\n'
+          printf 'Nothing clears this automatically — replace or remove `ANTHROPIC_API_KEY` in `.env` (then `docker compose up -d` to pick it up), or complete the subscription login (`docker compose exec scheduler claude`; no restart needed). Either way, the credential preflight re-probes on its own every cycle until it clears.\n\n'
           printf -- '---\nItem: `credential-refused:%s` · raised by the Script · cycle `%s` · node `%s`\n' \
             "$node_name" "$cycle_id" "$node_name"
         } > "$cred_body"
@@ -633,6 +633,34 @@ if ! (( DRY_RUN )); then
       '{container_started: $s, verdict: $v}' > "$cred_state_file" 2>/dev/null || true
   fi
 fi
+}
+
+# credential_preflight_reopen (agent-ops#2943)
+# Forces the 0h preflight above to re-probe on the next cycle, rather than
+# trusting a now-stale "ok" verdict for the rest of this container's
+# lifetime: a login that lapses mid-lifetime is first met by a stage's own
+# attempt, not by the preflight's own probe, so the gate above
+# (`cred_prev_verdict == "refused"` among its disjuncts) never reopens on its
+# own until the next container restart. `handle_stage_failure`
+# (lib/stage-attempt.sh) calls this the moment any stage's own attempt is
+# refused `authentication_failed` — never on `workspace_scope_refused` or a
+# 4xx, which are not what expires on their own with time the way a login
+# does, and not this function's call to make; the Refiner scoped this item to
+# `authentication_failed` alone.
+#
+# Writes `.credential-preflight.json` with verdict "refused" against this
+# container's own current `container_started` reading — the identical shape
+# the probe above writes on its own refused reply — so the next cycle's gate
+# condition re-probes unconditionally, the same route a probe-detected
+# refusal already takes. Best-effort, like every other state write in this
+# file: a failed write costs at most one further stage repeating the same
+# refusal before the next container restart reopens the gate anyway.
+credential_preflight_reopen() {
+  [[ -n "${state_dir:-}" ]] || return 0
+  local cred_state_file="$state_dir/.credential-preflight.json" started
+  started="$(_updater_health_own_started)"
+  jq -nc --arg s "$started" '{container_started: $s, verdict: "refused"}' \
+    > "$cred_state_file" 2>/dev/null || true
 }
 
 # limit_probe_model_for PROVIDER

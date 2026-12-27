@@ -104,6 +104,10 @@ source "$SCRIPT_DIR/lib/disk-space.sh"
 source "$SCRIPT_DIR/lib/memory.sh"
 # shellcheck source=lib/token-expiry.sh
 source "$SCRIPT_DIR/lib/token-expiry.sh"
+# shellcheck source=lib/stage-boundary.sh
+source "$SCRIPT_DIR/lib/stage-boundary.sh"
+# shellcheck source=lib/subscription-login-expiry.sh
+source "$SCRIPT_DIR/lib/subscription-login-expiry.sh"
 # shellcheck source=lib/host-facts.sh
 source "$SCRIPT_DIR/lib/host-facts.sh"
 # shellcheck source=lib/host-budget.sh
@@ -191,6 +195,14 @@ warn_msgs=()
 # `set -u`.
 token_expiry_expires_at=""
 token_expiry_days_remaining=""
+# Set by the Claude section's subscription-login-expiry check (agent-ops#2943)
+# when the credential file is readable and carries a parseable deadline; read
+# by write_unattended_status below. Declared here for the same reason as the
+# pair above: a run that never reaches or never sets them (--offline, the
+# subscription lane absent, a credential file this node cannot cross the
+# stage boundary to read) still has both bound under `set -u`.
+subscription_login_expires_at=""
+subscription_login_days_remaining=""
 
 # A section heading is held back until something under it prints, so --quiet
 # never leaves a heading with nothing beneath it.
@@ -2800,6 +2812,37 @@ else
   fi
 fi
 
+# Subscription-login expiry (agent-ops#2943). A subscription login lasts
+# about four weeks from the sign-in that created it, whether the node is
+# used or not, and nothing warned ahead of that deadline before this: on
+# 2026-11-13/14 both VM nodes reached it unannounced and lost every model
+# stage for hours. Unlike the "Claude credentials" check above, this reads no
+# live credential and spends nothing — it reads one non-secret timestamp
+# field out of this node's own `.credentials.json`, crossing the stage-user
+# boundary (the file is mode 600, owned by `stage`) through
+# `stage_boundary_capture`, which runs `jq` itself as the stage user so only
+# the extracted field, never a token, ever reaches this process. So, unlike
+# that check, it is not skipped under `--unattended` — the same reasoning the
+# PAT-expiry check above and the Claude-credentials section's own log.jsonl
+# fallback already give for reading something free and secret-free on a
+# scheduled pass.
+if ((offline)); then
+  skip "subscription-login expiry (--offline)"
+else
+  subscription_login_expiry_raw="$(subscription_login_expiry_read)"
+  if [[ -n "$subscription_login_expiry_raw" ]]; then
+    IFS=$'\t' read -r subscription_login_expires_at subscription_login_days_remaining \
+      < <(subscription_login_expiry_parse "$subscription_login_expiry_raw") || true
+    if [[ -n "$subscription_login_expires_at" ]]; then
+      if (( subscription_login_days_remaining < SUBSCRIPTION_LOGIN_WARN_DAYS )); then
+        warn "this node's subscription login expires in ${subscription_login_days_remaining} day(s), at $subscription_login_expires_at — under the ${SUBSCRIPTION_LOGIN_WARN_DAYS}-day warning threshold; sign in again before it expires (docker compose exec scheduler claude) — no restart needed"
+      else
+        ok "this node's subscription login expires in ${subscription_login_days_remaining} day(s), at $subscription_login_expires_at"
+      fi
+    fi
+  fi
+fi
+
 # --- The stream really streams, on this node -----------------------------------
 # The liveness watchdog (requirement 4e) reads one thing: whether the stage's
 # stream file has grown lately. That is only a liveness signal if the runtime
@@ -3183,7 +3226,8 @@ fi
 # Directories section above already reported as a fail, and this must not
 # mask that behind a second, unrelated failure of its own.
 write_unattended_status() {
-  local dir="$1" ts verdict tmp fail_json warn_json token_expiry_json memory_cgroup memory_cgroup_accepted
+  local dir="$1" ts verdict tmp fail_json warn_json token_expiry_json subscription_login_expiry_json \
+    memory_cgroup memory_cgroup_accepted
   [[ -n "$dir" && "$dir" != "null" ]] || return 0
   mkdir -p "$dir" 2>/dev/null && [[ -w "$dir" ]] || return 0
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -3200,6 +3244,14 @@ write_unattended_status() {
       '{expires_at: $e, days_remaining: $d}' 2>/dev/null)"
   fi
   [[ -n "${token_expiry_json:-}" ]] || token_expiry_json='null'
+  # null on the same terms as token_expiry above — --offline, an absent or
+  # unreadable subscription credential, or a field this parse could not read
+  # (agent-ops#2943).
+  if [[ "$subscription_login_days_remaining" =~ ^[0-9]+$ ]]; then
+    subscription_login_expiry_json="$(jq -nc --arg e "$subscription_login_expires_at" \
+      --argjson d "$subscription_login_days_remaining" '{expires_at: $e, days_remaining: $d}' 2>/dev/null)"
+  fi
+  [[ -n "${subscription_login_expiry_json:-}" ]] || subscription_login_expiry_json='null'
   # The same verdict the Memory section's case statement above already
   # named (unbounded/parented/swap-unbounded/livelocked/unconfirmed/bounded/
   # unlimited/unknown) — recomputed rather than threaded through as a global, since
@@ -3220,10 +3272,13 @@ write_unattended_status() {
   tmp="$(mktemp "$dir/.doctor-status.json.XXXXXX" 2>/dev/null)" || return 0
   if jq -n --arg ts "$ts" --arg verdict "$verdict" \
         --argjson fails "$fail_json" --argjson warns "$warn_json" --argjson skips "$skips" \
-        --argjson token_expiry "$token_expiry_json" --arg memory_cgroup "$memory_cgroup" \
+        --argjson token_expiry "$token_expiry_json" \
+        --argjson subscription_login_expiry "$subscription_login_expiry_json" \
+        --arg memory_cgroup "$memory_cgroup" \
         --argjson memory_cgroup_accepted "$memory_cgroup_accepted" \
         '{timestamp: $ts, verdict: $verdict, fails: $fails, warns: $warns, skips: $skips,
           token_expiry: $token_expiry,
+          subscription_login_expiry: $subscription_login_expiry,
           memory_cgroup: (if $memory_cgroup == "" then null else $memory_cgroup end),
           memory_cgroup_accepted: $memory_cgroup_accepted}' \
         > "$tmp" 2>/dev/null; then
