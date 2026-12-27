@@ -387,14 +387,15 @@ providers_apply_mix() {
 # "config" (MIX_SOURCE carries no entry, or providers_apply_mix was never
 # called) — the common case, and the one `--status` renders most plainly.
 mix_provider_status_json() {
-  local provider="$1" lanes_json api_p=0 sub_p=0 api_present sub_present api_open=false sub_open=false
+  local provider="$1" substrate lanes_json api_p=0 sub_p=0 api_present sub_present api_open=false sub_open=false
+  substrate="${PROVIDER_SUBSTRATE[$provider]:-}"
   lanes_json="${PROVIDER_LANES[$provider]:-$STAGE_LANE_DEFAULT_JSON}"
   api_present="$(mix_lane_present "$provider" api)"
   [[ "$api_present" == "true" ]] && api_p=1
   sub_present="$(mix_lane_present "$provider" subscription)"
   [[ "$sub_present" == "true" ]] && sub_p=1
-  lane_effective_open "$lanes_json" api "$api_p" "$sub_p" && api_open=true
-  lane_effective_open "$lanes_json" subscription "$api_p" "$sub_p" && sub_open=true
+  lane_effective_open "$lanes_json" api "$api_p" "$sub_p" "$substrate" && api_open=true
+  lane_effective_open "$lanes_json" subscription "$api_p" "$sub_p" "$substrate" && sub_open=true
   jq -nc --argjson lanes "$lanes_json" \
     --arg api_present "$api_present" --arg sub_present "$sub_present" \
     --argjson api_open "$api_open" --argjson sub_open "$sub_open" \

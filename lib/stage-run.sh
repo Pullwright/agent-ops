@@ -738,10 +738,14 @@ stage_lane_frozen() {
 # `substrate_<name>_lane_present`) and `enabled`: true opens it outright,
 # false closes it outright, and unset (the common case: PROVIDER_LANES'
 # own default, and every lane config.json's `lanes` block does not mention)
-# opens it only when it is the lane the CLI would use unaided — `api`
-# whenever it is present, `subscription` only when it is present and `api`
-# is not (D4's own precedence; the same rule `scripts/doctor.sh`'s
-# `lane_enabled_desc` reports against). A lane open by that rule but
+# opens it only when it is the lane SUBSTRATE's own CLI would use unaided —
+# substrate-specific (lib/lane.sh's own `lane_effective_open`, issue #2246's
+# review): `api` whenever it is present, `subscription` only when it is
+# present and `api` is not, for Claude Code (D4's own original precedence;
+# the same rule `scripts/doctor.sh`'s `lane_enabled_desc` reports against for
+# `anthropic`); the mirror image for Grok Build, whose own CLI prefers a
+# stored session over a key (`substrate_grok_build_exec`'s own header; the
+# same rule `doctor.sh` reports against for `xai`). A lane open by that rule but
 # currently frozen by a usage-limit stand-down (`stage_lane_frozen` above,
 # issue #2242) is excluded from the draw exactly as a config-closed lane is —
 # the provider's other lane, when it is open and unfrozen, is drawn instead;
@@ -790,9 +794,9 @@ stage_lane_draw() {
   # stays local to the draw rather than folding into `lane_effective_open`
   # itself.
   local open_api=0 open_sub=0
-  lane_effective_open "$lanes_json" api "$present_api" "$present_sub" \
+  lane_effective_open "$lanes_json" api "$present_api" "$present_sub" "$substrate" \
     && ! stage_lane_frozen "$provider" api && open_api=1
-  lane_effective_open "$lanes_json" subscription "$present_api" "$present_sub" \
+  lane_effective_open "$lanes_json" subscription "$present_api" "$present_sub" "$substrate" \
     && ! stage_lane_frozen "$provider" subscription && open_sub=1
 
   local -a weighted=() fallback=()

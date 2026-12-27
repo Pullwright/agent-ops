@@ -20,14 +20,24 @@
 
 set -uo pipefail
 
-# lane_effective_open LANES_JSON LANE PRESENT_API PRESENT_SUBSCRIPTION
+# lane_effective_open LANES_JSON LANE PRESENT_API PRESENT_SUBSCRIPTION [SUBSTRATE]
 # True (exit 0) iff LANE ("api" or "subscription") is open under D4/D30's
 # rule: present, and either explicitly `enabled: true` in LANES_JSON, or
-# `enabled` unset/null and LANE is the one the CLI would use unaided — `api`
-# whenever it is present, `subscription` only when it is present and `api` is
-# not. `enabled: false` always closes it outright, present or not.
+# `enabled` unset/null and LANE is the one SUBSTRATE's own CLI would use
+# unaided. That "one the CLI would use unaided" lane is substrate-specific,
+# not universal (issue #2246's review): Claude Code prefers a key over a
+# login (`api` whenever it is present, `subscription` only when it is
+# present and `api` is not — `substrate_claude_code_exec`'s own precedence),
+# and Grok's is the mirror image (`subscription` whenever it is present,
+# `api` only when it is present and `subscription` is not —
+# `substrate_grok_build_exec`'s own header). SUBSTRATE omitted or unrecognized
+# (every caller that predates #2246, and any future substrate this file does
+# not yet know) falls back to the Claude Code reading, D4's own original
+# rule from before any second substrate existed. `enabled: false` always
+# closes a lane outright, present or not, regardless of substrate.
 lane_effective_open() {
-  local lanes_json="$1" lane="$2" present_api="${3:-0}" present_sub="${4:-0}" enabled present
+  local lanes_json="$1" lane="$2" present_api="${3:-0}" present_sub="${4:-0}" substrate="${5:-}"
+  local enabled present preferred
   enabled="$(jq -r --arg l "$lane" '.[$l].enabled' <<<"$lanes_json" 2>/dev/null)"
   case "$lane" in
     api) present="$present_api" ;;
@@ -38,10 +48,18 @@ lane_effective_open() {
     true) (( present )) ;;
     false) return 1 ;;
     *)
-      case "$lane" in
-        api) (( present )) ;;
-        subscription) (( present_sub && ! present_api )) ;;
+      case "$substrate" in
+        grok-build) preferred=subscription ;;
+        *) preferred=api ;;
       esac
+      if [[ "$lane" == "$preferred" ]]; then
+        (( present ))
+      else
+        case "$lane" in
+          api) (( present_api && ! present_sub )) ;;
+          subscription) (( present_sub && ! present_api )) ;;
+        esac
+      fi
       ;;
   esac
 }

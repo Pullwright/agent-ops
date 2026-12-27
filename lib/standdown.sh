@@ -730,8 +730,10 @@ limit_lane_managed() {
 #
 # RECORD's own `lane` when it names one (the lending above gives the combined
 # path the frozen lane's own record); otherwise the lane a launch would have
-# drawn had nothing been frozen — `api` first, matching `lane_effective_open`'s
-# own precedence and `stage_lane_draw`'s default weighting. Nothing, where
+# drawn had nothing been frozen — checked `api` then `subscription`, which
+# finds the one actually open regardless of check order, since
+# `lane_effective_open` (lib/lane.sh) opens at most one of the two by default
+# per provider's own substrate. Nothing, where
 # `limit_lane_managed` is false: `run_model_stage` then launches unmanaged
 # exactly as it did before this issue, which is the right answer for a
 # future substrate with no lane management at all (`claude-code` and
@@ -772,7 +774,7 @@ limit_lane_configured_open() {
   lanes_json="${PROVIDER_LANES[$provider]:-${STAGE_LANE_DEFAULT_JSON:-}}"
   [[ -n "$lanes_json" ]] || lanes_json="${STAGE_LANE_DEFAULT_JSON:-}"
   [[ -n "$lanes_json" ]] || return 0
-  lane_effective_open "$lanes_json" "$lane" "$present_api" "$present_sub"
+  lane_effective_open "$lanes_json" "$lane" "$present_api" "$present_sub" "$substrate"
 }
 
 _standdown_usage_limit_cooldown() {
@@ -890,8 +892,10 @@ limit_frozen_sub=0; (( resume_epoch_sub > now_epoch )) && limit_frozen_sub=1
 # and the `externally-blocked usage-limit` node state are all skipped for a
 # limit that is genuinely in force. That is the common shape, not an edge:
 # `lane_effective_open`'s own default (`enabled` unset, every provider whose
-# config.json names no `lanes` block) opens `subscription` only when `api` is
-# *absent*, so an unconfigured provider has exactly one open lane.
+# config.json names no `lanes` block) opens exactly one of the two lanes —
+# whichever credential path that provider's own substrate's CLI would use
+# unaided when both are present, the other only when its sibling is absent
+# (lib/lane.sh) — so an unconfigured provider has exactly one open lane.
 #
 # Expressed by lending the frozen lane's own record to its unopen sibling, so
 # the single-record combined path below handles it as the one record it is:
