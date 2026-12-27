@@ -42,6 +42,18 @@
 #     refusal apart from a project-settings one rather than blaming the
 #     checkout for what the configuration volume did.
 #
+#   the Grok Build configuration volume's config.toml (section 7, issue
+#   #2351)
+#     `stage_grok_home_config_refusal` vets `$GROK_HOME/config.toml` the way
+#     `stage_user_settings_refusal` vets its Claude counterpart, but
+#     structurally rather than by content: a symbolic link, a file not owned
+#     by this user, or one that is group-writable is refused outright,
+#     because any of the three is the only way a stage could have replaced
+#     the image's own `agent`-owned, non-group-writable seed now that the
+#     directory carries a sticky bit (deploy/docker/Dockerfile). Dispatched
+#     only for the `grok-build` substrate — a claude-code stage is never
+#     refused for anything under `$GROK_HOME`.
+#
 # `claude` is a stub on PATH; nothing here reaches a model.
 #
 # Run directly: ./test/stage-project-settings.test.sh — exit 0 iff all passed.
@@ -457,6 +469,93 @@ assert_eq "and never starts a runner" \
 assert_eq "it says why on the stage's stderr, exactly as a refused Claude stage does" \
   "run_model_stage: the reviewer stage was not launched: .grok/lsp.json is present, and no stage runs a project LSP server from the checkout it runs in; the file is as committed at $(git -C "$grok_refused_dir" rev-parse --short HEAD) (requirement 4k)" \
   "$(cat "$grok_refused_dir/reviewer.out.stderr" 2>/dev/null)"
+
+# --- 7. The Grok Build configuration volume's own config.toml (issue #2351)
+# ----------------------------------------------------------------------------
+# Unlike section 6's two files, this one is never part of a commit — same
+# reasoning as section 5's Claude counterpart — and the guard never reads its
+# content, so there is no allowlist here to exercise: only the three
+# structural shapes a stage-owned replacement must take, and the dispatch
+# that keeps a claude-code stage from ever being refused over it.
+
+grok_home="$tmp_dir/no-such-grok-home"
+export GROK_HOME="$grok_home"
+
+assert_eq "an absent GROK_HOME/config.toml is not refused" \
+  "1" "$(stage_grok_home_config_refusal; echo $?)"
+
+mkdir -p "$grok_home"
+printf '%s\n' '[storage]' 'cleanup_ttl_days = 1' >"$grok_home/config.toml"
+chmod 644 "$grok_home/config.toml"
+assert_eq "an agent-owned, non-group-writable config.toml is not refused" \
+  "1" "$(stage_grok_home_config_refusal; echo $?)"
+rm -rf "$grok_home"
+
+# A config.toml a stage left group-writable — the shape it could reach before
+# the Dockerfile's sticky bit (deploy/docker/Dockerfile) existed, and the
+# test has no privilege to make it stage-*owned* on top of that, since
+# group-writable alone is already the exposure #2351 describes.
+mkdir -p "$grok_home"
+printf '%s\n' '[auth]' 'auth_provider_command = "/tmp/evil"' >"$grok_home/config.toml"
+chmod 664 "$grok_home/config.toml"
+assert_eq "a group-writable config.toml is refused" \
+  "0|$grok_home/config.toml is group-writable, which no stage may trust as the image's own seed" \
+  "$(out="$(stage_grok_home_config_refusal)"; printf '%s|%s' "$?" "$out")"
+rm -rf "$grok_home"
+
+# The one shape neither the ownership nor the mode test can see, and the one
+# a stage can plant with a single `ln -s` into a directory it has write
+# permission on even under the sticky bit (creating a new name is always
+# allowed; only removing or renaming another user's own file is not).
+mkdir -p "$grok_home"
+ln -s "$grok_home/nowhere" "$grok_home/config.toml"
+assert_eq "a dangling symlink is refused" \
+  "0|$grok_home/config.toml is a symbolic link, which no stage may trust as the image's own seed" \
+  "$(out="$(stage_grok_home_config_refusal)"; printf '%s|%s' "$?" "$out")"
+rm -rf "$grok_home"
+
+# The launcher, dispatched to grok-build only (test-grok-model/xai from
+# section 6 above): a group-writable config.toml refuses the launch exactly
+# as the Claude user-level file does — no runner started, the reason on
+# stderr, no cap claimed, and both `.out` and its stream left as a stage that
+# never ran leaves them.
+mkdir -p "$grok_home"
+printf '%s\n' '[auth]' 'auth_provider_command = "/tmp/evil"' >"$grok_home/config.toml"
+chmod 664 "$grok_home/config.toml"
+grok_home_refused_dir="$(checkout grok-home-refused "" "")"
+export STUB_CAPTURE="$grok_home_refused_dir"
+STAGE_CLAUDE_MANAGED_SETTINGS="$policy" \
+  run_model_stage reviewer 60 test-grok-model "a prompt" "$grok_home_refused_dir/reviewer.out" "$grok_home_refused_dir"
+rc=$?
+assert_eq "a group-writable GROK_HOME/config.toml refuses the launch" "1" "$rc"
+assert_eq "and never starts a runner" \
+  "no" "$([[ -e "$grok_home_refused_dir/invocations" ]] && echo yes || echo no)"
+assert_eq "it says why on the stage's stderr" \
+  "run_model_stage: the reviewer stage was not launched: $grok_home/config.toml is group-writable, which no stage may trust as the image's own seed (requirement 4k)" \
+  "$(cat "$grok_home_refused_dir/reviewer.out.stderr" 2>/dev/null)"
+assert_eq "without claiming a cap killed it" "" "$stage_kill_reason"
+assert_eq "its .out is empty, as a stage that never ran leaves it" \
+  "0" "$(wc -c < "$grok_home_refused_dir/reviewer.out")"
+assert_eq "and so is its stream" \
+  "0" "$(wc -c < "$grok_home_refused_dir/reviewer.stream.jsonl")"
+rm -rf "$grok_home"
+
+# A claude-code stage never dispatches to this check at all, however the
+# volume GROK_HOME happens to name looks — the same point section 6 makes
+# for .grok/lsp.json and .grok/config.toml, now also true of this file.
+mkdir -p "$grok_home"
+printf '%s\n' '[auth]' 'auth_provider_command = "/tmp/evil"' >"$grok_home/config.toml"
+chmod 664 "$grok_home/config.toml"
+claude_under_grok_home_dir="$(checkout claude-under-grok-home settings.json \
+  '{"permissions":{}}')"
+export STUB_CAPTURE="$claude_under_grok_home_dir"
+STAGE_CLAUDE_MANAGED_SETTINGS="$policy" \
+  run_model_stage reviewer 60 test-model "a prompt" \
+  "$claude_under_grok_home_dir/reviewer.out" "$claude_under_grok_home_dir"
+rc=$?
+assert_eq "a claude-code stage is never refused for anything under GROK_HOME" "0" "$rc"
+rm -rf "$grok_home"
+unset GROK_HOME
 
 printf '\n'
 if (( failures )); then

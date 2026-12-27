@@ -356,6 +356,15 @@ which outlives every container this node will ever run, the same shape
 both a key and a login runs on whichever `doctor.sh` reports as live below —
 xAI's own precedence prefers the stored session over the key.
 
+The `grok-config` volume's own `config.toml` is `agent`-owned and the
+directory around it carries a sticky bit (issue #2351): a stage cannot
+unlink or rename a file it does not own there, only create and remove its
+own. `run_model_stage` is also not launched with a Grok Build stage whose
+`config.toml` is a symbolic link, is owned by someone else, or is
+group-writable — the shapes a stage could otherwise have left in its place,
+since `[auth] auth_provider_command` names a command Grok Build executes to
+mint its own credential, silently, on every later invocation that reads it.
+
 Verify either xAI credential the same way:
 
 ```bash

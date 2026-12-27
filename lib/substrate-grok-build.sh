@@ -94,13 +94,17 @@ substrate_grok_build_version() {
 # never the reverse) — so a prompt file there is unreachable however
 # permissively its own bits read. $GROK_HOME is the directory the image
 # already shares between the two users for exactly this reason: group
-# `stage`, 2770 and setgid, under a `/home/agent` that is 0711 so `stage`
-# can reach it by path. So the prompt file goes there whenever it is a
-# writable directory, and falls back to $TMPDIR only where there is no
+# `stage`, 3770 — setgid and sticky — under a `/home/agent` that is 0711 so
+# `stage` can reach it by path. So the prompt file goes there whenever it is
+# a writable directory, and falls back to $TMPDIR only where there is no
 # boundary at all — a developer's checkout, this file's own tests — in
 # which case both are the same user anyway. The setgid bit also means
 # `mktemp` already creates the file in group `stage`; the `chgrp` below
-# stays for the fallback, where it is a no-op or harmlessly fails.
+# stays for the fallback, where it is a no-op or harmlessly fails. The
+# sticky bit (issue #2351) does not reach this file's own lifecycle: it
+# restricts only unlinking or renaming a file one does not own, and the
+# prompt file is created, and swept by the subreaper's `--cleanup`, as the
+# same user throughout.
 #
 # Launched under the child-subreaper wrapper, not directly: Grok starts every
 # `run_terminal_command` in its own session, so `run_model_stage`'s own

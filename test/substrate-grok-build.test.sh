@@ -136,14 +136,38 @@ assert_eq "…and names the exact same path --prompt-file does" "$prompt_arg" "$
 
 # Where the prompt file goes, which the file's own mode cannot settle: the
 # stage user must be able to traverse to it, so $GROK_HOME (shared between
-# the two users by the image: group `stage`, 2770, setgid) is where it goes
-# whenever that is a writable directory.
+# the two users by the image: group `stage`, 3770, setgid and sticky) is
+# where it goes whenever that is a writable directory.
+#
+# The directory is given the image's own mode here, sticky bit included
+# (issue #2351), because that bit is what keeps a stage from unlinking the
+# `agent`-owned config.toml beside this file — and the whole prompt-file
+# lifecycle has to keep working under it. It does: the sticky bit restricts
+# only unlinking or renaming a file one does not *own*, and this file is
+# created, and swept by the subreaper's `--cleanup`, as the same user. The
+# assertions below are that lifecycle end to end rather than an assumption
+# about it: `mktemp` still creates the file in place under 3770, the
+# contents still arrive, and the owner can still remove it afterwards the
+# way `--cleanup` does.
 grok_home="$tmp_dir/grok-home"
 mkdir -p "$grok_home"
+chmod 3770 "$grok_home"
+assert_eq "the test's own \$GROK_HOME carries the image's mode, sticky bit included" \
+  "3770" "$(stat -c %a "$grok_home" 2>/dev/null)"
 ( GROK_HOME="$grok_home" substrate_grok_build_exec grok-build-0.1 "" <<<"homed prompt" )
 homed="$(prompt_file_arg --prompt-file "$(cat "$capture")")"
 assert_eq "the prompt file is written inside \$GROK_HOME when there is one" \
   "$grok_home" "$(dirname "$homed")"
+assert_eq "…and mktemp really created it there, under the sticky bit" \
+  "true" "$([[ -f "$homed" ]] && echo true || echo false)"
+assert_eq "…carrying what was piped in, so the sticky bit blocked no write" \
+  "homed prompt" "$(cat "$homed" 2>/dev/null)"
+# The other half of the lifecycle: `--cleanup`, which the stand-in above
+# never performs, runs as the file's own owner, and the sticky bit leaves an
+# owner free to unlink its own file in a directory it does not own.
+rm -f "$homed"
+assert_eq "…and its owner can still sweep it, as --cleanup does" \
+  "false" "$([[ -e "$homed" ]] && echo true || echo false)"
 
 ( GROK_HOME="$tmp_dir/no-such-grok-home" TMPDIR="$tmp_dir" \
     substrate_grok_build_exec grok-build-0.1 "" <<<"fallback prompt" )

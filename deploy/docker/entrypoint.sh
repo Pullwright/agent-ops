@@ -159,16 +159,50 @@ fi
 export GROK_HOME
 mkdir -p "$GROK_HOME"
 require_writable "$GROK_HOME" "the Grok Build configuration volume"
+# Best-effort, for a volume an older image created before the Dockerfile
+# gave this directory the sticky bit (issue #2351); a fresh one already
+# carries it from the image. Unlike the Claude reshaping below, there is
+# nothing else to fix up here: every file under $GROK_HOME is stage-owned by
+# design (sessions/, the prompt file), so only the directory's own mode
+# needs bringing forward, never a `find` over its contents.
+chmod 3770 "$GROK_HOME" 2>/dev/null || true
+grok_config_file="$GROK_HOME/config.toml"
+# config.toml is the one file here that is not stage-owned by design — it is
+# `agent`'s seed, read on every `grok` invocation, including `run_model_stage`
+# itself, the limit probe and doctor.sh's checks — so it gets the same
+# quarantine-and-reseed treatment as $claude_settings_file above, for the
+# same reason (issue #2351): before the sticky bit existed, write permission
+# on the directory was enough for the stage user to unlink this file and
+# leave its own, persisting across every later start. The three suspect
+# tests, the link case first and alone, and the dangling-link reasoning all
+# carry over unchanged — see the Claude block's own comment for why.
+if [[ -e "$grok_config_file" || -L "$grok_config_file" ]]; then
+  suspect=""
+  [[ -L "$grok_config_file" ]] && suspect="a symbolic link"
+  [[ -z "$suspect" && "$(stat -c %u "$grok_config_file" 2>/dev/null)" != "$(id -u)" ]] \
+    && suspect="not owned by $(id -un)"
+  [[ -z "$suspect" && -n "$(find "$grok_config_file" -perm -g+w 2>/dev/null)" ]] \
+    && suspect="group-writable"
+  if [[ -n "$suspect" ]]; then
+    quarantined="$grok_config_file.quarantined-$(date -u +%Y%m%dT%H%M%SZ)"
+    if mv "$grok_config_file" "$quarantined" 2>/dev/null; then
+      say "WARNING: $grok_config_file was $suspect; moved aside to $quarantined and restoring the seed"
+    else
+      say "WARNING: could not quarantine $grok_config_file, which was $suspect"
+    fi
+  fi
+fi
 # Seeded only when absent, same reasoning as the Claude settings.json seed
 # above: a device-code login (an interactive operator step — `docker compose
 # exec scheduler grok login --device-auth` — never run by this entrypoint,
 # a stage, or any check) may have written auth.json and sessions/ here since
 # this volume was created, and this seed carries no auth content of its own
 # to lose by being skipped.
-if [[ -w "$GROK_HOME" && ! -e "$GROK_HOME/config.toml" ]]; then
+if [[ -w "$GROK_HOME" && ! -e "$grok_config_file" && ! -L "$grok_config_file" ]]; then
   printf '%s\n' '[storage]' 'cleanup_ttl_days = 1' '[models]' 'max_retries = 6' \
-    > "$GROK_HOME/config.toml"
-  say "seeded $GROK_HOME/config.toml"
+    > "$grok_config_file"
+  chmod 0644 "$grok_config_file" 2>/dev/null || true
+  say "seeded $grok_config_file"
 fi
 
 # --- Grok Build (xAI) credential (issue #2134) ---
