@@ -999,16 +999,45 @@ assert_contains "...which earns a warning naming the provider with no open lane"
 export CLAUDE_CONFIG_DIR="$sub_present_dir"
 PROVIDER_LANES[anthropic]='{"api":{"weight":2,"enabled":true},"subscription":{"weight":1,"enabled":true}}'
 
+# --- 6i1. Grok Build's own unaided precedence is the mirror image of Claude
+#          Code's (issue #2246's review): a stored session beats a key, so
+#          with both xai credentials present and no `lanes` configured, the
+#          draw lands on subscription, never api -----------------------------
+providers_load "$(jq -nc '{xai: {substrate: "grok-build"}}')"
+export XAI_API_KEY="xai-test-placeholder"
+grok_sub_present_dir="$tmp_dir/grok-sub-present"
+mkdir -p "$grok_sub_present_dir"
+printf '{}' >"$grok_sub_present_dir/auth.json"
+export GROK_HOME="$grok_sub_present_dir"
+for i in 1 2 3 4 5 6 7 8; do
+  assert_eq "both xai credentials present, no lanes configured: seed $i draws subscription, the lane grok's own CLI would use unaided" \
+    "subscription" "$(stage_lane_draw xai grok-build "grok-both-seed-$i")"
+done
+# `enabled`/weight configuration still outranks a substrate's own unaided
+# default, the same as 6c does for Claude Code: closing subscription outright
+# falls through to api regardless of which lane grok itself would prefer.
+PROVIDER_LANES[xai]='{"api":{"weight":1,"enabled":null},"subscription":{"weight":0,"enabled":false}}'
+assert_eq "subscription enabled:false closes it outright, api drawn instead" \
+  "api" "$(stage_lane_draw xai grok-build "grok-both-closed-seed")"
+unset 'PROVIDER_LANES[xai]'
+# `substrate_grok_build_lane_present subscription` is a file-existence check
+# against $GROK_HOME/auth.json (lib/substrate-grok-build.sh's own header);
+# unsetting GROK_HOME here returns to its default ($HOME/.grok-run, absent in
+# this sandbox) so 6j below sees xai with only its api credential present,
+# exactly as the rest of this section already assumed.
+unset GROK_HOME
+
 # --- 6j. A weighted model set (issue #2247): the model is drawn before the
 #         lane, by the same seeded rule stage_lane_draw already uses --------
 # Both credentials present throughout (module-level ANTHROPIC_API_KEY/
-# CLAUDE_CONFIG_DIR=$sub_present_dir above 6a); xai is configured with the
-# grok-build substrate, which manages lanes too (issue #2246) — XAI_API_KEY
-# is set for the rest of this section, so its own api lane is unconditionally
-# open (D4's own precedence: `api` whenever it is present) and a grok-4.7
-# member is never screened or excluded for a lane reason.
-export XAI_API_KEY="xai-test-placeholder"
-providers_load "$(jq -nc '{xai: {substrate: "grok-build"}}')"
+# CLAUDE_CONFIG_DIR=$sub_present_dir above 6a); xai (configured just above
+# with the grok-build substrate, which manages lanes too — issue #2246) has
+# only its api credential present for the rest of this section — no
+# $GROK_HOME/auth.json exists — so its api lane is open because it is the
+# only xai credential present, not because api is unconditionally preferred
+# (6i1 above: grok-build's own unaided default prefers subscription when
+# both are present), and a grok-4.7 member is never screened or excluded for
+# a lane reason.
 # shellcheck disable=SC2154  # mix_model_key: assigned by model_key_load_into below, the assigning form
 model_key_load_into mix_model_key mix_model_key \
   '{"models": [{"id": "claude-sonnet-5", "weight": 2}, {"id": "xai/grok-4.7", "weight": 1}]}'
