@@ -790,17 +790,27 @@
       specific file at a specific ref — "the fix is on `main`", "the register
       says resolved" — and the guard fetches `repos/<slug>/contents/<path>?ref=<ref>`
       and tests it: `expect: "absent"` holds iff GitHub answers `404 Not
-      Found`, `expect: "present"` holds iff the fetch succeeds and, when
-      `pattern` is given, the decoded content matches it. Only that one answer
-      establishes absence: a fetch that fails any other way — rate limited,
-      unauthenticated, no network, a `ref` GitHub cannot resolve — has
-      established nothing, and reads as the unreadable pull request below
-      does, not as the absence it was asked about. A citation that does fit
-      the shape but does not resolve — the fetch fails, the
-      presence/absence/pattern does not hold, or the entry names no repo to
-      resolve it against — is refused the same way an unrefuted PR diff is
-      below. A citation that does not fit the shape at all is free text,
-      tested by the next check rather than this one.
+      Found`. `expect: "present"` holds iff the fetch succeeds, `path`
+      resolves to a file rather than a directory, and — when a `pattern` was
+      asserted (even an explicitly empty one, distinct from omitting it
+      entirely) — the pattern is not itself uninformative and the decoded
+      content matches it. A pattern that matches empty content (`.*`, `^` and
+      `""` all do) is refused outright before the content is even fetched: a
+      pattern that would pass against *no* content proves nothing about this
+      file's content, the same reasoning that refuses a directory, whose
+      contents-API answer carries no content to match against in the first
+      place — both were how a `.*` pattern once corroborated a void against
+      files and directories that predated the work it claimed to find
+      (issue #2940). Only the `404` answer establishes absence: a fetch that
+      fails any other way — rate limited, unauthenticated, no network, a
+      `ref` GitHub cannot resolve — has established nothing, and reads as the
+      unreadable pull request below does, not as the absence it was asked
+      about. A citation that does fit the shape but does not resolve — the
+      fetch fails, `path` is a directory, the asserted pattern is
+      uninformative, the presence/absence/pattern does not hold, or the
+      entry names no repo to resolve it against — is refused the same way an
+      unrefuted PR diff is below. A citation that does not fit the shape at
+      all is free text, tested by the next check rather than this one.
     - **A cited PR or commit must actually be about this item.** Evidence
       naming "PR #N" or "pull request #N" (bare form, resolved against the
       entry's own `repo`) or the URL `https://github.com/<owner>/<repo>/pull/<n>`

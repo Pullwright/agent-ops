@@ -115,7 +115,12 @@
    `[]` all count as none — is refused before any API call; an entry whose
    `evidence` is shaped `{ref, path, expect, pattern}` is fetched and tested —
    refused when the fetch fails, or the presence/absence or pattern does not
-   hold, or the entry names no repo to resolve against. Assert that
+   hold, or the entry names no repo to resolve against. Assert too that a
+   `present` claim is refused when `path` resolves to a directory rather than
+   a file, and when an asserted `pattern` — even an explicitly empty one — is
+   itself uninformative because it matches empty content (`.*`, `^` and `""`
+   all do), stubbing a directory listing and each such pattern against a real
+   file to show both would otherwise have passed (issue #2940). Assert that
    an `absent` claim rests on `404 Not Found` and on nothing else: stub a rate
    limit and an unresolvable `ref`, both of which fail the fetch exactly as a
    real absence does, and both must be refused. That is the difference between

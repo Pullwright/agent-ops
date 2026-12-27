@@ -301,13 +301,17 @@ assert_eq "an empty item matches nothing" \
 # resolve itself, rather than a free-text claim it can only check for presence
 # (TD26072601) ------------------------------------------------------------------
 assert_eq "a well-formed present citation is resolvable" \
-  '{"ref":"main","path":"TECH-DEBT.md","expect":"present","pattern":"TD26072601.*resolved"}' \
+  '{"ref":"main","path":"TECH-DEBT.md","expect":"present","pattern":"TD26072601.*resolved","pattern_given":true}' \
   "$(void_entry_resolvable_evidence '{"evidence": {"ref": "main", "path": "TECH-DEBT.md",
       "expect": "present", "pattern": "TD26072601.*resolved"}}')"
 assert_eq "pattern is optional on a resolvable citation" \
-  '{"ref":"main","path":".github/workflows/ci.yml","expect":"absent","pattern":""}' \
+  '{"ref":"main","path":".github/workflows/ci.yml","expect":"absent","pattern":"","pattern_given":false}' \
   "$(void_entry_resolvable_evidence '{"evidence": {"ref": "main",
       "path": ".github/workflows/ci.yml", "expect": "absent"}}')"
+assert_eq "an explicit empty pattern is still distinguished as given (#2940)" \
+  '{"ref":"main","path":"EXISTS.md","expect":"present","pattern":"","pattern_given":true}' \
+  "$(void_entry_resolvable_evidence '{"evidence": {"ref": "main",
+      "path": "EXISTS.md", "expect": "present", "pattern": ""}}')"
 assert_eq "a prose citation is not resolvable" \
   "" "$(void_entry_resolvable_evidence '{"evidence": "main@aad1405 has no timeout-minutes"}')"
 assert_eq "an object missing path is not resolvable" \
@@ -352,6 +356,49 @@ out="$(void_evidence_resolves \
   "Poetic-Poems/poetic")"; rc=$?
 assert_eq "present with a non-matching pattern is refused" "1" "$rc"
 assert_contains "  ... saying so" "does not" "$out"
+
+# --- void_evidence_resolves: a pattern that proves nothing (#2940) -------------
+# `.*` and `^` both matched EXISTS.md's real content before this fix — that is
+# the defect, not a contrived case: review-2026-09-21-R-12 corroborated a void
+# with exactly `.*` against a file (and a directory) that predated the work.
+out="$(void_evidence_resolves \
+  '{"ref":"main","path":"EXISTS.md","expect":"present","pattern":".*","pattern_given":true}' \
+  "Poetic-Poems/poetic")"; rc=$?
+assert_eq "present with pattern .* is refused as uninformative" "1" "$rc"
+assert_contains "  ... saying so" "uninformative" "$out"
+
+out="$(void_evidence_resolves \
+  '{"ref":"main","path":"EXISTS.md","expect":"present","pattern":"^","pattern_given":true}' \
+  "Poetic-Poems/poetic")"; rc=$?
+assert_eq "present with pattern ^ is refused as uninformative" "1" "$rc"
+assert_contains "  ... saying so" "uninformative" "$out"
+
+# An empty pattern that was actually asserted (as opposed to merely omitted —
+# the "present holds with no pattern to check" case above) is exactly as
+# uninformative as `.*`.
+out="$(void_evidence_resolves \
+  '{"ref":"main","path":"EXISTS.md","expect":"present","pattern":"","pattern_given":true}' \
+  "Poetic-Poems/poetic")"; rc=$?
+assert_eq "present with an explicitly-asserted empty pattern is refused" "1" "$rc"
+assert_contains "  ... saying so" "uninformative" "$out"
+
+# --- void_evidence_resolves: a path that is a directory, not a file (#2940) ---
+# GitHub's contents API answers a directory with a JSON array, which has no
+# `.content` — decoding that to empty content is exactly how `.*` passed
+# against directory `test` in review-2026-09-21-R-12.
+printf '[{"name":"a.test.js","path":"test/a.test.js","type":"file"}]' \
+  >"$tmp_dir/contents-main-test"
+out="$(void_evidence_resolves \
+  '{"ref":"main","path":"test","expect":"present","pattern":".+","pattern_given":true}' \
+  "Poetic-Poems/poetic")"; rc=$?
+assert_eq "present against a directory is refused even with a real-looking pattern" "1" "$rc"
+assert_contains "  ... saying so" "directory" "$out"
+
+out="$(void_evidence_resolves \
+  '{"ref":"main","path":"test","expect":"present","pattern":""}' \
+  "Poetic-Poems/poetic")"; rc=$?
+assert_eq "present against a directory is refused with no pattern at all" "1" "$rc"
+assert_contains "  ... saying so" "directory" "$out"
 
 # An `absent` claim rests entirely on the API saying "not found", so every
 # other way a fetch can fail must refuse it. Accepting them would make a rate
