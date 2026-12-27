@@ -13,9 +13,11 @@
 #     not a reference), and no `Blocked-by:` line at all yielding `[]`.
 #   - `dependency_clearances` only clears a blocked issue that is (a) present
 #     in this cycle's reshaped `issues` map — proof `scripts/gather-issues.sh`
-#     already found every reference resolved — and (b) still carries a
+#     already found every reference resolved — (b) still carries a
 #     `Blocked-by:` line, so a candidate present for some unrelated reason is
-#     never mistaken for a dependency clearing.
+#     never mistaken for a dependency clearing, and (c) not itself a
+#     `needs-refinement`-kind block (agent-ops#3219), whose premise a resolved
+#     dependency never answers.
 #   - The #196–#199-shaped false-block scenario, end to end against a stubbed
 #     `gh`: an issue naming a still-open dependency is held by
 #     `scripts/gather-issues.sh` alone, with no `attempt-failed` needed to do
@@ -127,6 +129,18 @@ assert_eq "a non-issue-shaped blocked item is never considered" \
 
 assert_eq "an empty blocked set clears nothing" \
   '0' "$(jq 'length' <<<"$(dependency_clearances '[]' "$resolved_map")")"
+
+# A `needs-refinement`-kind block (agent-ops#3219) is never cleared by a
+# resolved `Blocked-by:` reference, even though its thread is present and
+# carries one — that block's own premise ("nobody specified the work") is not
+# answered by a dependency resolving, unlike an ordinary block's ("waiting on
+# this"). An ordinary block with the identical thread still clears, so the
+# distinction is the block's own `kind`, nothing about the thread.
+blocked_196_refinement='[{"repo":"o/r","item":"196","ts":"2026-08-01T00:00:00Z","kind":"needs-refinement"}]'
+assert_eq "a needs-refinement block with a resolved Blocked-by line still clears nothing" \
+  '0' "$(jq 'length' <<<"$(dependency_clearances "$blocked_196_refinement" "$resolved_map")")"
+assert_eq "an ordinary block with the identical thread clears as before" \
+  '1' "$(jq 'length' <<<"$(dependency_clearances "$blocked_196" "$resolved_map")")"
 
 # --- dependency_refusal_reason (agent-ops#566) ------------------------------
 #

@@ -1125,14 +1125,20 @@
       terms.
 
     **The label is a projection, never the record.** Where (and only where) the
-    item is a GitHub issue — the `issues` source, whose ref is a bare number —
+    item is a GitHub issue — the `issues` source, or the `tech-debt` source,
+    which since D15 as revised (agent-ops#875) *is* a `pw::type:tech-debt`-
+    labelled issue whose own number is its ref, in both cases a bare number —
     the Script applies `needs_refinement_label` to it as it records the block,
     records on the event which label it applied, and removes that label when the
     block is cleared or the item is voided. Nothing ever reads the label back.
-    Work items here are heterogeneous — issues, tech-debt records, review
+    Work items here are heterogeneous — issues, tech-debt issues, review
     recommendations, findings, plan tasks, per-round PR refs — and a label can
-    reach exactly one of those sources, so a pipeline that read it would see a
-    fraction of its own state and be confidently wrong about the rest. The label
+    reach only the two of those sources that are a GitHub issue, so a pipeline
+    that read it would see a fraction of its own state and be confidently wrong
+    about the rest. A ref the numeric test rejects — a legacy `TD26071901`-shaped
+    tech-debt ref, a `review-…` recommendation, a `dependabot-alert-…` finding —
+    projects nothing whatever its source says, so the pipeline's own state is
+    never put on whichever issue happened to share a number with it. The label
     is recorded on the event rather than assumed from config because it is what
     a later cycle removes: a label the Script did not apply is one it must not
     claim to have removed. A repo where the label does not exist gets a

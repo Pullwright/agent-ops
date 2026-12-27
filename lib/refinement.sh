@@ -204,12 +204,17 @@ refinement_entry_problem() {
 # refinement_issue_number ENTRY_JSON
 # Print the issue number this entry's label projection applies to, or nothing.
 #
-# Only the `issues` source has an issue behind it; a tech-debt row, a review
-# recommendation, a finding and a plan task have nowhere to put a label. An
+# `issues` and `tech-debt` both have a real GitHub issue behind them — since
+# agent-ops#875 (D15 as revised) a tech-debt item *is* the `pw::type:tech-debt`-
+# labelled issue whose own number is its ref, not a separate register row with
+# a number that merely happens to collide with one. A review recommendation, a
+# finding and a plan task have nowhere to put a label, and stay excluded. An
 # entry that names no source is judged on the ref's shape alone, since a bare
-# number is the `issues` source's ref and every other source's is prefixed.
+# number is both the `issues` and the `tech-debt` source's ref, and every other
+# source's is prefixed (`review-…`, `dependabot-alert-…`, …) and so never
+# matches the numeric test regardless.
 refinement_issue_number() {
-  jq -r 'if ((.source // "issues") == "issues")
+  jq -r 'if (((.source // "issues") == "issues") or ((.source // "") == "tech-debt"))
            and (((.item // "") | tostring) | test("^[0-9]+$"))
          then ((.item // "") | tostring) else empty end' <<<"$1" 2>/dev/null || true
 }

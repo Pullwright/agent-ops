@@ -188,20 +188,31 @@ assert_eq "a block with no label projected records none" "null" \
 assert_eq "a block with one records which label it applied" "needs-refinement" \
   "$(jq -r '.needs_refinement_label' <<<"$(refinement_block_fields "$good" needs-refinement)")"
 
-# --- Requirement 34e: the label reaches issues and nothing else -----------------
-# The projection can only ever reach the `issues` source; every other item type
-# is a register row, a recommendation, a plan task or a finding, with nowhere to
-# put a label. Labelling by ref shape alone would be worse than not labelling:
-# it would put the pipeline's state on whichever issue happened to share a
-# number with a tech-debt id.
+# --- Requirement 34e: the label reaches issues and tech-debt, nothing else -----
+# The projection reaches the `issues` source and, since agent-ops#875 made a
+# tech-debt item *be* the `pw::type:tech-debt`-labelled issue whose own number
+# is its ref (agent-ops#3219), the `tech-debt` source too, whenever its item is
+# that same bare issue number. A review recommendation, a finding and a plan
+# task remain a register row with nowhere to put a label. Labelling by ref
+# shape alone would still be worse than not labelling: a `dependabot-alert-42`-
+# style ref sharing a number with an issue must still answer empty regardless
+# of its source.
 
 issue_entry='{"repo": "o/r", "item": "52", "source": "issues",
               "reason": "the ask is a question, not a task",
               "missing": "acceptance criteria for what a fixed 500 looks like",
               "evidence": "issue 52 body and all four comments"}'
 
+td_issue_entry='{"repo": "o/r", "item": "52", "source": "tech-debt",
+                  "reason": "no acceptance criteria",
+                  "missing": "a scope bound",
+                  "evidence": "issue 52 body and all comments"}'
+
 assert_eq "an issue item is labelled" "52" "$(refinement_issue_number "$issue_entry")"
-assert_eq "a tech-debt item is not" "" "$(refinement_issue_number "$good")"
+assert_eq "a numeric tech-debt item is labelled the same way" "52" \
+  "$(refinement_issue_number "$td_issue_entry")"
+assert_eq "a legacy non-numeric tech-debt ref is not, on ref shape alone" "" \
+  "$(refinement_issue_number "$good")"
 assert_eq "nor is a review recommendation" "" \
   "$(refinement_issue_number '{"item": "review-2026-07-21-R-04", "source": "project-review"}')"
 assert_eq "nor a finding whose ref merely contains digits" "" \
