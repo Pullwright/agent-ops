@@ -795,7 +795,7 @@
       asserted (even an explicitly empty one, distinct from omitting it
       entirely) — the pattern is not itself uninformative and the decoded
       content matches it. A pattern that matches empty content (`.*`, `^` and
-      `""` all do) is refused outright before the content is even fetched: a
+      `""` all do) is refused outright without the content being decoded: a
       pattern that would pass against *no* content proves nothing about this
       file's content, the same reasoning that refuses a directory, whose
       contents-API answer carries no content to match against in the first
