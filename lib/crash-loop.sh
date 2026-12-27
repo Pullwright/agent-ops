@@ -24,6 +24,22 @@
 # repository that is mostly working is not in a crash loop, however many
 # failures it accumulates over a week.
 #
+# A `stage-end exit_code: 0` is not treated as that resetting success when
+# the same cycle also logged an `attempt-failed` for this stage carrying
+# `stage_failure: true` (issue #3179): a stage can exit 0 while the attempt
+# it made nonetheless failed — an empty or unparseable final message is the
+# shape both the Co-Ordinator and the Approver (`run_approver_stage`) leave,
+# logging their own `stage-end` before the matching `attempt-failed` — and a
+# `stage-end` like that is not evidence the loop broke. The join is on the
+# event's own `cycle` field (every event carries one via `log_event`), never
+# on `stage` alone, copying the precedent `lib/stage-health.sh`'s
+# `stage_health_verdicts` already set for the identical problem
+# (TD-PPagop-26082504). An event with no `cycle` at all — history that
+# predates the field, or any caller that cannot supply one — cannot be
+# joined either way, so its `stage-end` still resets the run exactly as
+# before: this join can only *stop* a reset from firing, never cause one to
+# fire where the old behaviour did not.
+#
 # Since issue #587 split Co-Ordinator selection into one engagement per
 # configured repository, each engagement's own `attempt-failed`/`stage-end`
 # events carry that repository's own `repo` field (the `{repo: <slug>}`
@@ -63,7 +79,12 @@
 # every repository (plus the repo-less fallback group) whose own tail
 # independently shows THRESHOLD or more consecutive same-detail STAGE
 # failures with no intervening same-repository STAGE success; print
-# nothing when no group reaches THRESHOLD. `repo` is present iff the group's
+# nothing when no group reaches THRESHOLD. A "success" that would reset the
+# run excludes a `stage-end exit_code: 0` whose own `cycle` also carries an
+# `attempt-failed` with `stage_failure: true` for this STAGE (issue #3179):
+# that cycle's attempt failed regardless of what its `stage-end` exited, so
+# it counts toward the run like any other failure instead of ending it.
+# `repo` is present iff the group's
 # own events carried one — the repo-less fallback group's object omits it,
 # exactly as every verdict object did before repositories were grouped, so a
 # caller that only ever fed this a repo-less stream sees byte-identical
@@ -129,7 +150,22 @@ crash_loop_verdict() {
           (.event == "attempt-failed" and (.stage // "") == $stage)
           or ((.event == "stage-end") and ((.stage // "") == $stage)
               and ((.exit_code // 1) == 0))
-        ) ]
+        ) ] as $raw
+    # The set of cycles whose own attempt at this stage failed despite a
+    # `stage-end exit_code: 0` (issue #3179) — the join
+    # `stage_health_verdicts` in lib/stage-health.sh already uses for the
+    # identical problem (TD-PPagop-26082504). Computed once, up front, over
+    # every candidate event regardless of `repo`, since the join key is
+    # `cycle`, never `repo`.
+    | ( [ $raw[] | select(.event == "attempt-failed" and .stage_failure == true)
+          | (.cycle // "") | select(. != "") ] ) as $failed_cycles
+    # Drop exactly the `stage-end` events tainted by that join — a `stage-end`
+    # with no `cycle` at all can never be joined, so it is never dropped here
+    # and still resets the run exactly as before this filter existed.
+    | ( $raw | map(select(
+          .event != "stage-end"
+          or (((.cycle // "") as $c | $c == "" or ($failed_cycles | index($c)) == null))
+        )) )
     # group_by sorts by key with a stable sort, so each group keeps the same
     # relative (time) order fleet_logs produced for that subsequence — the
     # property the reduction below depends on. Grouping by .repo // "" folds
@@ -139,10 +175,11 @@ crash_loop_verdict() {
     | group_by(.repo // "")
     | map(
         (.[0].repo // "") as $repo
-        # A success resets the run for this group — including after the
-        # "stage-end 0 then attempt-failed: unparseable" sequence, where the
-        # reset lands first and the failure then counts 1, which is the
-        # truth of that cycle.
+        # A success resets the run for this group. The "stage-end 0 then
+        # attempt-failed: unparseable" sequence no longer resets-then-counts-
+        # one: the `stage-end` above was already dropped when the same
+        # cycle attempt-failed carried `stage_failure: true`, so the failure
+        # simply continues (or starts) the run like any other.
         | reduce .[] as $e (
             {detail: "", count: 0, first_ts: null, last_ts: null, nodes: [],
              all_transient: true, last_api_message: ""};

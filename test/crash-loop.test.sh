@@ -337,6 +337,62 @@ assert_eq "a same-stage success still resets the Approver's own count exactly as
     fail_stage_at 2026-12-18T22:45:00Z n1 approver 'approver returned an unparseable final message')" \
     | jq -r '.count')"
 
+# --- crash_loop_verdict: a stage-end exit 0 does not blind the run to its own
+# cycle's failed attempt (issue #3179) ---------------------------------------
+#
+# `run_approver_stage` logs its own `stage-end exit_code: 0` before the
+# matching `attempt-failed` for an empty or unparseable final message, and
+# both carry the same `cycle` id (every event does, via log_event) plus
+# `stage_failure: true` on the attempt-failed. Before this join, that
+# stage-end reset the run regardless, so a round like this could never reach
+# any threshold above 1 however many times it repeated.
+round_at() {  # round_at TS NODE CYCLE STAGE DETAIL — one failed-attempt round:
+              # a stage-end exit 0 immediately followed by its own cycle's
+              # attempt-failed carrying stage_failure: true.
+  jq -nc --arg ts "$1" --arg node "$2" --arg cycle "$3" --arg stage "$4" \
+    '{ts: $ts, node: $node, cycle: $cycle, event: "stage-end", stage: $stage, exit_code: 0}'
+  jq -nc --arg ts "$1" --arg node "$2" --arg cycle "$3" --arg stage "$4" --arg d "$5" \
+    '{ts: $ts, node: $node, cycle: $cycle, event: "attempt-failed", stage: $stage, detail: $d, stage_failure: true}'
+}
+genuine_success_at() {  # genuine_success_at TS NODE CYCLE STAGE — a real
+                         # success: a stage-end exit 0 with no matching
+                         # same-cycle attempt-failed at all.
+  jq -nc --arg ts "$1" --arg node "$2" --arg cycle "$3" --arg stage "$4" \
+    '{ts: $ts, node: $node, cycle: $cycle, event: "stage-end", stage: $stage, exit_code: 0}'
+}
+
+four_approver_unparseable_rounds="$(
+  round_at 2026-12-19T01:00:00Z n1 r1 approver 'approver returned an unparseable final message'
+  round_at 2026-12-19T01:15:00Z n1 r2 approver 'approver returned an unparseable final message'
+  round_at 2026-12-19T01:30:00Z n1 r3 approver 'approver returned an unparseable final message'
+  round_at 2026-12-19T01:45:00Z n1 r4 approver 'approver returned an unparseable final message')"
+assert_eq "four stage-end-0-then-unparseable Approver rounds now reach threshold" \
+  '{"stage":"approver","detail":"approver returned an unparseable final message","count":4,"first_ts":"2026-12-19T01:00:00Z","last_ts":"2026-12-19T01:45:00Z","nodes":["n1"],"escalate":true}' \
+  "$(crash_loop_verdict 4 approver <<<"$four_approver_unparseable_rounds")"
+
+four_approver_empty_rounds="$(
+  round_at 2026-12-19T02:00:00Z n1 r1 approver 'approver returned an empty final message'
+  round_at 2026-12-19T02:15:00Z n1 r2 approver 'approver returned an empty final message'
+  round_at 2026-12-19T02:30:00Z n1 r3 approver 'approver returned an empty final message'
+  round_at 2026-12-19T02:45:00Z n1 r4 approver 'approver returned an empty final message')"
+assert_eq "the same join covers the empty-final-message detail too" \
+  '{"stage":"approver","detail":"approver returned an empty final message","count":4,"first_ts":"2026-12-19T02:00:00Z","last_ts":"2026-12-19T02:45:00Z","nodes":["n1"],"escalate":true}' \
+  "$(crash_loop_verdict 4 approver <<<"$four_approver_empty_rounds")"
+
+four_coordinator_rounds="$(
+  round_at 2026-12-19T03:00:00Z n1 r1 coordinator 'coordinator returned an unparseable final message'
+  round_at 2026-12-19T03:15:00Z n1 r2 coordinator 'coordinator returned an unparseable final message'
+  round_at 2026-12-19T03:30:00Z n1 r3 coordinator 'coordinator returned an unparseable final message'
+  round_at 2026-12-19T03:45:00Z n1 r4 coordinator 'coordinator returned an unparseable final message')"
+assert_eq "IMPL AC 5a's own documented Co-Ordinator class now also reaches threshold" \
+  '{"stage":"coordinator","detail":"coordinator returned an unparseable final message","count":4,"first_ts":"2026-12-19T03:00:00Z","last_ts":"2026-12-19T03:45:00Z","nodes":["n1"],"escalate":true}' \
+  "$(crash_loop_verdict 4 <<<"$four_coordinator_rounds")"
+
+assert_eq "a genuine same-cycle success (no matching stage_failure attempt-failed) still resets the run" \
+  "" "$(crash_loop_verdict 2 approver <<<"$(round_at 2026-12-19T04:00:00Z n1 r1 approver 'approver returned an unparseable final message'
+    genuine_success_at 2026-12-19T04:10:00Z n1 r2 approver
+    round_at 2026-12-19T04:20:00Z n1 r3 approver 'approver returned an unparseable final message')")"
+
 # --- crash_loop_reverify: per-repository matching (agent-ops#1630) ---------------
 #
 # A retry queued for repository A's own run must not be mistaken for

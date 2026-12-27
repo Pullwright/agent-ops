@@ -678,7 +678,16 @@
      **consecutive** Co-Ordinator `attempt-failed` events carrying **one
      identical detail**, with no Co-Ordinator success (`stage-end`, stage
      `coordinator`, exit 0) for that same repository anywhere in the fleet
-     in between — **grouped by the event's own `repo` field** (agent-ops#1630),
+     in between — except a `stage-end` exit 0 whose own `cycle` also carries
+     an `attempt-failed` for this stage with `stage_failure: true` (issue
+     #3179): a stage can exit 0 while the attempt it made nonetheless
+     failed — an empty or unparseable final message logs its own `stage-end`
+     before the matching `attempt-failed` — and that is not a success this
+     requirement treats as breaking the run; the failure simply continues
+     (or starts) the count like any other. Joined on the event's own `cycle`
+     field, copying the join `lib/stage-health.sh`'s `stage_health_verdicts`
+     already uses for the identical problem (TD-PPagop-26082504) — never on
+     `repo` alone — **grouped by the event's own `repo` field** (agent-ops#1630),
      so one repository's own deterministic failure accumulates its own
      consecutive count independently of every other configured repository,
      printing one JSON-Lines object per repository (plus one for the
@@ -1009,10 +1018,18 @@
    `crash_loop_verdict` takes STAGE as a second, optional argument
    (default `coordinator`); the same reduction — grouped by `repo`,
    identical-detail consecutive failures, any same-stage success resets the
-   count — runs a second time, in the same 1b block, for `approver`
+   count, except a same-cycle `stage-end` exit 0 whose own `stage_failure:
+   true` `attempt-failed` names a failed attempt rather than a success —
+   runs a second time, in the same 1b block, for `approver`
    (agent-ops#2994): the Approver's own repeated rounds with no parseable
    verdict (requirement 43), each logging `attempt-failed` with `stage:
-   "approver"` instead of a bare `warning`. `crash_loop_reverify` dispatches
+   "approver"` instead of a bare `warning`, and the identical "`stage-end`
+   exit 0 then its own cycle's `attempt-failed`" sequence for an empty or
+   unparseable final message — the shape this class exists to count, and the
+   one the `cycle` join above (issue #3179) was needed for, since without it
+   every one of those rounds reset the count the moment its own `stage-end`
+   was read, pinning it at one however many times it repeated.
+   `crash_loop_reverify` dispatches
    `approver` exactly as it does `coordinator`, so a deferred filing retry
    for this class is re-verified rather than silently dropped. The two
    classes escalate under their own item refs (`crash-loop:approver[:repo]`
