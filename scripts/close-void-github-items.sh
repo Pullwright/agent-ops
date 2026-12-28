@@ -41,8 +41,10 @@
 #                             TD-PPagop-26081409 and to `redhead` by issue
 #                             #3048). Its sibling shape,
 #                             `pr-<n>-superseded-<head-sha>` (a Dependabot bump
-#                             a newer open bump has made moot, requirement 3s),
-#                             makes the opposite claim — the pull request
+#                             a newer open bump has made moot, requirement 3s;
+#                             or an agent PR of ours a different, already-
+#                             merged pull request has made moot, requirement
+#                             3ab), makes the opposite claim — the pull request
 #                             itself is moot, not merely its conflict — so it
 #                             is *not* excluded: it closes through the ordinary
 #                             `pr-<n>-…` branch above like any other pull

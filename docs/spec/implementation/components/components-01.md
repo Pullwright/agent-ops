@@ -312,14 +312,15 @@ What exists, and the requirements each part answers to:
    asserts it against `pipeline_reconciles_marker`'s own output, the same way
    it pins the header above.
 3g. <a id="impl-c-3g"></a>`scripts/gather-merge-conflicts.sh` implementing requirement 3g (extended by
-   requirement 3s for Dependabot's own PRs): given a
+   requirement 3s for Dependabot's own PRs and requirement 3ab for an agent
+   PR of ours): given a
    repo slug, PR label and branch prefix, prints the JSON array of ready-but-
    conflicted PRs — this system's own (open, non-draft, ours, `mergeable`
    definitively `CONFLICTING`) and Dependabot's own (same, but by authorship
    instead of label/branch) — each carrying the PR's body verbatim, its base,
-   and a head-SHA-scoped ref; a Dependabot entry additionally carries `bot:
-   true`, `rebase_requested`, `superseded_by` and (when superseded)
-   `superseded_evidence`. Fails safe to `[]` (exit 0). Must pass `shellcheck`.
+   a head-SHA-scoped ref, `superseded_by` and (when superseded)
+   `superseded_evidence`; a Dependabot entry additionally carries `bot: true`
+   and `rebase_requested`. Fails safe to `[]` (exit 0). Must pass `shellcheck`.
 3s. <a id="impl-c-3s"></a>`lib/dependabot-bump.sh` and `scripts/nudge-dependabot-rebase.sh`
    implementing requirement 3s. The library holds `DEPENDABOT_LOGIN`
    (`app/dependabot`, the login Dependabot's PRs carry through `gh`'s

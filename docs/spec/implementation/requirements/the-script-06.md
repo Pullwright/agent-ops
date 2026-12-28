@@ -436,9 +436,8 @@
      which claim is being made, requirement 34k's act-on-void step *does* close
      the pull request (TD-PPagop-26081304): unlike `pr-<n>-conflict-…`, which
      stays excluded because that shape also covers a live, unconflicted PR of
-     ours whose conflict merely resolved, `pr-<n>-superseded-…` names only a
-     Dependabot bump the void itself says is moot, so closing it discards
-     nothing.
+     ours whose conflict merely resolved, `pr-<n>-superseded-…` names a pull
+     request the void itself says is moot, so closing it discards nothing.
 
    `prompts/coordinator.md` states the first-sighting case explicitly, as a
    named third treatment alongside superseded and takeover, rather than

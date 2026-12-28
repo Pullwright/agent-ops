@@ -3,15 +3,17 @@
 # gather-merge-conflicts.sh — pre-fetch a repo's pull requests that are otherwise
 # ready for review or ready to merge but blocked by a conflict with their base
 # (requirement 3g), plus Dependabot's own conflicted bumps (requirement 3s,
-# issue #250).
+# issue #250) and an agent PR of ours made redundant by an already-merged
+# sibling (requirement 3ab, issue #2939).
 #
 # Given a repo slug, print a JSON array of merge-conflict candidates: open,
 # *non-draft* PRs whose `mergeable` is definitively CONFLICTING, and which are
 # either ours (this system raised them) or Dependabot's own. Each is
 # finished-looking work that a human is (implicitly or explicitly) waiting to
 # land, held up only by the base branch having advanced underneath it — a
-# rebase-and-resolve away from mergeable again, or (for Dependabot's own PRs,
-# which this system does not force-push) a bot-aware nudge-then-takeover away.
+# rebase-and-resolve away from mergeable again (or, when superseded, redundant
+# entirely), or (for Dependabot's own PRs, which this system does not
+# force-push) a bot-aware nudge-then-takeover away.
 #
 # Usage: gather-merge-conflicts.sh <owner/repo> <pr-label> <branch-prefix> [tech-debt-branch-prefix]
 #
@@ -19,8 +21,8 @@
 #   {
 #     "source": "merge-conflicts",
 #     "ref": "pr-57-conflict-1a2b3c4d5e6f", // stable, scoped to THIS head; a
-#                                             // Dependabot candidate superseded
-#                                             // by a newer bump instead mints
+#                                             // candidate superseded by
+#                                             // another PR instead mints
 #                                             // "pr-57-superseded-1a2b3c4d5e6f"
 #                                             // (see the "superseded_by" note below)
 #     "number": 57,
@@ -38,29 +40,39 @@
 #     "conflicted_paths": ["CHANGELOG.md", "scripts/state-sync.sh"] // or null
 #                                             // (see "Which files conflicted"
 #                                             // below), never []
+#     "superseded_by": null        // another already-merged pull request's
+#                                   // number, when this agent PR's own
+#                                   // tracking issue (branch shaped
+#                                   // "agent/<n>") was closed by that
+#                                   // different pull request and this PR's
+#                                   // own diff touches nothing it doesn't
+#                                   // (requirement 3ab) — this PR is moot.
+#                                   // When set, `ref` above mints the distinct
+#                                   // "pr-<n>-superseded-<head-sha>" shape
+#                                   // instead of "pr-<n>-conflict-<head-sha>",
+#                                   // so requirement 34k can close this PR on
+#                                   // the void without re-admitting an
+#                                   // unrelated, merely-conflicted PR of ours
+#                                   // that happens to share the conflict shape
+#     "superseded_evidence": null  // present only when superseded_by is —
+#                                   // pre-formatted, corroboration-safe
+#                                   // evidence text a Co-Ordinator can copy
+#                                   // verbatim into a `voided` entry (see the
+#                                   // note below)
 #   }
 #
-# A Dependabot candidate carries the same shape plus three fields
+# A Dependabot candidate carries the same shape plus two fields
 # (requirement 3s):
 #   "bot": true,
 #   "rebase_requested": false,   // has this system already asked Dependabot
 #                                 // to rebase THIS head, and it is still
 #                                 // conflicting? (a marker comment, scoped to
 #                                 // the head SHA — see lib/dependabot-bump.sh)
-#   "superseded_by": null        // another open Dependabot PR's number, when
-#                                 // it bumps the same dependency to a newer
-#                                 // version than this one — this PR is moot.
-#                                 // When set, `ref` above mints the distinct
-#                                 // "pr-<n>-superseded-<head-sha>" shape
-#                                 // instead of "pr-<n>-conflict-<head-sha>",
-#                                 // so requirement 34k can close this PR on
-#                                 // the void without re-admitting an
-#                                 // unrelated, merely-conflicted PR of ours
-#                                 // that happens to share the conflict shape
-#   "superseded_evidence": null  // present only when superseded_by is —
-#                                 // pre-formatted, corroboration-safe evidence
-#                                 // text a Co-Ordinator can copy verbatim into
-#                                 // a `voided` entry (see the note below)
+#
+# For a Dependabot candidate, `superseded_by` instead names another open
+# Dependabot PR's number, when it bumps the same dependency to a newer version
+# than this one; `superseded_evidence` is worded for that case accordingly
+# (see the note below).
 #
 # ## Why the Script fetches this and not the Co-Ordinator
 #
@@ -97,7 +109,7 @@
 #     scripts/nudge-dependabot-rebase.sh); a `bot` candidate's `branch`
 #     stays the bot's own, informational only.
 #
-# ## Rebase-requested and supersession, for a `bot` candidate
+# ## Rebase-requested (a `bot` candidate only) and supersession (either)
 #
 # `rebase_requested` is read, never written, here: it is true iff a comment
 # already on the PR carries `dependabot_rebase_marker` for *this exact* head
@@ -109,23 +121,31 @@
 # `rebase_requested: false` for — one definition of the rule (requirement
 # 34a), read by one script and acted on by the other.
 #
-# `superseded_by` compares this PR's Dependabot branch against every other
-# open Dependabot PR in the same read (`dependabot_newer_open_pr`,
-# lib/dependabot-bump.sh): same family (dependency + package manager, read off
-# the branch name), strictly newer target version. When set, `superseded_evidence`
+# For a `bot` candidate, `superseded_by` compares this PR's Dependabot branch
+# against every other open Dependabot PR in the same read
+# (`dependabot_newer_open_pr`, lib/dependabot-bump.sh): same family (dependency
+# + package manager, read off the branch name), strictly newer target version.
+# For a non-bot "ours" candidate whose head branch is shaped `agent/<n>`,
+# `superseded_by` instead comes from lib/agent-supersession.sh (requirement
+# 3ab): issue `<n>` is closed, a *different*, already-merged pull request
+# closed it, nobody has reviewed or commented on this candidate as a human,
+# and every file this candidate's own diff still touches is also touched by
+# that closing pull request's own diff — all four re-derived live. Either
+# path, when `superseded_by` is set, `superseded_evidence`
 # is pre-formatted so a Co-Ordinator can paste it into a `voided` entry's
 # `evidence` **verbatim** rather than composing its own citation: the guard
 # that corroborates a void (lib/void-guard.sh) treats "PR #N" — bare, or as a
 # `.../pull/N` URL, either one resolved live (issue #300) — as a claim that PR
 # *implements* the item, and checks its body and branch for the item's own id
 # — which the superseding PR will never carry (it is a different, independent
-# bump). Citing this PR's *own* number is what the guard trusts on the id
+# bump or a different, independent fix). Citing this PR's *own* number is what
+# the guard trusts on the id
 # alone for a `pr-<n>-…` item cited in the entry's own repo, as a bare
 # citation always is (its id is minted from that very PR), so the
 # pre-formatted text below cites this PR's number for that reason and names
 # the superseding PR only by its branch name — neither "PR #N" nor a
 # `.../pull/N` URL, both of which the guard would fetch live and refuse, since
-# a different, independent bump never carries this item's id — precise, not
+# a different, independent bump or fix never carries this item's id — precise, not
 # evasive: the claim being corroborated is "this PR (its own number) is
 # superseded", not "that PR did this PR's work".
 #
