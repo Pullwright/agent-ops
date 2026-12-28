@@ -334,8 +334,7 @@
    open, non-draft, `mergeable` exactly `CONFLICTING`, authored by
    `DEPENDABOT_LOGIN` (`app/dependabot`, `lib/dependabot-bump.sh`) — regardless
    of `pr_label` or `branch_prefix`, neither of which a bot PR ever carries.
-   Each such entry carries `bot: true` and three fields no ours-by-label entry
-   does:
+   Each such entry carries `bot: true` and three fields:
 
    - `rebase_requested` — true iff a comment already on the PR carries
      `dependabot_rebase_marker` scoped to *this exact* head SHA (12 hex

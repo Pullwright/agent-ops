@@ -27,12 +27,14 @@
    different pull request never carries this item's id. The minted `ref`
    becomes `pr-<n>-superseded-<head-sha>` instead of `pr-<n>-conflict-
    <head-sha>` on the identical terms requirement 3s's own Dependabot
-   detection already gives that shape. Absent any of the four conditions —
-   the branch is not shaped `agent/<n>`, the issue is open, no different
+   detection already gives that shape. Absent any one of them — the branch is
+   not shaped `agent/<n>`, the issue is open, no different
    merged pull request closed it, a human has reviewed or commented, or the
    candidate's own diff still changes a file the closing pull request does
    not — the candidate keeps the ordinary `-conflict-` shape, exactly as a
    non-bot candidate always has. `lib/void-guard.sh`'s `void_finishing_pr_
-   reason` re-derives all four live, at void time, never trusting this
-   cycle's own read (requirement 34d) — see that requirement's own
-   `pr-<n>-superseded-…` bullet.
+   reason` re-derives every one of them live, at void time, never trusting
+   this cycle's own read (requirement 34d) — see that requirement's own
+   `pr-<n>-superseded-…` bullet. The Co-Ordinator's own treatment of a
+   superseded entry of ours is the Dependabot half's unchanged — void it,
+   never select it (`prompts/coordinator.md`, "Merge conflicts").
