@@ -2076,10 +2076,11 @@ log_needs_refinement_items() {
 # one thing not collected.
 #
 # A third outcome, issue #2937: an entry whose item the fleet already holds
-# void (or 34p-escalated) is still collected into `coord_recorded_voided_json`
-# — the Co-Ordinator did re-evaluate it, so corroboration must still be able
-# to account for it — but writes neither a pass nor a refusal. The guard
-# itself never runs for it. Before this, a `project-review`/`failed-runs`/
+# void is still collected into `coord_recorded_voided_json` — the
+# Co-Ordinator did re-evaluate it, so corroboration must still be able to
+# account for it — but writes neither a pass nor a refusal. The guard itself
+# never runs for it (a 34p-escalated-but-not-void item is not covered by this
+# skip — see the call below). Before this, a `project-review`/`failed-runs`/
 # `implementation-plan` ref the Co-Ordinator re-proposed voiding after an
 # earlier cycle's void had already been accepted ran the guard again, was
 # refused (these sources' evidence rarely resolves the same way twice), and

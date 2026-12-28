@@ -732,7 +732,9 @@
    #2937).** `test/verdict-corroboration.test.sh` passes: `log_voided_items`,
    fed a
    `voided` entry whose item `candidate_void_or_escalated` finds already void
-   (or 34p-escalated) in the global `void_json`, writes neither an `item-void`
+   in the global `void_json` (the call site passes a literal `'[]'` for the
+   escalated set, so an escalated-but-not-void item is not, and is not
+   fixture-covered here — see requirement 18), writes neither an `item-void`
    nor a `warning`/`attempt-failed` pair, never calls `void_guard_reason` at
    all (the stub records every call, and the assertion is that it recorded
    none), and still folds the entry into

@@ -1041,10 +1041,12 @@
       at all because every candidate was skipped as pre-claimed stands down
       with reason "every candidate was already claimed before this cycle's
       Co-Ordinator ran — skipped without an attempt". One that attempted
-      nothing because every candidate was refused by the backstop above
-      stands down with "every candidate was still void or 34p-escalated —
-      refused without an attempt" instead, named ahead of the pre-claimed
-      reason where a cycle saw both. This `stand-down`
+      nothing because every candidate was refused by the void/escalation
+      check above (a backstop for the nine pre-fetched bands; the derived
+      three's only exclusion) stands down with "every candidate was still
+      void or 34p-escalated — refused without an attempt" instead, named
+      ahead of the pre-claimed reason where a cycle saw both. This
+      `stand-down`
       event also carries the same distinction structured, as `cause` —
       `raced`, `unreachable`, `pre-claimed`, `untraceable` or
       `void-or-escalated` (requirement

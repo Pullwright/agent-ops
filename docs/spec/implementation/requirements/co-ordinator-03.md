@@ -79,9 +79,13 @@
       conclusively is already done, which saves an entire Implementer run — with
       the `reason` and the `evidence` requirement 34c has always demanded, and
       subject to requirement 34d's guard, which records an unevidenced or
-      refuted entry as blocked instead — **unless the item is already void (or
-      34p-escalated) on the fleet log, in which case neither the guard nor a
-      fresh block runs** (`log_voided_items`, issue #2937): the entry is still
+      refuted entry as blocked instead — **unless the item is already void
+      on the fleet log, in which case neither the guard nor a
+      fresh block runs** (`log_voided_items`, issue #2937; it checks only the
+      void set here, never the 34p-escalated one — escalated-but-not-void
+      stays eligible for a fresh void attempt, since an escalation is a
+      different gate from this one's own void-corroboration concern): the
+      entry is still
       accounted for (requirement 3t's corroboration still sees it), but a
       repeat `voided` report for a settled item writes nothing further. Without
       this, a stable id a re-fetched source can propose voiding more than
