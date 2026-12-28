@@ -2028,6 +2028,30 @@ assert_eq "a repo array that will not parse scopes nothing rather than everythin
 assert_eq "an empty repo array — a cycle engaging nothing — keeps only fleet-wide blocks" \
   '["58"]' "$(jq -c '[.[].item]' <<<"$(coordinator_blocked_view "$wordy_blocked" '[]')")"
 
+# --- coordinator_blocked_view: a blocked entry already void or 34p- ----------
+# --- escalated is dropped too (issue #2937) ----------------------------------
+# A project-review/failed-runs/implementation-plan ref carries no pre-fetched
+# band of its own for `exclude_blocked_or_void_items`'s own two passes to have
+# excluded it from — `blocked` was the one channel still able to hand the
+# Co-Ordinator a stale reference to an item the fleet had already accepted
+# void, every cycle after the acceptance, forever.
+cbv_blocked='[{"repo":"o/r","item":"review-2026-09-21-R-05","ts":"t","detail":"stale"},{"repo":"o/r","item":"53","ts":"t","detail":"still open"},{"repo":"o/r","item":"59","ts":"t","detail":"34p-escalated"},{"item":"58","ts":"t","detail":"a fleet-wide block naming no repo"}]'
+cbv_void='[{"repo":"o/r","item":"review-2026-09-21-R-05"}]'
+cbv_escalated='[{"repo":"o/r","item":"59"}]'
+out="$(coordinator_blocked_view "$cbv_blocked" '[{"slug":"o/r"}]' "$cbv_void" "$cbv_escalated")"
+assert_eq "a blocked entry matching the void extract, or the escalated one, is dropped — the rest kept" \
+  '["53","58"]' "$(jq -c '[.[].item]' <<<"$out")"
+assert_eq "an entry matching a different repo's void is kept" "true" \
+  "$(jq -c '[.[].item] | any(. == "53")' <<<"$(coordinator_blocked_view "$cbv_blocked" '[{"slug":"o/r"}]' '[{"repo":"o/other","item":"53"}]' '[]')")"
+assert_eq "a repo-less void entry matches every repo, including a candidate's specific one" \
+  "false" "$(jq -c '[.[].item] | any(. == "53")' <<<"$(coordinator_blocked_view "$cbv_blocked" '[{"slug":"o/r"}]' '[{"item":"53"}]' '[]')")"
+assert_eq "omitting void/escalated entirely (every pre-existing caller) is unaffected" \
+  '["review-2026-09-21-R-05","53","59","58"]' \
+  "$(jq -c '[.[].item]' <<<"$(coordinator_blocked_view "$cbv_blocked" '[{"slug":"o/r"}]')")"
+assert_eq "malformed void/escalated fails open — nothing is dropped on their account" \
+  '["review-2026-09-21-R-05","53","59","58"]' \
+  "$(jq -c '[.[].item]' <<<"$(coordinator_blocked_view "$cbv_blocked" '[{"slug":"o/r"}]' 'not json' 'also not json')")"
+
 # --- the generic pass covers every pre-fetched band but `issues` -------------
 # The band list is inline shell, not a function, so this is the one assertion
 # that can hold it to the repo entry it filters. `human_visibility` is the band

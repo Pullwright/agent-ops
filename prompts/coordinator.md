@@ -1424,17 +1424,16 @@ you, the same deterministic pass that drops a stale blocked one (see "What you
 receive" above): **you will never encounter a void candidate in any of those
 nine arrays**, so there is nothing to check and nothing missing by not having
 a list. For the three sources you still derive yourself — `project-review`,
-`failed-runs`, `implementation-plan` — there was never a pre-fetched array for
-the Script to filter, so there is likewise no list of their past voids for you
-to consult; your only defence against re-proposing one is the same live
-judgement "Voiding an item yourself" below already asks of you on every
-candidate you evaluate. This costs nothing extra for `project-review`, whose
-recommendations are filed under fresh ids on every re-run — no existing void
-could ever have covered a current one anyway, list or no list — and for
-`failed-runs`/`implementation-plan` it means, at worst, that a void
-rediscovered this cycle is voided again rather than recognised from a list;
-the Script's own void corroboration (below) still catches and records it
-exactly as it always has.
+`failed-runs`, `implementation-plan` — there was never a pre-fetched array
+for the Script to filter, so there is likewise no list of their past voids
+for you to consult; your only defence against re-proposing one is the same
+live judgement "Voiding an item yourself" below already asks of you on every
+candidate you evaluate. A project-review ref keeps its id for as long as its
+review folder stays newest, often for weeks, so re-proposing an old void is
+a real cost (issue #2937) — though not a compounding one: the Script skips
+the guard outright for an already-void item, writing no fresh refusal and
+pinning no new block, and refuses a void or 34p-escalated candidate at
+selection regardless of source.
 
 A void item, wherever it comes from, describes **no work at all** — not an
 obstacle in front of real work, which is what `blocked` is for. **Never** put

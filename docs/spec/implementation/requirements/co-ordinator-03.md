@@ -79,4 +79,14 @@
       conclusively is already done, which saves an entire Implementer run — with
       the `reason` and the `evidence` requirement 34c has always demanded, and
       subject to requirement 34d's guard, which records an unevidenced or
-      refuted entry as blocked instead.
+      refuted entry as blocked instead — **unless the item is already void (or
+      34p-escalated) on the fleet log, in which case neither the guard nor a
+      fresh block runs** (`log_voided_items`, issue #2937): the entry is still
+      accounted for (requirement 3t's corroboration still sees it), but a
+      repeat `voided` report for a settled item writes nothing further. Without
+      this, a stable id a re-fetched source can propose voiding more than
+      once — `project-review`'s own recommendation refs keep their id for as
+      long as their review folder stays the newest one, often for weeks —
+      ran the guard again on every repeat proposal, and a refusal's own
+      `unblock_condition` read as an invitation for the very next cycle to
+      propose voiding the same already-void item again, without limit.

@@ -718,3 +718,29 @@
    (`test/noop-skip.test.sh`) is unaffected and still hashes both extracts,
    untrimmed, exactly as before this requirement.
 
+   `coordinator_blocked_view` additionally takes the void and 34p-escalated
+   extracts and drops a `blocked` entry whose own (repo, item) matches either
+   (issue #2937): `test/cycle-state.test.sh` passes a blocked entry alongside
+   a void entry naming the same repo and item and asserts it is gone from the
+   view, leaves an entry alone when the matching void/escalated entry names a
+   different repo, honours a repo-less void/escalated entry against every
+   repo, and confirms a caller that omits either argument (every pre-existing
+   one- and two-argument call site) sees the identical output as before this
+   requirement's extension.
+2u. <a id="impl-ac-2u"></a>**A `voided` entry for an item the fleet already holds void is
+   recognised and accounted for, never re-refused (requirement 18, issue
+   #2937).** `test/cycle-state.test.sh` passes: `log_voided_items`, fed a
+   `voided` entry whose item `candidate_void_or_escalated` finds already void
+   (or 34p-escalated) in the global `void_json`, writes neither an `item-void`
+   nor a `warning`/`attempt-failed` pair, never calls `void_guard_reason` at
+   all (stubbed to fail the test if invoked), and still folds the entry into
+   `coord_recorded_voided_json` so requirement 3t's corroboration can account
+   for it. A `voided` entry for an item *not* already void reaches the guard
+   exactly as before — proving the new check is additive, not a replacement
+   for requirement 34d's own corroboration — and a malformed `void_json`
+   fails open to the guard running, never to a silent skip. Replayed against
+   the shape of the `review-2026-09-21-R-05` incident (an accepted void
+   followed by repeated same-item `voided` reports), the fixture asserts zero
+   `attempt-failed`/`warning` events after the first accepted void, where the
+   unfixed code recorded one per repeat.
+

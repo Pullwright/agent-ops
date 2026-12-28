@@ -619,8 +619,12 @@
    `test/cycle-state.test.sh` passes: `open_blocked_items` drops a blocked item
    that a later `item-void` covers, keeps one whose void was itself cleared by
    an `unvoided`, honours a repo-less void across every repo, and returns the
-   entry otherwise untouched — while `blocked_items` beside it still reports the
-   raw requirement 34 set, since the Co-Ordinator is owed both. Then assert it
+   entry otherwise untouched — while `blocked_items` beside it still reports
+   the raw, un-subtracted requirement 34 set, for `open_blocked_items`'s own
+   composition and the dashboard's blocked table (requirement 34a); the
+   Co-Ordinator reads neither of these two directly, only the narrower,
+   separately void-subtracted `coordinator_blocked_view` (requirement 3u,
+   issue #2937). Then assert it
    through the Publisher: `test/publish-dashboard.test.sh` passes with a log
    carrying a blocked-and-void item, which must appear in `data.js`'s `void[]`
    and **not** in its `blocked[]`. Assert the double negative too — an ordinary

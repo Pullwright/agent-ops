@@ -566,23 +566,48 @@ exclude_decision_pending_items() {  # <candidates-json> <repo> <decisions-json> 
 # as exclude_blocked_or_void_items: a parse failure here must not silently
 # empty the Co-Ordinator's only remaining view of blocked state — and a repo
 # array that will not parse scopes nothing rather than everything.
-coordinator_blocked_view() {  # <blocked-json> [<ordered-repos-json>]
-  local blocked="$1" repos="${2:-}" slugs='null'
+#
+# VOID_JSON/ESCALATED_JSON (issue #2937): a blocked entry whose own (repo,
+# item) matches an accepted void or a 34p escalation is dropped before this
+# view is built, the same repo-or-blank match `exclude_blocked_or_void_items`
+# already uses. Before this, a project-review/failed-runs/implementation-plan
+# ref that a refused re-void had pinned as `attempt-failed` kept resurfacing
+# in this same list every cycle after the item was later accepted void —
+# `blocked` is the one channel that still reaches those three
+# Co-Ordinator-derived sources (they carry no pre-fetched band of their own
+# for a void pass to filter), so an already-settled void kept being handed
+# back as if it were still open work to adjudicate. Both default to `[]`, so
+# every existing one- or two-argument caller is unaffected.
+coordinator_blocked_view() {  # <blocked-json> [<ordered-repos-json>] [<void-json>] [<escalated-json>]
+  local blocked="$1" repos="${2:-}" void="${3:-[]}" escalated="${4:-[]}" slugs='null' docs
   if [[ -n "$repos" ]] && jq -e 'type == "array"' <<<"$repos" >/dev/null 2>&1; then
     slugs="$(jq -c '[.[] | .slug? // empty | tostring]' <<<"$repos" 2>/dev/null)" || slugs='null'
     [[ -n "$slugs" ]] || slugs='null'
   fi
-  jq -c --argjson slugs "$slugs" '
+  jq -e 'type == "array"' <<<"$void" >/dev/null 2>&1 || void='[]'
+  jq -e 'type == "array"' <<<"$escalated" >/dev/null 2>&1 || escalated='[]'
+  # VOID_JSON/ESCALATED_JSON travel on stdin beside BLOCKED_JSON, never in
+  # argv, for the same requirement-4g reason exclude_blocked_or_void_items's
+  # own header gives — both are unbounded fleet-wide extracts that have
+  # already crossed MAX_ARG_STRLEN once.
+  docs="$(printf '%s\n' "$blocked" "$void" "$escalated")"
+  jq -nc --argjson slugs "$slugs" '
     def one_line($n):
       (split("\n")[0]) as $l
       | if ($l | utf8bytelength) <= $n then $l else ($l[0:$n] + "…") end;
-    [ .[]
-      | (.repo // "") as $r
+    input as $blocked | input as $void | input as $escalated
+    | ($void + $escalated) as $dropped
+    | [ $blocked[]
+      | . as $b
+      | (($b.item // "") | tostring) as $bi
+      | ($b.repo // "") as $r
+      | select(($dropped | any(((.item // "") | tostring) == $bi
+                               and ((.repo // "") == "" or (.repo // "") == $r))) | not)
       | select($slugs == null or $r == "" or any($slugs[]; . == $r))
       | {item, ts, detail: (.detail | if type == "string" then one_line(200) else . end)}
         + (if has("repo") then {repo} else {} end)
         + (if has("recheck_clean_ts") then {recheck_clean_ts} else {} end) ]' \
-    <<<"$blocked" 2>/dev/null || printf '%s' "$blocked" # TD-PPagop-26081407: passes test 2 -- falls back to the unfiltered $1, a value the caller already accepted
+    <<<"$docs" 2>/dev/null || printf '%s' "$blocked" # TD-PPagop-26081407: passes test 2 -- falls back to the unfiltered $1, a value the caller already accepted
 }
 
 # Requirement 4j/issue #643, narrowed by agent-ops#1379: the `refinements`
@@ -2050,6 +2075,18 @@ log_needs_refinement_items() {
 # entry naming no item is the one thing that records nothing, and it is the
 # one thing not collected.
 #
+# A third outcome, issue #2937: an entry whose item the fleet already holds
+# void (or 34p-escalated) is still collected into `coord_recorded_voided_json`
+# — the Co-Ordinator did re-evaluate it, so corroboration must still be able
+# to account for it — but writes neither a pass nor a refusal. The guard
+# itself never runs for it. Before this, a `project-review`/`failed-runs`/
+# `implementation-plan` ref the Co-Ordinator re-proposed voiding after an
+# earlier cycle's void had already been accepted ran the guard again, was
+# refused (these sources' evidence rarely resolves the same way twice), and
+# the resulting `attempt-failed` block's own `unblock_condition` invited the
+# very next cycle to propose voiding it again — compounding without limit
+# (`review-2026-09-21-R-05` alone drew 49 such refusals over a month).
+#
 # `flags_json` is read once, here, rather than once per entry inside the
 # loop below (issue #508): within one invocation the union log is a snapshot
 # already fixed before this function runs, so `draft_obsolete_flags` gives
@@ -2073,6 +2110,30 @@ log_voided_items() {
     # (TD-PPagop-26081406).
     coord_recorded_voided_json="$(jq -nc 'input as $arr | input as $e | $arr + [$e]' \
       <<<"$coord_recorded_voided_json"$'\n'"$entry")"
+
+    # Issue #2937: an item the fleet already holds void needs no fresh
+    # corroboration — the guard ran once already, the cycle an earlier
+    # `voided` entry for the same item was first accepted, and running it
+    # again on the same already-settled fact only manufactures a fresh
+    # refusal: the `attempt-failed` block below, whose own
+    # `unblock_condition` ("Establish from the repository itself whether this
+    # item describes any remaining work.") is exactly the invitation that
+    # produced the next cycle's re-void, which produced the next refusal, on
+    # and on (`review-2026-09-21-R-05` drew 49 of these over a month before
+    # this check existed). `void_json` here is the fleet's void state as it
+    # stood before this cycle's own Co-Ordinator engagements ran
+    # (lib/candidate-gather.sh) — not a state this same loop could have just
+    # mutated — so an item voided for the first time this cycle, by this same
+    # engagement, still reaches the guard below exactly as before; only a
+    # re-vote on an item some earlier cycle already got accepted is skipped,
+    # silently, with neither a fresh `item-void` nor a fresh refusal written.
+    # Escalated-but-not-void is deliberately not checked here: an item can be
+    # 34p-escalated while genuinely still blocked, and this function's whole
+    # concern is void corroboration, not the escalation gate requirement 34p
+    # owns.
+    if candidate_void_or_escalated "$repo" "$item" "${void_json:-[]}" '[]'; then
+      continue
+    fi
 
     if refusal="$(void_guard_reason "$entry" "$repos" "$(void_obsolete_ctx_json "$repo" "$flags_json")")"; then
       log_event "item-void" "$(item_event_fields "coordinator" "$reason" "$repo" "$item" \

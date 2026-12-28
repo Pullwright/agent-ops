@@ -1345,10 +1345,21 @@
     (requirement 35a, clauses 1 and 2) and the monitoring dashboard's Blocked
     items table (`docs/spec/dashboard/README.md`).
 
-    The Co-Ordinator's own input is **not** reduced. It is handed the blocked
-    list and the void list side by side (requirement 18), and requirement 34c
-    means it to see both: "skip this for now, and clear it when the impediment
-    goes" and "never select this again, and never clear it" are different
-    instructions, and an item that has become the second is one the Co-Ordinator
-    must be told about under the state that binds it.
+    The Co-Ordinator's own input does not carry this reduction, nor the void
+    list it would be computed from — requirement 3u (issue #320) withdraws the
+    void array entirely, for every source, once every pre-fetched band the
+    Script hands the Co-Ordinator had already been void-filtered before the
+    Co-Ordinator ever ran, making a raw list for it to apply that judgement to
+    by eye redundant. What the Co-Ordinator is still handed is `blocked`
+    (`coordinator_blocked_view`, lib/candidate-select.sh) — narrower than this
+    requirement's own `blocked_items`, and, since issue #2937, with a `blocked`
+    entry that is itself already void or 34p-escalated dropped from it too,
+    rather than left for the Co-Ordinator to notice is stale by eye. This still
+    serves requirement 34c's "skip this for now, and clear it when the
+    impediment goes" for `issues`' own live re-check duty (requirement 18a) and
+    the three Co-Ordinator-derived sources' exclusion-1 check (requirement
+    16); it is simply never paired with a void list the Co-Ordinator could read
+    "never select this again, and never clear it" off of, because no source
+    offers it a candidate the Script has not already excluded on that very
+    ground.
 

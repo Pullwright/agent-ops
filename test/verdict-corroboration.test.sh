@@ -357,6 +357,11 @@ assert_eq "malformed policy JSON degrades to treating the policy as absent" "2" 
 
 log_needs_refinement_items_src="$(extract_function log_needs_refinement_items)"
 log_voided_items_src="$(extract_function log_voided_items)"
+# log_voided_items (issue #2937) calls candidate_void_or_escalated directly —
+# lifted here too, ahead of every call below, so every one of this file's
+# existing log_voided_items calls exercises it for real rather than hitting
+# an undefined command the `if` around it happens to read as "not void".
+candidate_void_or_escalated_src="$(extract_function candidate_void_or_escalated)"
 if [[ "$log_needs_refinement_items_src" != *"coord_recorded_refinement_json"* ]]; then
   printf 'FAIL - could not extract log_needs_refinement_items from agent-cycle.sh (renamed, moved, or no longer collecting?)\n'
   exit 1
@@ -365,8 +370,13 @@ if [[ "$log_voided_items_src" != *"coord_recorded_voided_json"* ]]; then
   printf 'FAIL - could not extract log_voided_items from agent-cycle.sh (renamed, moved, or no longer collecting?)\n'
   exit 1
 fi
+if [[ "$candidate_void_or_escalated_src" != *'candidate_void_or_escalated()'* ]]; then
+  printf 'FAIL - could not extract candidate_void_or_escalated from lib/candidate-select.sh (renamed or moved?)\n'
+  exit 1
+fi
 eval "$log_needs_refinement_items_src"
 eval "$log_voided_items_src"
+eval "$candidate_void_or_escalated_src"
 
 # The stubs. The recorder keeps requirement 34d's real bar and drops the event
 # machinery — which entries it *accepts* is the behaviour under test, and the
@@ -380,7 +390,24 @@ eval "$log_voided_items_src"
 # purposes the real recorder accepts exactly those `refinement_entry_problem`
 # passes.
 record_needs_refinement_block() { refinement_entry_problem "$1" >/dev/null; }
-log_event() { :; }
+# A counter file, not a plain variable: log_voided_items calls void_guard_
+# reason as `refusal="$(void_guard_reason …)"`, a command substitution that
+# forks a subshell, so a variable either stub mutated there would be lost the
+# moment it exits. Read back by the "already void" section below (issue
+# #2937) to prove the guard was, or was not, actually reached — counting
+# matters there in a way the earlier assertions in this file never needed.
+# Defining this once, here, rather than redefining log_event/void_guard_reason
+# a second time further down also keeps shellcheck's SC2329 (a function
+# shadowed by a same-named redefinition before any visible call reads as
+# "never invoked") from flagging these two stubs — see docs/guides/
+# contributing/README.md's "Running the tests" for why a developer host might
+# not catch this and CI will.
+vgr_tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$vgr_tmp_dir"' EXIT
+vgr_calls_file="$vgr_tmp_dir/void-guard-calls.log"
+: > "$vgr_calls_file"
+attempt_failed_count=0
+log_event() { [[ "$1" == "attempt-failed" ]] && attempt_failed_count=$(( attempt_failed_count + 1 )); }
 item_event_fields() { printf '{}'; }
 release_refinement_label() { :; }
 # The machine `obsolete` alternative's ctx (issue #413, WI-10) is lib/merge-
@@ -399,15 +426,19 @@ void_obsolete_ctx_json() { printf '{}'; }
 # below.
 # shellcheck disable=SC2034
 log_file="$SCRIPT_DIR/test/.nonexistent-verdict-corroboration-log.jsonl"
-# The guard refuses TD-REFUSED and passes everything else, standing in for a
-# live-evidence rejection (the reviewer's point: not a shape test, so the
-# projection could never have pre-applied it).
+# The guard refuses TD-REFUSED and review-2026-09-21-R-05 (the latter
+# standing in for a stale citation that never re-resolves, issue #2937's own
+# section below) and passes everything else — a live-evidence rejection (the
+# reviewer's point: not a shape test, so the projection could never have
+# pre-applied it). Every call is recorded to vgr_calls_file, which is the
+# fact under test for the "already void" section: that the guard is not
+# merely refused harmlessly on a repeat, but never reached at all.
 void_guard_reason() {
-  if [[ "$(jq -r '.item // ""' <<<"$1")" == "TD-REFUSED" ]]; then
-    printf 'stub: evidence did not corroborate'
-    return 1
-  fi
-  return 0
+  printf '%s\n' "$(jq -r '.item // ""' <<<"$1")" >> "$vgr_calls_file"
+  case "$(jq -r '.item // ""' <<<"$1")" in
+    TD-REFUSED|review-2026-09-21-R-05) printf 'stub: evidence did not corroborate'; return 1 ;;
+    *) return 0 ;;
+  esac
 }
 
 # Assigned inside the eval'd recording loops, which shellcheck cannot see into
@@ -463,6 +494,59 @@ recorded="$(jq -nc --argjson v "$coord_recorded_voided_json" \
   '{needs_refinement: [], voided: $v}')"
 assert_eq "a refused void still accounts for its item (the block de-eligibles it)" "0" \
   "$(jq 'length' <<<"$(unaccounted_items "$recorded" "$eligible_voids" '{}')")"
+
+# --- voided: an item the fleet already holds void is recognised and -------
+# --- skipped outright, without reaching the guard (issue #2937) -----------
+# `review-2026-09-21-R-05` kept the same id for a month and was re-proposed
+# voided dozens of times after its own first accepted void; each repeat ran
+# void_guard_reason again, which refused it (a stale citation rarely
+# re-resolves), and each refusal pinned a fresh attempt-failed block whose
+# own unblock_condition invited the next cycle to try again. This section
+# replays that shape and asserts the guard is never even called the second
+# time, not merely that its refusal is harmless. void_guard_reason and
+# log_event are the single stubs defined above, already wired to refuse this
+# exact item and to record every call/attempt-failed — reset here rather
+# than redefined, so shellcheck sees one definition of each, not two.
+: > "$vgr_calls_file"
+attempt_failed_count=0
+
+# void_json models the fleet's state immediately after this item's own
+# first accepted void — already void before any of this section's calls run.
+# All 49 repeats ride in a single voided[] array (one Co-Ordinator verdict
+# naming the same item 49 times), rather than 49 separate calls: unlike the
+# fold accumulators this file's argv-cap section exercises below,
+# coord_recorded_voided_json resets to [] at the *top* of every call, so 49
+# one-entry calls would only ever prove the last one, never the whole batch.
+void_json='[{"repo":"org/a","item":"review-2026-09-21-R-05"}]'
+repeat_void='{"repo":"org/a","item":"review-2026-09-21-R-05","reason":"already done","evidence":"e"}'
+wo_repeat="$(jq -nc --argjson a "$repeat_void" --argjson n 49 \
+  '{selected: false, needs_refinement: [], voided: ([range($n) | $a])}')"
+
+log_voided_items "$wo_repeat" '[]'
+assert_eq "replaying 49 repeat voided reports after the item's own accepted void calls the guard zero times" \
+  "0" "$(wc -l < "$vgr_calls_file" | tr -d ' ')"
+assert_eq "...and records zero attempt-failed blocks (the review-2026-09-21-R-05 incident, issue #2937)" \
+  "0" "$attempt_failed_count"
+assert_eq "...yet every one is still accounted for (requirement 3t's corroboration)" \
+  "49" "$(jq 'length' <<<"$coord_recorded_voided_json")"
+
+# A genuinely new item — not already void — still reaches the guard exactly
+# as before: the new check is additive, never a blanket skip.
+: > "$vgr_calls_file"
+fresh_void='{"repo":"org/a","item":"TD-FRESH","reason":"already done","evidence":"e"}'
+wo_fresh="$(jq -nc --argjson a "$fresh_void" '{selected: false, needs_refinement: [], voided: [$a]}')"
+log_voided_items "$wo_fresh" '[]'
+assert_eq "a voided report for an item not already void still reaches the guard" "1" \
+  "$(wc -l < "$vgr_calls_file" | tr -d ' ')"
+
+# A malformed void_json fails open to the guard running, never to a silent
+# skip — the fail-open direction candidate_void_or_escalated's own tests
+# already pin, exercised here through its one real caller.
+void_json='not json'
+: > "$vgr_calls_file"
+log_voided_items "$(jq -nc --argjson a "$repeat_void" '{selected: false, needs_refinement: [], voided: [$a]}')" '[]'
+assert_eq "malformed void_json fails open — the guard still runs rather than silently skipping" \
+  "1" "$(wc -l < "$vgr_calls_file" | tr -d ' ')"
 
 # --- The argv cap (requirement 4g, TD-PPagop-26081406) ---
 #
