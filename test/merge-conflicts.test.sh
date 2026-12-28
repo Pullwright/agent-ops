@@ -186,6 +186,53 @@ if [[ "$1 $2" == "pr list" ]]; then
     if [[ "$a" == "--author" ]]; then cat "$d/dependabot.json"; exit 0; fi
   done
 fi
+# The non-Dependabot half of the `superseded` shape (issue #2939): every
+# extra read `agent_pr_tracking_issue`/`agent_pr_closing_merged_pr`/
+# `agent_pr_has_human_activity`/`agent_pr_files_subset` make for a non-bot
+# "ours" candidate whose branch is shaped `agent/<n>`. None of these fire for
+# a fixture whose branch is not shaped that way (every earlier fixture in
+# this file), so adding them here changes nothing for those.
+if [[ "$1 $2" == "api graphql" ]]; then
+  query=""
+  jqfilter="" prev=""
+  for a in "$@"; do
+    [[ "$a" == query=* ]] && query="${a#query=}"
+    [[ "$prev" == "--jq" ]] && jqfilter="$a"
+    prev="$a"
+  done
+  if [[ "$query" == *closedByPullRequestsReferences* ]]; then
+    [[ -f "$d/closing-pr-response.json" ]] || exit 1
+    jq -c "$jqfilter" "$d/closing-pr-response.json" 2>/dev/null
+    exit 0
+  fi
+  if [[ "$query" == *"reviews(last:100)"* ]]; then
+    [[ -f "$d/reviews-response.json" ]] || exit 1
+    jq -c "$jqfilter" "$d/reviews-response.json" 2>/dev/null
+    exit 0
+  fi
+  exit 1
+fi
+if [[ "$2" == */issues/*/comments ]]; then
+  n="${2%/comments}"; n="${n##*/issues/}"
+  f="$d/comments-$n.json"
+  [[ -f "$f" ]] || exit 1
+  cat "$f"
+  exit 0
+fi
+if [[ "$2" == */issues/* && "$2" != */issues/*/* ]]; then
+  n="${2##*/issues/}"
+  f="$d/issue-$n-state"
+  [[ -f "$f" ]] || exit 1
+  cat "$f"
+  exit 0
+fi
+if [[ "$2" == */pulls/*/files ]]; then
+  n="${2%/files}"; n="${n##*/pulls/}"
+  f="$d/agent-files-$n"
+  [[ -f "$f" ]] || exit 1
+  cat "$f"
+  exit 0
+fi
 exit 1
 STUB
 chmod +x "$tmp_dir/gh"
@@ -456,6 +503,86 @@ done < <(grep '^clone ' "$tmp_dir/git-calls.log" | awk '{print $NF}')
 assert_eq "every bare clone's temp directory is removed when the script exits, not leaked" \
   "no" "$leaked"
 
+# --- The non-Dependabot half of the `superseded` shape (issue #2939): a
+#     conflicting agent PR of ours whose tracking issue was closed by a
+#     different, already-merged PR that already touches every file it still
+#     conflicts on, with nobody reviewing it. A fixture that reproduces
+#     poetic-fiddle #546 (branch agent/541, lost the race) and #545 (merged,
+#     closing #541). ---
+cat > "$tmp_dir/ours.json" <<'JSON'
+[
+  {"number": 546, "title": "fix: advisory bump", "headRefName": "agent/541",
+   "baseRefName": "main", "headRefOid": "02afa30b9041000000000000000000000000000",
+   "isDraft": false, "mergeable": "CONFLICTING", "updatedAt": "2026-10-27T02:28:05Z",
+   "url": "https://github.com/o/r/pull/546", "body": "advisory fix"}
+]
+JSON
+printf '[]\n' > "$tmp_dir/dependabot.json"
+printf 'closed' > "$tmp_dir/issue-541-state"
+jq -nc '{data: {repository: {issue: {closedByPullRequestsReferences:
+  {nodes: [{number: 545, merged: true, headRefName: "agent/544"}]}}}}}' \
+  > "$tmp_dir/closing-pr-response.json"
+jq -nc '{data: {repository: {pullRequest: {author: {login: ""},
+  reviews: {nodes: []}, reviewRequests: {nodes: []}}}}}' \
+  > "$tmp_dir/reviews-response.json"
+printf '[[]]' > "$tmp_dir/comments-546.json"
+printf 'package.json\npackage-lock.json\n' > "$tmp_dir/agent-files-546"
+printf 'package.json\npackage-lock.json\nCHANGELOG.md\n' > "$tmp_dir/agent-files-545"
+
+out_superseded="$(MERGE_CONFLICTS_GH="$tmp_dir/gh" \
+  "$SCRIPT_DIR/scripts/gather-merge-conflicts.sh" o/r autonomous-agent agent/ 2>/dev/null)"
+assert_eq "a conflicting agent PR superseded by a merged sibling mints the superseded ref, not conflict" \
+  "pr-546-superseded-02afa30b9041" "$(jq -r '.[0].ref' <<<"$out_superseded")"
+assert_eq "  ... and carries superseded_by naming the winning PR" \
+  "545" "$(jq -r '.[0].superseded_by' <<<"$out_superseded")"
+assert_contains_json "  ... with pre-formatted evidence citing this PR's own number" \
+  "PR #546" "$(jq -r '.[0].superseded_evidence' <<<"$out_superseded")"
+assert_eq "  ... and never writing '#545' with a PR/pull-request prefix (would fail void-guard corroboration)" \
+  "0" "$(jq -r '.[0].superseded_evidence' <<<"$out_superseded" | grep -ciE '(pr|pull request)[[:space:]]*#545' || true)"
+assert_contains_json "  ... naming the winner by its branch instead" \
+  "agent/544" "$(jq -r '.[0].superseded_evidence' <<<"$out_superseded")"
+assert_eq "  ... carries bot: false" "false" "$(jq -r '.[0].bot' <<<"$out_superseded")"
+
+# A human review on the pull request — #546 was in fact APPROVED — keeps it
+# the ordinary conflict shape: a human's own attention is never overridden.
+jq -nc '{data: {repository: {pullRequest: {author: {login: ""},
+  reviews: {nodes: [{author: {login: "a-human", __typename: "User"},
+                      state: "APPROVED", submittedAt: "2026-10-27T02:28:05Z"}]},
+  reviewRequests: {nodes: []}}}}}' > "$tmp_dir/reviews-response.json"
+out_reviewed="$(MERGE_CONFLICTS_GH="$tmp_dir/gh" \
+  "$SCRIPT_DIR/scripts/gather-merge-conflicts.sh" o/r autonomous-agent agent/ 2>/dev/null)"
+assert_eq "a pull request carrying a human review stays the ordinary conflict shape" \
+  "pr-546-conflict-02afa30b9041" "$(jq -r '.[0].ref' <<<"$out_reviewed")"
+assert_eq "  ... superseded_by is null" "null" "$(jq -r '.[0].superseded_by' <<<"$out_reviewed")"
+jq -nc '{data: {repository: {pullRequest: {author: {login: ""},
+  reviews: {nodes: []}, reviewRequests: {nodes: []}}}}}' \
+  > "$tmp_dir/reviews-response.json"
+
+# A remaining file the winning sibling does not touch also keeps it the
+# ordinary conflict shape: "addresses the remaining diff" is a mechanical,
+# checked claim, not an assumption.
+printf 'package.json\npackage-lock.json\nsrc/only-in-546.js\n' > "$tmp_dir/agent-files-546"
+out_uncovered="$(MERGE_CONFLICTS_GH="$tmp_dir/gh" \
+  "$SCRIPT_DIR/scripts/gather-merge-conflicts.sh" o/r autonomous-agent agent/ 2>/dev/null)"
+assert_eq "a remaining file the winner does not touch also stays the ordinary conflict shape" \
+  "pr-546-conflict-02afa30b9041" "$(jq -r '.[0].ref' <<<"$out_uncovered")"
+printf 'package.json\npackage-lock.json\n' > "$tmp_dir/agent-files-546"
+
+# A branch not shaped `agent/<n>` (a security finding, a review
+# recommendation) names no tracking issue, so the extra reads never even run.
+cat > "$tmp_dir/ours.json" <<'JSON'
+[
+  {"number": 548, "title": "fix: an alert", "headRefName": "agent/dependabot-alert-9",
+   "baseRefName": "main", "headRefOid": "aaaaaaaaaaaa000000000000000000000000000",
+   "isDraft": false, "mergeable": "CONFLICTING", "updatedAt": "2026-10-27T02:28:05Z",
+   "url": "https://github.com/o/r/pull/548", "body": "alert fix"}
+]
+JSON
+out_non_issue="$(MERGE_CONFLICTS_GH="$tmp_dir/gh" \
+  "$SCRIPT_DIR/scripts/gather-merge-conflicts.sh" o/r autonomous-agent agent/ 2>/dev/null)"
+assert_eq "a branch minted for a non-issue source is never offered as superseded" \
+  "pr-548-conflict-aaaaaaaaaaaa" "$(jq -r '.[0].ref' <<<"$out_non_issue")"
+
 rm -rf "$tmp_dir"
 trap - EXIT
 
@@ -654,8 +781,20 @@ emit_body="$(awk '/^emit\(\) \{/ { on = 1 } on { print } on && /^\}$/ { exit }' 
 }
 assert_eq "emit() was found in the source" "1" \
   "$(( $(grep -cF "$emit_probe" <<<"$emit_body") > 0 ))"
-assert_eq "emit() suppresses no jq stderr" "0" \
-  "$(grep -cF '2>/dev/null' <<<"$emit_body")"
+# Scoped to the two converted jq call sites themselves — the candidate build
+# and the array fold — rather than the whole of emit(): issue #2939 added
+# ordinary `gh api` lookups (the agent-PR supersession checks) elsewhere in
+# this function, which fail open with `2>/dev/null` exactly like every other
+# optional GitHub read in this codebase; that is unrelated to whether these
+# two jq calls still surface their own stderr.
+cand_block="$(awk '/cand="\$\(jq -nc/ { on = 1 } on { print } on && /warn "candidate assembly failed/ { exit }' \
+  <<<"$emit_body")"
+fold_block="$(awk '/docs="\$\(printf/ { on = 1 } on { print } on && /warn "array assembly failed/ { exit }' \
+  <<<"$emit_body")"
+assert_eq "the candidate-build jq call suppresses no stderr" "0" \
+  "$(grep -cF '2>/dev/null' <<<"$cand_block")"
+assert_eq "the array-fold jq call suppresses no stderr" "0" \
+  "$(grep -cF '2>/dev/null' <<<"$fold_block")"
 assert_eq "the candidate build names the pull request it could not assemble" "1" \
   "$(grep -cF "$emit_warn_build" <<<"$emit_body")"
 assert_eq "and so does the fold" "1" \

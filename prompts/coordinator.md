@@ -872,6 +872,7 @@ This stops PR #<number> being offered as a candidate again, and — unlike a
 treats `pr-<n>-superseded-…` as an ordinary pull-request void, since this
 shape's claim is that the pull request itself is moot, not merely that its
 conflict resolved. There is nothing further for you or an Implementer to do.
+Likewise for non-bot.
 
 *Takeover (`bot: true`, `rebase_requested: true`, `superseded_by` null).*
 This system already asked Dependabot to rebase this PR (`@dependabot rebase`,
@@ -1788,8 +1789,8 @@ the problem this change exists to close never applied to them.
   as for a `dequeued` entry below. **Exception:** a Dependabot takeover (the
   entry carries `bot: true` and `rebase_requested: true`, and no
   `superseded_by`) instead carries `"takeover": true` and omits `branch`
-  entirely — see "Merge conflicts" above. A superseded Dependabot entry
-  (`superseded_by` non-null) never becomes a candidate at all; it belongs in
+  entirely — see "Merge conflicts" above. A superseded entry
+  (`superseded_by` non-null) never becomes a candidate; it belongs in
   `voided`. A never-nudged Dependabot entry (`bot: true`,
   `rebase_requested: false`, no `superseded_by`) never becomes a candidate
   either — skip it, it is not a void.

@@ -227,6 +227,9 @@ GH="${MERGE_CONFLICTS_GH:-gh}"
 # shellcheck source=lib/dependabot-bump.sh
 . "$SCRIPT_DIR/lib/dependabot-bump.sh"
 
+# shellcheck source=lib/agent-supersession.sh
+. "$SCRIPT_DIR/lib/agent-supersession.sh"
+
 slug="${1:-}"
 pr_label="${2:-autonomous-agent}"
 branch_prefix="${3:-agent/}"
@@ -392,6 +395,35 @@ emit() {  # <pr-json> <bot: true|false>
       sup_version="$(dependabot_bump_version "$sup_head")"
       superseded_evidence="PR #${number}'s own branch (${family} at ${version}) is superseded: a newer open Dependabot pull request on branch ${sup_head} bumps ${family} to ${sup_version}. Both cannot land — the older bump (this PR) is redundant now that the newer one exists."
     fi
+  else
+    # The non-Dependabot half of the same shape (issue #2939): a conflicting
+    # pull request of ours that lost the race to a sibling already merged for
+    # the same tracking issue. `agent_pr_tracking_issue` only ever recognises
+    # the bare-issue-number claim shape (`agent/<n>`, the shape AGENTS.md
+    # says an issue and a tech-debt item both claim with) — a branch minted
+    # for any other source (a security
+    # alert, a review recommendation, a human-visibility fix) names no issue
+    # to check, and is left as the ordinary `-conflict-` shape below. Every
+    # check is re-derived live at void time too (lib/void-guard.sh), never
+    # trusted off this cycle's own read, the same discipline the Dependabot
+    # branch above already holds for `dependabot_newer_open_pr`.
+    local tracking_issue issue_state closing winning_num
+    tracking_issue="$(agent_pr_tracking_issue "$(jq -r '.headRefName' <<<"$pr")" 2>/dev/null || true)"
+    if [[ -n "$tracking_issue" ]]; then
+      issue_state="$("$GH" api "repos/$slug/issues/$tracking_issue" --jq '.state' 2>/dev/null)" || issue_state=""
+      if [[ "$issue_state" == "closed" ]]; then
+        closing="$(agent_pr_closing_merged_pr "$slug" "$tracking_issue" "$number" "$GH" 2>/dev/null || true)"
+        if [[ -n "$closing" ]]; then
+          winning_num="${closing%%$'\t'*}"
+          local winning_branch="${closing#*$'\t'}"
+          if [[ "$(agent_pr_has_human_activity "$slug" "$number" "$GH" 2>/dev/null || echo true)" == "false" ]] \
+            && [[ "$(agent_pr_files_subset "$slug" "$number" "$winning_num" "$GH" 2>/dev/null || echo false)" == "true" ]]; then
+            superseded_by="$winning_num"
+            superseded_evidence="PR #${number}'s own tracking issue #${tracking_issue} is superseded: it was closed by a different, already-merged pull request (branch ${winning_branch}) that already touches every file this PR still conflicts on. Both cannot land — this PR is redundant now that the other has already landed the fix."
+          fi
+        fi
+      fi
+    fi
   fi
 
   local ref_kind="conflict"
@@ -444,12 +476,10 @@ emit() {  # <pr-json> <bot: true|false>
       updated_at: $pr.updatedAt,
       body: ($pr.body // ""),
       bot: $bot,
-      conflicted_paths: $conflicted_paths}
-      + (if $bot then {
-           rebase_requested: $rebase_requested,
-           superseded_by: (if $superseded_by == "" then null else ($superseded_by | tonumber) end),
-           superseded_evidence: (if $superseded_evidence == "" then null else $superseded_evidence end)
-         } else {} end)' <<<"$pr")" \
+      conflicted_paths: $conflicted_paths,
+      superseded_by: (if $superseded_by == "" then null else ($superseded_by | tonumber) end),
+      superseded_evidence: (if $superseded_evidence == "" then null else $superseded_evidence end)}
+      + (if $bot then {rebase_requested: $rebase_requested} else {} end)' <<<"$pr")" \
     || { warn "candidate assembly failed for pr #$number"; return 0; }
 
   # The per-candidate array append: $out itself was already delivered on

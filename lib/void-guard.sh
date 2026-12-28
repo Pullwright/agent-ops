@@ -178,6 +178,14 @@ VOID_GUARD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=lib/review-recommendation.sh
 . "$VOID_GUARD_DIR/lib/review-recommendation.sh"
 
+# `agent_pr_tracking_issue`, `agent_pr_closing_merged_pr`,
+# `agent_pr_has_human_activity` and `agent_pr_files_subset` — needed to
+# re-derive a non-Dependabot `pr-<n>-superseded-…` void's own claim live,
+# below (issue #2939) — are lib/agent-supersession.sh's, sourced here for the
+# same self-containment reason as the four above.
+# shellcheck source=lib/agent-supersession.sh
+. "$VOID_GUARD_DIR/lib/agent-supersession.sh"
+
 # entry_field_text ENTRY_JSON FIELD
 # Print one field of a model-supplied entry as a single string — objects and
 # arrays are rendered as JSON so a caller can test emptiness without caring
@@ -703,6 +711,31 @@ void_draft_obsolete_flag_reason() {
 #     (TD-PPagop-26081304) — moved here because the claim it excuses
 #     ("superseded") now has its own shape to be corroborated against, rather
 #     than riding on a shape whose own test it can never honestly pass.
+#
+#     **An author other than `dependabot[bot]` gets a different live check**
+#     (issue #2939), for the agent-authored half of this same claim: a
+#     conflicting pull request of ours that lost the race to a sibling raised
+#     for the same work. Closing this one is exactly as irreversible and
+#     human-visible as closing a Dependabot bump, but nobody is mid-review on
+#     a bot's own branch the way a human can be on one of ours — #264 is
+#     what closing a live human-visible PR on an unexamined claim cost
+#     (TD-PPagop-26080901) — so this half's test is calibrated to that risk
+#     rather than reusing the Dependabot half's. Accepted only when **all**
+#     hold, re-derived live and never read off the entry's own `evidence`:
+#     the pull request's own `head.ref` names a bare-issue-number claim
+#     branch (`agent_pr_tracking_issue`, lib/agent-supersession.sh — a branch
+#     minted for any other source names no issue and refuses here); that
+#     issue is currently `closed`; a *different*, already-merged pull request
+#     closed it (`agent_pr_closing_merged_pr`, GitHub's own
+#     `closedByPullRequestsReferences`); nobody has reviewed or commented on
+#     this pull request as a human, ever (`agent_pr_has_human_activity` —
+#     this pipeline's own writes are excluded by `lib/pipeline-marker.sh`'s
+#     invisible marker, since every pipeline write lands under the same
+#     account a human also comments as); and every file this pull request's
+#     own diff still touches is also touched by the pull request that
+#     superseded it (`agent_pr_files_subset`) — the mechanical reading of
+#     "already addresses the remaining diff". Any one failing refuses with a
+#     reason naming which.
 void_finishing_pr_reason() {
   local slug="$1" num="$2" item="$3" ctx="${4:-{\}}" gh_bin="${VOID_GUARD_GH:-gh}"
   local pr_json state shape login files head_ref dependabot_open
@@ -789,9 +822,45 @@ void_finishing_pr_reason() {
   if [[ "$shape" == "superseded" ]]; then
     login="$(jq -r '.user.login // ""' <<<"$pr_json" 2>/dev/null || true)"
     if [[ "$login" != "dependabot[bot]" ]]; then
-      printf 'refuted: PR #%s in %s, whose supersession item %s claims a Dependabot bump, is authored by %s' \
-        "$num" "$slug" "$item" "${login:-an unreadable author}"
-      return 1
+      # The non-Dependabot half of this shape's claim (issue #2939): a
+      # conflicting agent pull request superseded by a different,
+      # already-merged pull request that closed the same tracking issue and
+      # already touches every file this one still conflicts on, with nobody
+      # mid-review on it. Every check is re-derived live here, never trusted
+      # off the entry's own `evidence` — the identical discipline the
+      # Dependabot half below already holds for `dependabot_newer_open_pr`.
+      local tracking_issue issue_state closing winning_num
+      head_ref="$(jq -r '.head.ref // ""' <<<"$pr_json" 2>/dev/null || true)"
+      tracking_issue="$(agent_pr_tracking_issue "$head_ref" 2>/dev/null || true)"
+      if [[ -z "$tracking_issue" ]]; then
+        printf 'refuted: PR #%s in %s, whose supersession item %s claims a different, already-merged pull request closed its tracking issue, has a branch (%s) that names no issue to check' \
+          "$num" "$slug" "$item" "${head_ref:-?}"
+        return 1
+      fi
+      issue_state="$("$gh_bin" api "repos/$slug/issues/$tracking_issue" --jq '.state' 2>/dev/null)" || issue_state=""
+      if [[ "$issue_state" != "closed" ]]; then
+        printf 'refuted: PR #%s in %s, whose supersession item %s claims tracking issue #%s is closed, finds it %s' \
+          "$num" "$slug" "$item" "$tracking_issue" "${issue_state:-unreadable}"
+        return 1
+      fi
+      closing="$(agent_pr_closing_merged_pr "$slug" "$tracking_issue" "$num" "$gh_bin" 2>/dev/null || true)"
+      if [[ -z "$closing" ]]; then
+        printf 'refuted: PR #%s in %s, whose supersession item %s claims a different, already-merged pull request closed tracking issue #%s, finds none' \
+          "$num" "$slug" "$item" "$tracking_issue"
+        return 1
+      fi
+      winning_num="${closing%%$'\t'*}"
+      if [[ "$(agent_pr_has_human_activity "$slug" "$num" "$gh_bin" 2>/dev/null || echo true)" != "false" ]]; then
+        printf 'refuted: PR #%s in %s carries a human review or comment, which only a human may act on' \
+          "$num" "$slug"
+        return 1
+      fi
+      if [[ "$(agent_pr_files_subset "$slug" "$num" "$winning_num" "$gh_bin" 2>/dev/null || echo false)" != "true" ]]; then
+        printf 'refuted: PR #%s in %s, whose supersession item %s claims PR #%s already addresses its remaining diff, still changes file(s) PR #%s does not touch' \
+          "$num" "$slug" "$item" "$winning_num" "$winning_num"
+        return 1
+      fi
+      return 0
     fi
     head_ref="$(jq -r '.head.ref // ""' <<<"$pr_json" 2>/dev/null || true)"
     # Bounded at the same stated cap as the gatherer that minted the item
