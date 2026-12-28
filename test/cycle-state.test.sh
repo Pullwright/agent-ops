@@ -1057,6 +1057,12 @@ assert_eq "...naming the gotcha" \
   "1" "$(grep -c "Done-ness inferred from one channel" "$tmp_dir/create_escalation_issue.body" 2>/dev/null || echo 0)"
 assert_eq "...and logs void-refusal-escalated with the issue it created" \
   "1" "$(grep -c 'void-refusal-escalated.*"issue_number":42' "$tmp_dir/log_event.jsonl" 2>/dev/null || echo 0)"
+# A `---` directly under a paragraph line is a setext H2 underline in GFM, not
+# a thematic break (setext takes precedence) — the line before it must be
+# blank so the footer rule renders as a rule, not an oversized heading.
+assert_eq "...and the footer rule is preceded by a blank line, not a setext heading" \
+  "" \
+  "$(sed -n "$(($(grep -n '^---$' "$tmp_dir/create_escalation_issue.body" | head -1 | cut -d: -f1) - 1))p" "$tmp_dir/create_escalation_issue.body" 2>/dev/null)"
 
 # A run already escalated (its own first_ts covered by a void-refusal-escalated
 # event on $union_log) costs no create_escalation_issue call at all.
@@ -1116,6 +1122,9 @@ assert_eq "...still naming the item ref in the body footer" \
   "1" "$(grep -c 'Item: `void-refusal:Poetic-Poems/poetic#review-2026-10-21-R-05`' "$tmp_dir/create_escalation_issue.review-body" 2>/dev/null || echo 0)"
 assert_eq "...still naming the gotcha" \
   "1" "$(grep -c "Done-ness inferred from one channel" "$tmp_dir/create_escalation_issue.review-body" 2>/dev/null || echo 0)"
+assert_eq "...and the footer rule is preceded by a blank line, not a setext heading" \
+  "" \
+  "$(sed -n "$(($(grep -n '^---$' "$tmp_dir/create_escalation_issue.review-body" | head -1 | cut -d: -f1) - 1))p" "$tmp_dir/create_escalation_issue.review-body" 2>/dev/null)"
 
 # --- void_refusal_escalation_fileable (requirement 34p's filing gate, lib/enabler.sh, issue #2938) ---
 # Lifted and eval'd the same way void_refusal_escalate is above — the real

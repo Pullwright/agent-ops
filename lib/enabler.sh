@@ -281,6 +281,7 @@ from here, not a recurring charge.
 VOID_REFUSAL_OBJECT_BODY
     fi
     cat <<VOID_REFUSAL_FOOTER
+
 ---
 Filed automatically by agent-cycle.sh (requirement 34p).
 Item: \`$vr_item_ref\`
