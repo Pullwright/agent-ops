@@ -729,11 +729,13 @@
    requirement's extension.
 2u. <a id="impl-ac-2u"></a>**A `voided` entry for an item the fleet already holds void is
    recognised and accounted for, never re-refused (requirement 18, issue
-   #2937).** `test/cycle-state.test.sh` passes: `log_voided_items`, fed a
+   #2937).** `test/verdict-corroboration.test.sh` passes: `log_voided_items`,
+   fed a
    `voided` entry whose item `candidate_void_or_escalated` finds already void
    (or 34p-escalated) in the global `void_json`, writes neither an `item-void`
    nor a `warning`/`attempt-failed` pair, never calls `void_guard_reason` at
-   all (stubbed to fail the test if invoked), and still folds the entry into
+   all (the stub records every call, and the assertion is that it recorded
+   none), and still folds the entry into
    `coord_recorded_voided_json` so requirement 3t's corroboration can account
    for it. A `voided` entry for an item *not* already void reaches the guard
    exactly as before — proving the new check is additive, not a replacement
@@ -741,6 +743,6 @@
    fails open to the guard running, never to a silent skip. Replayed against
    the shape of the `review-2026-09-21-R-05` incident (an accepted void
    followed by repeated same-item `voided` reports), the fixture asserts zero
-   `attempt-failed`/`warning` events after the first accepted void, where the
+   `attempt-failed` events after the first accepted void, where the
    unfixed code recorded one per repeat.
 

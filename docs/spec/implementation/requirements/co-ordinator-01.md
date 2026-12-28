@@ -1004,9 +1004,15 @@
       `candidate_void_or_escalated` (`lib/candidate-select.sh`) checks its
       repo+item against the void and 34p-escalated sets ahead of 17h's
       compose, logs `claim-skipped` with `cause: "void-or-escalated"`, and
-      moves on. Requirements 3t/3u should have dropped it already, so one
-      reaching here means that subtraction did not take effect — the failure
-      4g's `lib/eligibility.sh` write-backs are converted against.
+      moves on. For a pre-fetched band's candidate, requirements 3t/3u should
+      have dropped it already, so one reaching here means that subtraction did
+      not take effect — the failure 4g's `lib/eligibility.sh` write-backs are
+      converted against. For the three sources the Co-Ordinator derives itself
+      there is no band for 3t/3u to have subtracted from, so this is not a
+      backstop but their only exclusion, and one reaching it is ordinary: a
+      `project-review` ref keeps its id while its review folder stays newest,
+      so the Co-Ordinator can rediscover an already-void one in good faith
+      (issue #2937).
       `blocked_json` is deliberately **not** checked here: a plain block may
       still be owed its 18a live re-read, where a void or an escalation
       drops a candidate unconditionally. Counted as `void_skips`, apart from
