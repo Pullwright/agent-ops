@@ -1207,12 +1207,14 @@ while IFS= read -r nine_entry; do
   [[ -n "$nine_entry" ]] || continue
   nine_repo="$(jq -r '.repo' <<<"$nine_entry")"
   nine_item="$(jq -r '.item' <<<"$nine_entry")"
-  jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
-    '{ts:"2026-10-21T05:21:24Z",event:"item-void",stage:"enabler",repo:$r,item:$i,detail:"already done",evidence:"abc123"}' >> "$log"
-  jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
-    '{ts:"2026-11-03T13:36:15Z",event:"attempt-failed",stage:"implementer",repo:$r,item:$i,detail:"void refused (not corroborated: ...). already done"}' >> "$log"
-  jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
-    '{ts:"2026-11-03T21:22:16Z",event:"attempt-failed",stage:"implementer",repo:$r,item:$i,detail:"void refused (not corroborated: ...). already done"}' >> "$log"
+  {
+    jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
+      '{ts:"2026-10-21T05:21:24Z",event:"item-void",stage:"enabler",repo:$r,item:$i,detail:"already done",evidence:"abc123"}'
+    jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
+      '{ts:"2026-11-03T13:36:15Z",event:"attempt-failed",stage:"implementer",repo:$r,item:$i,detail:"void refused (not corroborated: ...). already done"}'
+    jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
+      '{ts:"2026-11-03T21:22:16Z",event:"attempt-failed",stage:"implementer",repo:$r,item:$i,detail:"void refused (not corroborated: ...). already done"}'
+  } >> "$log"
 done < <(jq -c '.[]' <<<"$nine_candidates")
 assert_eq "the requirement 34p exclusion still covers all nine refs" \
   "9" "$(void_refusal_escalation_candidates 2 "$log" | jq 'length')"
