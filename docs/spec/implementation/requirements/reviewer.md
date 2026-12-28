@@ -656,8 +656,11 @@
     rebase ran in this same clone — or, where that reflog entry is absent
     because the resolution landed in an earlier cycle's clone, from the
     `beforeCommit` of GitHub's GraphQL `HeadRefForcePushedEvent` for that
-    push, never the REST events timeline's `commit_id`, which names the
-    push's *new* head and cannot answer this) and asserting each such commit's
+    push, fetched by SHA (`git fetch origin <old-head-sha>`) before use since
+    this clone, which retains the commit under no ref of its own, never
+    fetched it either — never the REST events timeline's `commit_id`, which
+    names the push's *new* head and cannot answer this) and asserting each
+    such commit's
     content is still present in the resolved file: equivalently, that every
     surviving hunk in a diff of the resolved file against the new base
     belongs either to the branch's own intended change or to an
@@ -676,7 +679,7 @@
     and an Approver review all passed the reverted resolution; the
     Approver's own diff-against-merge-base reading caught it only on a third
     pass (review `6422043622`), by chance rather than by a named check — see
-    requirement 40a for the matching Approver-tier pointer.
+    requirement 40a for the matching Approver-tier check.
 
 66. <a id="impl-66"></a>**`review_gate_required_checks` also compares the base branch's own
     ruleset against what actually ran, so a required context with no run at
