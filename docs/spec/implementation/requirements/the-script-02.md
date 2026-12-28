@@ -731,8 +731,9 @@
       `enabler_escalation_label`, assigned `enabler_assignee`, item ref
       `credential-refused:<node>`, body quoting the API's own message in a
       fenced block and naming the remedy (replace or remove
-      `ANTHROPIC_API_KEY` in `.env`, or complete the subscription login, then
-      `docker compose up -d`) — the same duplicate-guarded route 0b's own
+      `ANTHROPIC_API_KEY` in `.env` and restart, or complete the
+      subscription login, no restart needed) — the same duplicate-guarded
+      route 0b's own
       check uses, and logs `stand-down` with `cause: "credential-refused"`
       before exiting ahead of the gather. `credential-refused` is the
       seventeenth token in the closed `externally-blocked` cause vocabulary
@@ -855,7 +856,10 @@
       the escalation it names stays open regardless of which boot the
       container is on, so an inconclusive probe right after a restart must
       not reset it to empty either, or the eventual clean reply on the new
-      container would find no `"refused"` left to retire.
+      container would find no `"refused"` left to retire. A credential that
+      first fails between two probes, rather than at one, is met by a stage
+      first instead — 2.7b describes the mid-lifetime reopen that closes
+      that gap (agent-ops#2943).
 
    0i. *Parent-cgroup memory throttle* (requirement 2.0i, agent-ops#2469).
       Free, like 0c/0f/0g: every value read is bind-mounted read-only (0f's

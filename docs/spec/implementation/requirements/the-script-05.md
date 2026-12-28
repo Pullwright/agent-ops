@@ -1095,6 +1095,69 @@
    retries next cycle, same as 1b and 2.0b. Skipped entirely on `--dry-run`
    and when `crash_loop_repo` or `enabler_assignee` is unset, the same as
    both of those checks.
+2.7b. <a id="impl-2-7b"></a>**Subscription-login-expiry escalation** (agent-ops#2943). A Claude
+   subscription login (the `subscription` lane, `lib/substrate-claude-code.sh`)
+   lasts about four weeks from the sign-in that created it, whether the node
+   runs cycles in between or not: the CLI stores the deadline as
+   `refreshTokenExpiresAt` in `$CLAUDE_CONFIG_DIR/.credentials.json` the
+   moment the login completes, and a refresh never moves it later. On
+   2026-11-13/14 both VM nodes reached that deadline unread and the fleet
+   lost every model stage for hours, until an image roll happened to restart
+   each container and requirement 2.0h's own credential preflight re-probed.
+   This requirement is the warning before that lapse, mirroring 2.7a's own
+   PAT-expiry split: `scripts/doctor.sh`'s own hourly `--unattended` pass
+   reads the deadline and records `{expires_at, days_remaining}` (or `null`,
+   absent a parseable deadline) in `.doctor-status.json`'s
+   `subscription_login_expiry` field; `agent-cycle.sh` reads that file back —
+   no credential access of its own — and escalates.
+
+   The credential file is mode 600, owned by the stage user (requirement
+   45e), so `doctor.sh` cannot open it directly; the read crosses that
+   boundary through `lib/stage-boundary.sh`'s `stage_boundary_capture`,
+   which runs `jq` itself, as the stage user, extracting only the one field —
+   the file's own `accessToken`/`refreshToken` never reach `doctor.sh`'s
+   process. Unlike the live `claude auth status` check the same "Claude"
+   section runs, this spends nothing and reads no secret, so it is not
+   skipped under `--unattended` — the same reasoning the PAT-expiry read and
+   that section's own log.jsonl fallback already give for a check that costs
+   nothing and carries nothing sensitive.
+
+   `agent-cycle.sh` escalates, when `subscription_login_expiry.days_remaining`
+   is below `SUBSCRIPTION_LOGIN_WARN_DAYS` (`lib/subscription-login-expiry.sh`,
+   a fixed constant at 7 days, the same reasoning `TOKEN_EXPIRY_WARN_DAYS`
+   already gives), through the identical fleet-scoped, deduplicated route 2.7a
+   uses: `create_escalation_issue` in `crash_loop_repo`, labelled
+   `enabler_escalation_label`, assigned `enabler_assignee`, item ref
+   `subscription-login-expiry:<node>:<expires_at>`, body naming the remedy
+   (sign in again — `docker compose exec scheduler claude` — no restart
+   needed). Deduplicated on the expiry timestamp itself
+   (`subscription_login_expiry_escalated_for`, keyed on node and
+   `expires_at`), for the same reason 2.7a's own dedup is: a human closing
+   the issue without signing in again must not reopen the gate on the very
+   next cycle — it reopens only once the login is actually renewed. A failed
+   filing logs a `warning` and retries next cycle. Skipped entirely on
+   `--dry-run` and when `crash_loop_repo` or `enabler_assignee` is unset,
+   same as 2.7a.
+
+   Requirement 2.0h's own gate (above) only re-probes on the first cycle
+   after a container start, or after its own last probe was itself refused
+   or inconclusive — so a login that lapses mid-container-lifetime is first
+   met by a stage's own attempt, not by that probe, and its stale `"ok"`
+   verdict for this boot would otherwise not reopen until the next restart.
+   `handle_stage_failure` (`lib/stage-attempt.sh`) closes that gap:
+   whenever any stage's own attempt is refused `authentication_failed` —
+   never `workspace_scope_refused` or a 4xx, which do not expire on their
+   own with time the way a login does — it calls
+   `credential_preflight_reopen` (`lib/standdown.sh`), which writes
+   `.credential-preflight.json` with verdict `"refused"` against this
+   container's own current `container_started` reading, the identical shape
+   a probe-detected refusal already writes. The very next cycle's 2.0h gate
+   then re-probes unconditionally (its own `cred_prev_verdict == "refused"`
+   disjunct), so a lapsed login costs at most one further stage attempt
+   before the credential preflight itself takes over — escalating and
+   standing the cycle down if the login is still dead, or retiring any open
+   escalation and settling back to `"ok"` if a human has already signed in
+   again.
 2.8. <a id="impl-2-8"></a>**Per-stage health.** During the 2026-08-21 incident (01:38-12:09Z)
    every stage in every node's cycles failed for 10.5 hours, and every signal
    an operator had said otherwise: `agent-cycle.sh --status` reported

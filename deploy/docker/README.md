@@ -273,7 +273,7 @@ the sole exception to this stack's non-interactive bring-up (D4) — every
 other credential, including the API key above and the forge authoring App
 in step 2, arrives as a secret or environment value at container start,
 never by `exec`-ing into a running one. Leave `ANTHROPIC_API_KEY` unset in
-`.env` and instead log in once:
+`.env` and instead log in:
 
 ```bash
 docker compose exec scheduler claude
@@ -282,7 +282,11 @@ docker compose exec scheduler claude
 Complete the login. The credentials land in the `claude-config` volume, which
 outlives every container this node will ever run — this is the one thing here
 that cannot be rebuilt from the image, and the entrypoint warns on every start
-until it exists.
+until it exists. The login itself lasts only about four weeks from the
+sign-in that created it, whether the node runs cycles in between or not; a
+node escalates ahead of its own deadline (requirement 2.7b,
+`lib/subscription-login-expiry.sh`), and signing in again is the same command
+above, with no restart needed.
 
 Every `claude` in this image runs as the container's second user, `stage`,
 not as `agent` — the stage user that every model stage runs as, which cannot

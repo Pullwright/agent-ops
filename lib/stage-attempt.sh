@@ -481,6 +481,19 @@ handle_stage_failure() {  # <stage> <rc> <out-file> [pr-url] [extra-json]
     refusal_msg="$(stage_api_refusal_message "$out_file")"
     refusal_class="$(stage_api_refusal_class "$out_file")"
   fi
+  # Agent-ops#2943: an `authentication_failed` refusal met here, by this
+  # stage's own attempt, rather than by requirement 2.0h's own preflight
+  # probe, is exactly the case a subscription login lapsing mid-container-
+  # lifetime produces — the preflight's last verdict for this boot is still
+  # a stale "ok", so its own gate would otherwise not re-probe until the
+  # next restart. `credential_preflight_reopen` (lib/standdown.sh) forces
+  # that re-probe on the very next cycle instead. Scoped to
+  # `authentication_failed` alone, per the Refiner's own item 2: neither
+  # `workspace_scope_refused` nor a 4xx `api_error_<status>` expires on its
+  # own with time the way a login does.
+  if [[ "$refusal_class" == "refused" && "$refusal" == "authentication_failed" ]]; then
+    credential_preflight_reopen
+  fi
   # Agent-ops#2993: a refusal the stage never ran into (`stage_reached_a_head
   # == 0`) that is specifically a usage/quota limit — `detect_and_log_limit_hit`
   # just matched and logged one against this very transcript, `limit_hit_rc ==
