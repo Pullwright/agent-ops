@@ -1193,6 +1193,34 @@ nine_void='[
 assert_eq "all nine already-void refs are dropped from the fileable set" \
   "0" "$(void_refusal_escalation_fileable "$nine_candidates" "$nine_void" '{}' | jq 'length')"
 
+# ...and the same nine, replayed off a union log rather than as a hand-written
+# fixture, so both halves of the item's own first acceptance criterion are
+# asserted against the real readers: each ref carries an accepted `item-void`
+# and then a fresh run of void-refused `attempt-failed` events that reaches
+# the threshold — exactly the shape cycle 20261103T212216Z-poetic-2-1752
+# filed nine escalations from. `void_refusal_escalation_candidates` must
+# still name every one (the requirement 34p exclusion the Co-Ordinator and
+# the Enabler both read is deliberately not narrowed), while the filing gate
+# computed from `void_items`'s own reading of that same log files none.
+: > "$log"
+while IFS= read -r nine_entry; do
+  [[ -n "$nine_entry" ]] || continue
+  nine_repo="$(jq -r '.repo' <<<"$nine_entry")"
+  nine_item="$(jq -r '.item' <<<"$nine_entry")"
+  jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
+    '{ts:"2026-10-21T05:21:24Z",event:"item-void",stage:"enabler",repo:$r,item:$i,detail:"already done",evidence:"abc123"}' >> "$log"
+  jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
+    '{ts:"2026-11-03T13:36:15Z",event:"attempt-failed",stage:"implementer",repo:$r,item:$i,detail:"void refused (not corroborated: ...). already done"}' >> "$log"
+  jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
+    '{ts:"2026-11-03T21:22:16Z",event:"attempt-failed",stage:"implementer",repo:$r,item:$i,detail:"void refused (not corroborated: ...). already done"}' >> "$log"
+done < <(jq -c '.[]' <<<"$nine_candidates")
+assert_eq "the requirement 34p exclusion still covers all nine refs" \
+  "9" "$(void_refusal_escalation_candidates 2 "$log" | jq 'length')"
+assert_eq "...while the filing gate, read off the same log, files none of them" \
+  "0" "$(void_refusal_escalation_fileable \
+          "$(void_refusal_escalation_candidates 2 "$log")" \
+          "$(void_items "$log")" '{}' | jq 'length')"
+
 # --- void_refusal_review_current_map (requirement 34p's filing gate's own
 # live read, lib/enabler.sh, issue #2938) ---
 # `_repo_order_default_branch`, `config_repository_review_repos` and
