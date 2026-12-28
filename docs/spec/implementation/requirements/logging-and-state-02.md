@@ -1092,25 +1092,62 @@
     — before `run_gather_phase`, the same reason the requirement 2.7 crash-
     loop block above it does: a cycle that stands down or no-ops inside the
     gather phase must not skip the one escalation that would have stopped
-    it no-opping on a stale verdict forever. For every candidate at or past
-    the threshold, `void_refusal_escalate` (`lib/enabler.sh`) files one
-    escalation issue in the item's own repository — never a fleet-wide "home"
-    repository, since this is a fact about one item, not about the fleet's
-    health — through `create_escalation_issue`, the same dedup-guarded filer
-    every other escalation route in this codebase uses, never a second,
-    independent `gh issue create` call. The body quotes the most recent
-    refusal's own words, names the "Done-ness inferred from one channel"
-    gotcha, and asks the human to do exactly one of two things: close the
-    item directly if the repeated "already done" reading is right, or say
-    why it is not. Filing is idempotent two ways: `void_refusal_escalated_
-    since` (`lib/cycle-state.sh`) checks this cycle's own `$union_log` for a
-    `void-refusal-escalated` event keyed on the run's own `first_ts`, so an
-    already-escalated run costs no `gh` call at all; `create_escalation_
-    issue`'s own open-issue dedup is the second, live layer for the gap
-    between a peer's filing and its own event reaching this node's log. A
-    run that recurs long after its escalation issue closed gets a fresh
-    `first_ts` and so escalates afresh, rather than reading as already
-    handled forever.
+    it no-opping on a stale verdict forever. For every candidate the filing
+    gate below still accepts, `void_refusal_escalate` (`lib/enabler.sh`)
+    files one escalation issue in the item's own repository — never a
+    fleet-wide "home" repository, since this is a fact about one item, not
+    about the fleet's health — through `create_escalation_issue`, the same
+    dedup-guarded filer every other escalation route in this codebase uses,
+    never a second, independent `gh issue create` call. The body quotes the
+    most recent refusal's own words and names the "Done-ness inferred from
+    one channel" gotcha; what it asks the human to do depends on the item's
+    own shape (see the filing gate below). Filing is idempotent two ways:
+    `void_refusal_escalated_since` (`lib/cycle-state.sh`) checks this
+    cycle's own `$union_log` for a `void-refusal-escalated` event keyed on
+    the run's own `first_ts`, so an already-escalated run costs no `gh` call
+    at all; `create_escalation_issue`'s own open-issue dedup is the second,
+    live layer for the gap between a peer's filing and its own event
+    reaching this node's log. A run that recurs long after its escalation
+    issue closed gets a fresh `first_ts` and so escalates afresh, rather
+    than reading as already handled forever.
+
+    **Filing gate.** The exclusion above stays exactly as wide as the raw
+    candidate set — `lib/eligibility.sh`'s own exclusion still covers every
+    candidate `void_refusal_escalation_candidates` names — but not every one
+    of those candidates is worth costing a human a read, which is what
+    `void_refusal_escalation_fileable` (`lib/enabler.sh`) narrows a *copy*
+    of that set to, right before the filing loop above runs (issue #2938).
+    It drops two shapes, neither of which anything is still waiting on:
+
+    - a candidate `void_items` (`lib/cycle-state.sh`) already carries as an
+      accepted, unresolved void — including one requirement 34n has since
+      retired from the GitHub-closing sweep's own extract, since retirement
+      only stops that sweep re-asking about an id, it never clears the
+      underlying `item-void`/`unvoided` pair. Without this, a *fresh* run of
+      void-refused failures starting only after the item was already
+      accepted void reads identically to a genuine repeat to the streak
+      detector alone (issue #2937's own symptom), and escalates a second
+      time for a question already settled.
+    - a project-review ref (`review-<date>-R-NN`) whose own embedded date no
+      longer matches its repo's current review folder, resolved live by
+      `void_refusal_review_current_map` (`lib/enabler.sh`, calling
+      `scripts/gather-project-review.sh --current-date` through the same
+      `gather_review_current` wrapper `lib/candidate-select.sh` uses
+      elsewhere) and compared through `void_review_plan_actioned`'s own
+      "review-superseded" rule (`lib/void-liveness.sh`) — never a second
+      copy of that date-embedding/comparison logic. Nothing will ever offer
+      a superseded ref again (`scripts/gather-project-review.sh` always
+      reads only the newest folder), so there is nothing left at stake.
+
+    A candidate the gate still files for gets a body worded for its own
+    shape: an ordinary GitHub-object item (a bare issue number, a `pr-<n>-…`
+    finishing-source ref) is asked to close the item directly if the
+    repeated "already done" reading is right, or say why it is not, exactly
+    as before. A project-review ref is asked instead to append an
+    `item-void` event to the fleet log by hand (requirement 34c) if the
+    reading is right, or say why it is not — a review ref is never a GitHub
+    object, so there is nothing for a close keyword to resolve. Either
+    answer retires the escalation the identical way.
 
     **What ends the exclusion.** Nothing automatic — by design, the same
     "only a human clears a void" asymmetry requirement 34c already states

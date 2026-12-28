@@ -829,8 +829,30 @@
    recent refusal's own detail, naming the "Done-ness inferred from one
    channel" gotcha, and logging `void-refusal-escalated` with the filed
    issue's number; a run already escalated calls `create_escalation_issue`
-   not at all. `test/cycle-state.test.sh` additionally passes, against
-   `compute_band_eligibility`'s own gate on `void_refusal_escalated_json`
+   not at all; and a project-review-ref candidate's body never asks for a
+   close, asking instead for a hand-appended `item-void` event, while every
+   other part of the body (the item-ref footer, the quoted detail, the
+   gotcha) is unchanged. `test/cycle-state.test.sh` additionally passes,
+   against `void_refusal_escalation_fileable` (`lib/enabler.sh`, issue
+   #2938), lifted verbatim: a candidate `void_items` already carries as an
+   accepted, unresolved void is dropped, including through a repo-less void
+   entry that covers the candidate's item in every repo; a project-review
+   ref whose own embedded date differs from its repo's current-folder map
+   is dropped even with no void entry at all; a project-review ref whose
+   folder is still current, with no void, is kept; a plain issue number with
+   no void entry is kept unchanged; and replaying a fixture shaped like nine
+   already-void project-review refs across two repositories — each carrying
+   a fresh void-refusal run that reached the escalation threshold — files
+   none of them, while `void_refusal_escalation_candidates` (unchanged)
+   still reports every one as a candidate, so the exclusion above keeps
+   covering them. `test/cycle-state.test.sh` additionally passes, against
+   `void_refusal_review_current_map` (`lib/enabler.sh`, issue #2938, with
+   `_repo_order_default_branch`/`config_repository_review_repos`/`gather_
+   review_current` stubbed): only a repo named by a review-ref-shaped
+   candidate is asked for its default branch, and the returned map carries
+   that repo's own current date. `test/cycle-state.test.sh` additionally
+   passes, against `compute_band_eligibility`'s own gate on
+   `void_refusal_escalated_json`
    (`lib/eligibility.sh`, issue #2806), lifted verbatim: a run already at
    threshold is not excluded from a band when `enabler_assignee` is empty —
    the same gate the escalation filer above already requires, so an

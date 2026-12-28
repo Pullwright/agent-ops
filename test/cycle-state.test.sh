@@ -1057,6 +1057,12 @@ assert_eq "...naming the gotcha" \
   "1" "$(grep -c "Done-ness inferred from one channel" "$tmp_dir/create_escalation_issue.body" 2>/dev/null || echo 0)"
 assert_eq "...and logs void-refusal-escalated with the issue it created" \
   "1" "$(grep -c 'void-refusal-escalated.*"issue_number":42' "$tmp_dir/log_event.jsonl" 2>/dev/null || echo 0)"
+# A `---` directly under a paragraph line is a setext H2 underline in GFM, not
+# a thematic break (setext takes precedence) — the line before it must be
+# blank so the footer rule renders as a rule, not an oversized heading.
+assert_eq "...and the footer rule is preceded by a blank line, not a setext heading" \
+  "" \
+  "$(sed -n "$(($(grep -n '^---$' "$tmp_dir/create_escalation_issue.body" | head -1 | cut -d: -f1) - 1))p" "$tmp_dir/create_escalation_issue.body" 2>/dev/null)"
 
 # A run already escalated (its own first_ts covered by a void-refusal-escalated
 # event on $union_log) costs no create_escalation_issue call at all.
@@ -1081,6 +1087,184 @@ assert_eq "...and logs void-refusal-escalated with the issue it created" \
 ) >/dev/null 2>&1
 assert_eq "an already-escalated run never calls create_escalation_issue again" \
   "0" "$([[ -f "$tmp_dir/create_escalation_issue.called" ]] && echo 1 || echo 0)"
+
+# A project-review ref (issue #2938) gets a body that does not ask for a
+# close, since a review ref is not a GitHub object — it asks for a
+# hand-appended item-void instead, and the rest of the body (the item-ref
+# footer, the quoted detail, the gotcha) is unchanged.
+(
+  # shellcheck disable=SC2034  # Read by the eval'd void_refusal_escalate below.
+  cycle_dir="$tmp_dir/cycle3"
+  mkdir -p "$cycle_dir"
+  # shellcheck disable=SC2034  # Read by the eval'd void_refusal_escalate below.
+  union_log="$tmp_dir/nonexistent-union2.jsonl"
+  # shellcheck disable=SC2034  # Read by the eval'd void_refusal_escalate below.
+  enabler_escalation_label="enabler-escalation"
+  # shellcheck disable=SC2034  # Read by the eval'd void_refusal_escalate below.
+  enabler_assignee="maintainer"
+  # shellcheck disable=SC2317,SC2329  # invoked only by the real void_refusal_escalate, eval'd below.
+  create_escalation_issue() {
+    cat "$5" > "$tmp_dir/create_escalation_issue.review-body" 2>/dev/null || true
+    printf '43\thttps://github.com/Poetic-Poems/poetic/issues/43'
+  }
+  # shellcheck disable=SC2317,SC2329  # invoked only by the real void_refusal_escalate, eval'd below.
+  log_event() { :; }
+  eval "$vre_fn_src"
+  void_refusal_escalate '{"repo":"Poetic-Poems/poetic","item":"review-2026-10-21-R-05","count":6,"first_ts":"2026-10-21T13:36:15Z","last_ts":"2026-10-22T00:00:00Z","detail":"void refused (not corroborated). already done"}'
+  exit 0
+) >/dev/null 2>&1
+assert_eq "a review-ref escalation's body never asks for a close" \
+  "0" "$(grep -c "close it directly" "$tmp_dir/create_escalation_issue.review-body" 2>/dev/null)"
+assert_eq "...and asks for a hand-appended item-void instead" \
+  "1" "$(grep -c "append an \`item-void\` event" "$tmp_dir/create_escalation_issue.review-body" 2>/dev/null || echo 0)"
+# shellcheck disable=SC2016  # The backtick is literal Markdown in the escalation body, not an expansion.
+assert_eq "...still naming the item ref in the body footer" \
+  "1" "$(grep -c 'Item: `void-refusal:Poetic-Poems/poetic#review-2026-10-21-R-05`' "$tmp_dir/create_escalation_issue.review-body" 2>/dev/null || echo 0)"
+assert_eq "...still naming the gotcha" \
+  "1" "$(grep -c "Done-ness inferred from one channel" "$tmp_dir/create_escalation_issue.review-body" 2>/dev/null || echo 0)"
+assert_eq "...and the footer rule is preceded by a blank line, not a setext heading" \
+  "" \
+  "$(sed -n "$(($(grep -n '^---$' "$tmp_dir/create_escalation_issue.review-body" | head -1 | cut -d: -f1) - 1))p" "$tmp_dir/create_escalation_issue.review-body" 2>/dev/null)"
+
+# --- void_refusal_escalation_fileable (requirement 34p's filing gate, lib/enabler.sh, issue #2938) ---
+# Lifted and eval'd the same way void_refusal_escalate is above — the real
+# function (plus `void_review_plan_actioned`, already sourced at the top of
+# this file) is what each case below exercises.
+vrf_fn_src="$(extract_enabler_function void_refusal_escalation_fileable)"
+if [[ "$vrf_fn_src" != *"void_refusal_escalation_fileable()"* ]]; then
+  printf 'FAIL - could not extract void_refusal_escalation_fileable from lib/enabler.sh (renamed or moved?)\n'
+  exit 1
+fi
+eval "$vrf_fn_src"
+
+assert_eq "an item already void on the log is dropped from the fileable set" \
+  '[]' \
+  "$(void_refusal_escalation_fileable \
+      '[{"repo":"Poetic-Poems/poetic","item":"review-2026-10-21-R-05","count":6}]' \
+      '[{"repo":"Poetic-Poems/poetic","item":"review-2026-10-21-R-05","ts":"2026-10-21T05:21:24Z"}]' \
+      '{}')"
+
+assert_eq "a repo-less void entry drops the candidate in every repo (requirement 34c)" \
+  '[]' \
+  "$(void_refusal_escalation_fileable \
+      '[{"repo":"Poetic-Poems/poetic-fiddle","item":"review-2026-08-08-R-02","count":3}]' \
+      '[{"item":"review-2026-08-08-R-02","ts":"2026-09-29T00:00:00Z"}]' \
+      '{}')"
+
+assert_eq "a review ref whose folder has been superseded is dropped, even with no void entry at all" \
+  '[]' \
+  "$(void_refusal_escalation_fileable \
+      '[{"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-01","count":2}]' \
+      '[]' \
+      '{"Poetic-Poems/poetic":"2026-10-28"}')"
+
+assert_eq "a review ref whose folder is still current, with no void, is kept" \
+  '[{"repo":"Poetic-Poems/poetic","item":"review-2026-10-28-R-01","count":2}]' \
+  "$(void_refusal_escalation_fileable \
+      '[{"repo":"Poetic-Poems/poetic","item":"review-2026-10-28-R-01","count":2}]' \
+      '[]' \
+      '{"Poetic-Poems/poetic":"2026-10-28"}')"
+
+assert_eq "a plain issue number with no void entry is kept (unchanged behaviour)" \
+  '[{"repo":"Poetic-Poems/poetic","item":"297","count":2}]' \
+  "$(void_refusal_escalation_fileable \
+      '[{"repo":"Poetic-Poems/poetic","item":"297","count":2}]' \
+      '[]' \
+      '{}')"
+
+# Replays the shape of issue #2938's own motivating incident: nine
+# already-void review refs across two repos, each with a fresh void-refusal
+# run that reached the escalation threshold. The requirement 34p exclusion
+# (void_refusal_escalation_candidates, unchanged above) still covers every
+# one of them; the fileable set files none.
+nine_candidates='[
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-01","count":2},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-02","count":2},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-03","count":2},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-04","count":2},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-10-21-R-05","count":6},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-06","count":2},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-07","count":2},
+  {"repo":"Poetic-Poems/poetic-fiddle","item":"review-2026-08-08-R-02","count":3},
+  {"repo":"Poetic-Poems/poetic-fiddle","item":"review-2026-09-28-R-01","count":2}
+]'
+nine_void='[
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-01","ts":"2026-10-20T00:00:00Z"},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-02","ts":"2026-10-20T00:00:00Z"},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-03","ts":"2026-10-20T00:00:00Z"},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-04","ts":"2026-10-20T00:00:00Z"},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-10-21-R-05","ts":"2026-10-21T05:21:24Z"},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-06","ts":"2026-10-20T00:00:00Z"},
+  {"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-07","ts":"2026-10-20T00:00:00Z"},
+  {"repo":"Poetic-Poems/poetic-fiddle","item":"review-2026-08-08-R-02","ts":"2026-09-20T00:00:00Z"},
+  {"repo":"Poetic-Poems/poetic-fiddle","item":"review-2026-09-28-R-01","ts":"2026-10-20T00:00:00Z"}
+]'
+assert_eq "all nine already-void refs are dropped from the fileable set" \
+  "0" "$(void_refusal_escalation_fileable "$nine_candidates" "$nine_void" '{}' | jq 'length')"
+
+# ...and the same nine, replayed off a union log rather than as a hand-written
+# fixture, so both halves of the item's own first acceptance criterion are
+# asserted against the real readers: each ref carries an accepted `item-void`
+# and then a fresh run of void-refused `attempt-failed` events that reaches
+# the threshold — exactly the shape cycle 20261103T212216Z-poetic-2-1752
+# filed nine escalations from. `void_refusal_escalation_candidates` must
+# still name every one (the requirement 34p exclusion the Co-Ordinator and
+# the Enabler both read is deliberately not narrowed), while the filing gate
+# computed from `void_items`'s own reading of that same log files none.
+: > "$log"
+while IFS= read -r nine_entry; do
+  [[ -n "$nine_entry" ]] || continue
+  nine_repo="$(jq -r '.repo' <<<"$nine_entry")"
+  nine_item="$(jq -r '.item' <<<"$nine_entry")"
+  {
+    jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
+      '{ts:"2026-10-21T05:21:24Z",event:"item-void",stage:"enabler",repo:$r,item:$i,detail:"already done",evidence:"abc123"}'
+    jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
+      '{ts:"2026-11-03T13:36:15Z",event:"attempt-failed",stage:"implementer",repo:$r,item:$i,detail:"void refused (not corroborated: ...). already done"}'
+    jq -cn --arg r "$nine_repo" --arg i "$nine_item" \
+      '{ts:"2026-11-03T21:22:16Z",event:"attempt-failed",stage:"implementer",repo:$r,item:$i,detail:"void refused (not corroborated: ...). already done"}'
+  } >> "$log"
+done < <(jq -c '.[]' <<<"$nine_candidates")
+assert_eq "the requirement 34p exclusion still covers all nine refs" \
+  "9" "$(void_refusal_escalation_candidates 2 "$log" | jq 'length')"
+assert_eq "...while the filing gate, read off the same log, files none of them" \
+  "0" "$(void_refusal_escalation_fileable \
+          "$(void_refusal_escalation_candidates 2 "$log")" \
+          "$(void_items "$log")" '{}' | jq 'length')"
+
+# --- void_refusal_review_current_map (requirement 34p's filing gate's own
+# live read, lib/enabler.sh, issue #2938) ---
+# `_repo_order_default_branch`, `config_repository_review_repos` and
+# `gather_review_current` are stubbed so no network call is made — the
+# function's own plumbing (which repos it asks, what it does with the
+# answer) is what gets asserted, not any one of theirs.
+vrcm_fn_src="$(extract_enabler_function void_refusal_review_current_map)"
+if [[ "$vrcm_fn_src" != *"void_refusal_review_current_map()"* ]]; then
+  printf 'FAIL - could not extract void_refusal_review_current_map from lib/enabler.sh (renamed or moved?)\n'
+  exit 1
+fi
+(
+  # shellcheck disable=SC2034  # Read by the eval'd void_refusal_review_current_map below.
+  DEFAULTED_CONFIG='{}'
+  # shellcheck disable=SC2034  # Read by the eval'd void_refusal_review_current_map below.
+  REPORT_DIRECTORY_DEFAULT="reports/%Y-%m-%d"
+  # shellcheck disable=SC2317,SC2329  # invoked only by the real void_refusal_review_current_map, eval'd below.
+  _repo_order_default_branch() { printf '%s\n' "$*" >> "$tmp_dir/vrcm.repos"; printf 'main\t2026-01-01T00:00:00Z'; }
+  # shellcheck disable=SC2317,SC2329  # invoked only by the real void_refusal_review_current_map, eval'd below.
+  config_repository_review_repos() { printf '[]'; }
+  # shellcheck disable=SC2317,SC2329  # invoked only by the real void_refusal_review_current_map, eval'd below.
+  gather_review_current() { printf '{"ok":true,"date":"2026-10-28"}'; }
+  eval "$vrcm_fn_src"
+  : > "$tmp_dir/vrcm.repos"
+  void_refusal_review_current_map \
+    '[{"repo":"Poetic-Poems/poetic","item":"review-2026-09-21-R-01","count":2},{"repo":"Poetic-Poems/poetic","item":"297","count":2}]' \
+    > "$tmp_dir/vrcm.out"
+  exit 0
+) >/dev/null 2>&1
+assert_eq "only the repo with a review-ref candidate is asked for its default branch" \
+  "1" "$(sort -u "$tmp_dir/vrcm.repos" 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "...and the map carries that repo's own current date" \
+  '{"Poetic-Poems/poetic":"2026-10-28"}' "$(cat "$tmp_dir/vrcm.out" 2>/dev/null)"
 
 # --- void_object_closed_items (requirement 34k) ---
 
