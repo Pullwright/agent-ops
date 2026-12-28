@@ -1046,9 +1046,8 @@
       three's only exclusion) stands down with "every candidate was still
       void or 34p-escalated — refused without an attempt" instead, named
       ahead of the pre-claimed reason where a cycle saw both. This
-      `stand-down`
-      event also carries the same distinction structured, as `cause` —
-      `raced`, `unreachable`, `pre-claimed`, `untraceable` or
+      `stand-down` event also carries the same distinction structured, as
+      `cause` — `raced`, `unreachable`, `pre-claimed`, `untraceable` or
       `void-or-escalated` (requirement
       17f, and requirement 17h's own fail-closed refusal, name `untraceable`,
       with its own reason and its own counter) — so a reader (the dashboard
