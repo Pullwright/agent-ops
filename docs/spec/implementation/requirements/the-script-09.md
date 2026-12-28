@@ -306,6 +306,40 @@
     raised`, `open-question-adjudication` and `open-question-escalated` all
     name the question, never where it goes.
 
+    **The escalation body's own question text survives a replication lag
+    (agent-ops#2872).** `landing_open_question_latest` (`lib/landing.sh`)
+    reads the union of the cycle's own fleet snapshot (`$union_log`) and
+    this node's own stream (`$log_file`) — never either alone
+    (agent-ops#3143): a question this same process raises and escalates
+    within one cycle reaches `$log_file` moments after `$union_log` was
+    sealed, and a peer node's own question reaches only the fleet
+    snapshot, so neither source alone is ever the full history. The result
+    is deduplicated by the question's own text and filtered to whatever
+    stands at or after this pull request's most recent `settled`-verdict
+    `open-question-adjudication` event (agent-ops#984's high-water mark),
+    unchanged by any of this.
+
+    An empty result here does not always mean nothing is outstanding —
+    reaching `open_question_escalate` at all means some round raised one,
+    since the gate itself reads the label fresh from GitHub, never the log
+    (above). It is also what a question genuinely raised on a peer node,
+    but not yet replicated into either source this escalation read,
+    looks like. The issue body tells this apart from the one case that is
+    genuinely unexplained (agent-ops#1525: a human applying the label by
+    hand, with no pipeline round behind it at all) by a live read of the
+    pull request's own comments
+    (`landing_open_question_reviewer_comment_urls`): a Reviewer
+    pipeline-marked comment standing on the pull request says plainly that
+    the text could not be recovered automatically and points at that
+    comment; no such comment at all keeps the original `(no question text
+    recorded)` wording. `create_escalation_issue`'s own dedup means no
+    later round ever re-renders an already-filed issue's body — so once a
+    later round's own union/log-file read does recover the text, the same
+    replication lag simply catching up, `open_question_escalate`'s
+    open-issue short-circuit posts a backfill comment naming it
+    (`landing_open_question_backfill`) rather than leaving the issue's
+    placeholder standing forever.
+
     **Requirement 38 needs no change for this.** A pull request held on an
     open question is finished work not landing, the shape requirement 38
     exists to surface — but every gate round that refuses on a hit either
