@@ -216,15 +216,25 @@ void_entry_evidence() {
 }
 
 # void_entry_resolvable_evidence ENTRY_JSON
-# Print the entry's evidence, normalised to `{ref, path, expect, pattern}`,
-# when it is shaped for the Script to dereference — `ref` and `path` non-empty
-# strings, `expect` one of `"present"`/`"absent"`, `pattern` optional. Print
-# nothing when the evidence is anything else: a string, a differently-shaped
-# object, or absent. That "anything else" bucket is where free-text citations
-# live (TD26072601) — `void_guard_reason` checks those separately, via
-# `void_citation_reason`, and refuses evidence that is neither shape (issue
-# #413, WI-10; this function's own job is only to recognise the structured
-# shape, not to decide what happens when evidence takes neither).
+# Print the entry's evidence, normalised to `{ref, path, expect, pattern,
+# pattern_given}`, when it is shaped for the Script to dereference — `ref` and
+# `path` non-empty strings, `expect` one of `"present"`/`"absent"`, `pattern`
+# optional. Print nothing when the evidence is anything else: a string, a
+# differently-shaped object, or absent. That "anything else" bucket is where
+# free-text citations live (TD26072601) — `void_guard_reason` checks those
+# separately, via `void_citation_reason`, and refuses evidence that is neither
+# shape (issue #413, WI-10; this function's own job is only to recognise the
+# structured shape, not to decide what happens when evidence takes neither).
+#
+# `pattern_given` distinguishes "no pattern was asserted" (the key is absent,
+# or not a string) — a pure existence/absence claim, deliberately legitimate
+# on its own (TD26072601) — from "a pattern was asserted, even an empty one"
+# (the key is present as a string, including `""`). `pattern` itself still
+# defaults to `""` either way, so a caller that only wants the existence check
+# need not consult `pattern_given` at all; `void_evidence_resolves` (below) is
+# the one place that does, to refuse an asserted-but-uninformative pattern
+# (issue #2940) without refusing the existence-only claim it is not a
+# narrowing of.
 void_entry_resolvable_evidence() {
   jq -c '
     (.evidence // null) as $e
@@ -232,11 +242,13 @@ void_entry_resolvable_evidence() {
       ( ($e.ref  // "") | if type == "string" then . else "" end) as $ref
     | ( ($e.path // "") | if type == "string" then . else "" end) as $path
     | ( ($e.expect // "") | if type == "string" then . else "" end) as $expect
+    | (($e.pattern // null) | type == "string") as $pattern_given
     | if ($ref | length) == 0 or ($path | length) == 0
          or ($expect != "present" and $expect != "absent")
       then empty
       else {ref: $ref, path: $path, expect: $expect,
-            pattern: (($e.pattern // "") | if type == "string" then . else "" end)}
+            pattern: (if $pattern_given then $e.pattern else "" end),
+            pattern_given: $pattern_given}
       end
     end' <<<"$1" 2>/dev/null || true
 }
@@ -263,11 +275,11 @@ void_api_is_not_found() {
 }
 
 # void_evidence_resolves RESOLVABLE_JSON SLUG
-# Test one `{ref, path, expect, pattern}` citation against `repos/<slug>` via
-# the GitHub contents API. Prints nothing and returns 0 when the citation
-# holds; prints a one-line reason and returns 1 otherwise — including when the
-# API will not answer, on the same "uncorroborated is not innocent" reasoning
-# `void_guard_reason` already applies to an unreadable PR.
+# Test one `{ref, path, expect, pattern[, pattern_given]}` citation against
+# `repos/<slug>` via the GitHub contents API. Prints nothing and returns 0
+# when the citation holds; prints a one-line reason and returns 1 otherwise —
+# including when the API will not answer, on the same "uncorroborated is not
+# innocent" reasoning `void_guard_reason` already applies to an unreadable PR.
 #
 # `expect: "absent"` is satisfied only by GitHub answering `404 Not Found` (see
 # `void_api_is_not_found`). A fetch that fails any other way — rate limited,
@@ -276,19 +288,45 @@ void_api_is_not_found() {
 # unreadable PR two checks below is refused for exactly that. Within a real
 # 404 no further distinction is drawn: the claim being made ("the fix is on
 # `main`" for a file `main` no longer needs) doesn't separate "removed" from
-# "never existed at that ref", so neither do we. `expect: "present"` requires
-# the fetch to succeed and, when `pattern` is given, the decoded content to
-# match it (extended regex, `grep -E`) — the shape the second claim TD26072601
-# names takes: "the Ledger row says resolved" is a pattern match against
-# TECH-DEBT.md, not just the file existing.
+# "never existed at that ref", so neither do we.
+#
+# `expect: "present"` requires the fetch to succeed and the path to resolve to
+# a file rather than a directory (issue #2940): GitHub's contents API answers
+# a directory with an array that carries no `.content`, which a pattern check
+# below would otherwise see as empty content and could match by accident
+# (`.*` matched the array for exactly this reason — see #2940's R-12). A
+# directory can never corroborate a claim this shape exists to make ("this
+# *file's* content looks like X"), so it is refused before any pattern is
+# even considered, whether or not one was asserted.
+#
+# When a pattern was asserted (`pattern_given`, possibly `""` itself — see
+# `void_entry_resolvable_evidence` above for why that differs from no pattern
+# at all), it is refused outright when it matches empty content: `.*`, `^` and
+# `""` all do, and a pattern that would pass against *no* content proves
+# nothing about this one (#2940). `pattern_given` is read with a fallback for
+# a caller that predates it and passes only three fields — inferred from
+# `pattern` being non-empty, exactly what the two-field shape always meant —
+# so this is a refinement of what already ran, not a new precondition every
+# caller must now supply. Only once a pattern clears that bar does it need to
+# actually match the decoded content (extended regex, `grep -E`) — the shape
+# the second claim TD26072601 names takes: "the Ledger row says resolved" is
+# a pattern match against TECH-DEBT.md, not just the file existing.
+#
+# Catching a pattern that already matched this same file *before* the work
+# (R-13's `badge`, R-09's `#666` — both real substrings, so the empty-content
+# check above does not catch them) needs a base ref to diff against that this
+# function is not given; #2940 leaves adopting it as an owner trust-boundary
+# call, tracked separately rather than guessed at here.
 void_evidence_resolves() {
   local resolvable="$1" slug="$2" gh_bin="${VOID_GUARD_GH:-gh}"
-  local ref path expect pattern api_out status content detail
+  local ref path expect pattern pattern_given api_out status content detail
 
   ref="$(jq -r '.ref' <<<"$resolvable")"
   path="$(jq -r '.path' <<<"$resolvable")"
   expect="$(jq -r '.expect' <<<"$resolvable")"
-  pattern="$(jq -r '.pattern' <<<"$resolvable")"
+  pattern="$(jq -r '.pattern // ""' <<<"$resolvable")"
+  pattern_given="$(jq -r 'if has("pattern_given") then .pattern_given
+                           else (((.pattern // "") | length) > 0) end' <<<"$resolvable")"
 
   api_out="$("$gh_bin" api "repos/$slug/contents/$path?ref=$ref" 2>/dev/null)"
   status=$?
@@ -313,7 +351,18 @@ void_evidence_resolves() {
     return 1
   fi
 
-  if [[ -n "$pattern" ]]; then
+  if jq -e 'type == "array"' <<<"$api_out" >/dev/null 2>&1; then
+    printf 'evidence claims %s is present at %s@%s, but it is a directory, so no pattern match against it is informative' \
+      "$path" "$slug" "$ref"
+    return 1
+  fi
+
+  if [[ "$pattern_given" == "true" ]]; then
+    if grep -qE -- "$pattern" <<<""; then
+      printf 'evidence pattern %s for %s at %s@%s matches even empty content, so it is uninformative' \
+        "$pattern" "$path" "$slug" "$ref"
+      return 1
+    fi
     content="$(jq -r '.content // empty' <<<"$api_out" 2>/dev/null | tr -d '\n' | base64 -d 2>/dev/null)"
     if ! grep -qE -- "$pattern" <<<"$content"; then
       printf 'evidence claims %s at %s@%s matches %s, but it does not' "$path" "$slug" "$ref" "$pattern"
