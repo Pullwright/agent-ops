@@ -2558,12 +2558,26 @@ fi
 # two-layered dedup (its own header) is the whole of what keeps this
 # idempotent, and a failed filing simply retries next cycle on the same
 # terms as every other escalation filer in this codebase.
+#
+# `void_refusal_escalation_candidates`'s own output is deliberately not
+# narrowed in place here (issue #2938): `lib/eligibility.sh`'s identical
+# recomputation, just above's comment, is what the requirement 34p exclusion
+# itself reads, and it must keep covering every one of these candidates
+# whether or not a human can do anything about it. `void_refusal_escalation_
+# fileable` (lib/enabler.sh) narrows a *copy* to the ones actually worth
+# filing for — dropping a run whose item is already void on the log, or
+# whose project-review ref has outlived its own report folder — so a
+# candidate the exclusion still covers for good reason never costs a human a
+# read for no reason.
 if ! (( DRY_RUN )) && [[ -n "$enabler_assignee" && -s "$union_log" ]]; then
+  void_refusal_candidates_json="$(void_refusal_escalation_candidates 2 "$union_log" "$repo_slug_aliases_json")"
+  void_refusal_void_json="$(void_items "$union_log" "$repo_slug_aliases_json")"
+  void_refusal_review_current_json="$(void_refusal_review_current_map "$void_refusal_candidates_json")"
   while IFS= read -r void_refusal_candidate; do
     [[ -n "$void_refusal_candidate" ]] || continue
     void_refusal_escalate "$void_refusal_candidate"
-  done < <(void_refusal_escalation_candidates 2 "$union_log" "$repo_slug_aliases_json" \
-    | jq -c '.[]' 2>/dev/null || true)
+  done < <(void_refusal_escalation_fileable "$void_refusal_candidates_json" "$void_refusal_void_json" \
+    "$void_refusal_review_current_json" | jq -c '.[]' 2>/dev/null || true)
 fi
 
 # 1c. Token-expiry escalation (agent-ops#694). GitHub states a personal

@@ -197,9 +197,21 @@ create_escalation_issue() {
 # of both the Co-Ordinator's and the Enabler's eligible sets for as long as
 # it stays open, so nothing pays for the discovery this escalation already
 # made a second time.
+#
+# "Close it directly" fits a GitHub object; a project-review ref
+# (`review-<date>-R-NN`, `WORK_GONE_REVIEW_RE` — lib/work-gone.sh) is not
+# one (issue #2938, extending #2884's equivalent fix for `pr-<n>-…` finishing-
+# source refs). The body is worded for that shape instead — append a hand-
+# written `item-void` (requirement 34c) rather than close anything — whenever
+# ENTRY_JSON's own `item` matches it; every other shape keeps the original
+# wording unchanged. The caller (`void_refusal_escalation_fileable`,
+# immediately below) is what actually keeps this function from ever being
+# asked about a run that is already void or whose review folder has been
+# superseded — this function only ever decides wording, never whether to
+# file.
 void_refusal_escalate() {
   local entry="$1"
-  local vr_repo vr_item vr_count vr_first_ts vr_detail vr_item_ref vr_body vr_created
+  local vr_repo vr_item vr_count vr_first_ts vr_detail vr_item_ref vr_body vr_created vr_is_review=0
   vr_repo="$(jq -r '.repo // ""' <<<"$entry" 2>/dev/null || true)"
   vr_item="$(jq -r '.item // ""' <<<"$entry" 2>/dev/null || true)"
   vr_count="$(jq -r '.count // 0' <<<"$entry" 2>/dev/null || true)"
@@ -210,6 +222,7 @@ void_refusal_escalate() {
   if void_refusal_escalated_since "$vr_first_ts" "$vr_repo" "$vr_item" < "$union_log"; then
     return 0
   fi
+  [[ "$vr_item" =~ $WORK_GONE_REVIEW_RE ]] && vr_is_review=1
   vr_item_ref="void-refusal:${vr_repo}#${vr_item}"
   vr_body="$cycle_dir/void-refusal-escalation-${vr_repo//\//-}-${vr_item}.md"
   {
@@ -236,6 +249,26 @@ after more than one false void reached \`main\` on a model's unchecked say-so
 — can never accept "I looked and it's done" on its own. Only a human can
 settle this now.
 
+VOID_REFUSAL_BODY
+    if (( vr_is_review )); then
+      cat <<VOID_REFUSAL_REVIEW_BODY
+$vr_item is a project-review recommendation ref, not a GitHub object — it
+lives in a markdown report, never an issue or a pull request, so there is no
+close keyword that could resolve it.
+
+**Please do one of:**
+- If the item really is already resolved, append an \`item-void\` event for
+  it to the fleet log by hand (requirement 34c).
+- If it is not, say why — the repeated "already done" reading may itself be
+  wrong, or the work may be real but structurally unable to produce the
+  evidence this guard needs.
+
+Either answer retires this escalation. Until then, the pipeline will not
+re-select or re-examine this item — this issue is the whole of what it costs
+from here, not a recurring charge.
+VOID_REFUSAL_REVIEW_BODY
+    else
+      cat <<VOID_REFUSAL_OBJECT_BODY
 **Please do one of:**
 - If the item really is already resolved, close it directly.
 - If it is not, say why — the repeated "already done" reading may itself be
@@ -245,11 +278,13 @@ settle this now.
 Either answer retires this escalation. Until then, the pipeline will not
 re-select or re-examine this item — this issue is the whole of what it costs
 from here, not a recurring charge.
-
+VOID_REFUSAL_OBJECT_BODY
+    fi
+    cat <<VOID_REFUSAL_FOOTER
 ---
 Filed automatically by agent-cycle.sh (requirement 34p).
 Item: \`$vr_item_ref\`
-VOID_REFUSAL_BODY
+VOID_REFUSAL_FOOTER
   } > "$vr_body"
   if vr_created="$(create_escalation_issue "$vr_repo" "$vr_item_ref" \
         "$enabler_escalation_label" \
@@ -264,6 +299,107 @@ VOID_REFUSAL_BODY
       --arg d "void-refusal escalation for $vr_repo#$vr_item (requirement 34p) could not be filed — will retry next cycle" \
       '{detail: $d, repo: $r, item: $i}')"
   fi
+}
+
+# void_refusal_escalation_fileable CANDIDATES_JSON VOID_JSON REVIEW_CURRENT_JSON
+# Narrows `void_refusal_escalation_candidates`'s own output (CANDIDATES_JSON) to
+# the entries a human escalation can actually do something about (issue
+# #2938) — never the candidates themselves, which stay exactly as wide:
+# `lib/eligibility.sh`'s own requirement 34p exclusion reads `void_refusal_
+# escalation_candidates` directly and must keep covering every one of these,
+# whether or not this function would also file for it.
+#
+# Drops two shapes, neither of which anything is still waiting on:
+#
+#   - an item VOID_JSON (`void_items`, lib/cycle-state.sh) already carries as
+#     an accepted, unresolved void. The "already done" verdict this run kept
+#     re-failing to corroborate was, at some point since, accepted on its own
+#     terms — requirement 34n's own retirement (`void-retired`) never clears
+#     that acceptance, it only stops the GitHub-closing sweep re-asking about
+#     it, so VOID_JSON must be `void_items`'s raw output, never the
+#     retirement-narrowed copy `lib/candidate-gather.sh` computes for that
+#     sweep. This is what a *fresh* run of refusals starting only after the
+#     accepted void (#2937's own symptom — `VOID_REFUSAL_STREAK_JQ`'s own
+#     run-breaking rule cannot see past the clear to notice the item is
+#     already settled) needs: the run looks identical to a genuine repeat to
+#     the streak detector alone, and only a cross-check against the void
+#     state itself tells the two apart.
+#   - a project-review ref (`review-<date>-R-NN`, `WORK_GONE_REVIEW_RE`) whose
+#     own embedded date no longer matches REVIEW_CURRENT_JSON's entry for its
+#     repo — `void_review_plan_actioned`'s own "review-superseded" rule (lib/
+#     void-liveness.sh), reused here rather than copied: that function only
+#     ever reads `{repo, item}` off each of its first argument's entries, so a
+#     candidate that was never actually voided is a perfectly good question to
+#     ask it. Nothing will ever offer a superseded ref again
+#     (`scripts/gather-project-review.sh` always reads only the newest
+#     folder), so there is nothing left at stake either.
+#
+# REVIEW_CURRENT_JSON is `void_refusal_review_current_map`'s own output,
+# immediately below — the same repo -> date shape `void_review_plan_actioned`
+# already takes as its own fourth argument. A repo absent from it is a repo
+# whose current-folder read failed or was never attempted, and is left alone
+# ("unknown is not gone," requirement 34i): a review-ref candidate in an
+# absent repo is still filed.
+#
+# The match against VOID_JSON follows `void_items`'s own hand-appended
+# convention (requirement 34c): an entry with no `repo` at all covers the
+# candidate's item in every repo.
+#
+# Fails safe to CANDIDATES_JSON unchanged on malformed input: narrowing less
+# than intended merely escalates an already-settled item once more (the
+# status quo this function exists to improve on), where narrowing to nothing
+# would silently swallow a genuine one.
+void_refusal_escalation_fileable() {
+  local candidates_json="${1:-[]}" void_json="${2:-[]}" current_json="${3:-{\}}" out superseded_json
+  superseded_json="$(void_review_plan_actioned "$candidates_json" '{}' '{}' "$current_json")"
+  out="$(jq -c --argjson void "$void_json" --argjson superseded "$superseded_json" '
+    def matches($list): . as $c | any($list[]; .item == $c.item and ((.repo // "") == "" or .repo == $c.repo));
+    [ .[] | select((matches($void) or matches($superseded)) | not) ]
+  ' <<<"$candidates_json" 2>/dev/null || true)"
+  [[ -n "$out" ]] || out="$candidates_json"
+  printf '%s' "$out"
+}
+
+# void_refusal_review_current_map CANDIDATES_JSON
+# The repo -> current-review-folder-date map `void_refusal_escalation_
+# fileable`'s own review-superseded check (above) needs to decide whether a
+# project-review-ref candidate's folder has been superseded (issue #2938) —
+# built here, inside the requirement 34p filer's own block, rather than
+# threaded through from `run_gather_phase`'s later, per-repo walk: the filer
+# runs *before* that phase (see agent-cycle.sh's own 1b-v comment, "a cycle
+# that stands down or no-ops inside the gather phase below must not skip the
+# one escalation..."), so nothing that phase computes exists yet this early.
+#
+# Scoped to exactly the repos CANDIDATES_JSON names a review-ref-shaped item
+# in: a repo with no such candidate pays no `gh` call at all, the same
+# "pays nothing a repo with none of it would not have paid anyway" rule
+# `gather_review_current` (lib/candidate-select.sh) documents for its own,
+# later call. Resolves each such repo's default branch
+# (`_repo_order_default_branch`, lib/candidate-gather.sh) and its resolved
+# `report_directory` (`config_repository_review_repos`, lib/config-
+# schema.sh — the same resolution `lib/candidate-gather.sh`'s own equivalent
+# walk uses) before calling `gather_review_current`, exactly as that later
+# walk does; a repo whose own read does not succeed (`ok` false) contributes
+# no entry, "unknown is not gone" same as everywhere else in this file.
+void_refusal_review_current_map() {
+  local candidates_json="${1:-[]}" repo branch report_directory current out='{}'
+  while IFS= read -r repo; do
+    [[ -n "$repo" ]] || continue
+    branch="$(_repo_order_default_branch "$repo" 2>/dev/null | cut -f1 || true)"
+    [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || branch="main"
+    report_directory="$(jq -r --arg s "$repo" \
+      'map(select(.slug == $s)) | .[0].report_directory // ""' \
+      <<<"$(config_repository_review_repos "$DEFAULTED_CONFIG")" 2>/dev/null || true)"
+    [[ -n "$report_directory" ]] || report_directory="$REPORT_DIRECTORY_DEFAULT"
+    current="$(gather_review_current "$repo" "$branch" "$report_directory")"
+    if [[ "$(jq -r '.ok // false' <<<"$current" 2>/dev/null)" == "true" ]]; then
+      out="$(jq -c --arg r "$repo" --arg d "$(jq -r '.date // ""' <<<"$current" 2>/dev/null)" \
+        '. + {($r): $d}' <<<"$out" 2>/dev/null || printf '%s' "$out")"
+    fi
+  done < <(jq -r --arg review_re "$WORK_GONE_REVIEW_RE" \
+    '[.[] | select(.item | test($review_re)) | .repo] | unique[]' \
+    <<<"$candidates_json" 2>/dev/null || true)
+  printf '%s' "$out"
 }
 
 # escalation_recent_close REPO ITEM_REF
