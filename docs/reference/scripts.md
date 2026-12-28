@@ -19,6 +19,7 @@ directly.
 
 | Script | Purpose |
 |--------|---------|
+| `lib/agent-supersession.sh` | the agent-PR classification rule shared by scripts/gather-merge-conflicts.sh (which reports it on a merge-conflicts candidate, exactly as lib/dependabot-bump.sh's rule is for a Dependabot one) and lib/void-guard.sh (which re-derives it live to corroborate a `pr-<n>-superseded-…` void whose pull request is not Dependabot's own): one definition per atomic check, per requirement 34a, so gather time and void time can never silently disagree about what "superseded" means for a non-Dependabot agent pull request (issue #2939). |
 | `lib/approver-token.sh` | GitHub App installation-token minting for the Pullwright Approver (D18 WI-4, agent-ops#407; design: docs/reviews/2026-08-14-autonomy-investigation.md §5.3). |
 | `lib/approver.sh` | the Approver stage's own decision primitives (D18 WI-5, agent-ops#408; design: docs/reviews/2026-08-14-autonomy-investigation.md §5.2/§5.3). |
 | `lib/author-token.sh` | GitHub App installation-token minting for the forge authoring App (D18 decision 1, agent-ops#607 Phase 2). |
