@@ -315,10 +315,20 @@ host_facts_viewer_probe_reason() {
 # caller can tell "unwrapped, now try parsing that" apart from "already
 # plain JSON" by comparing the result against its input.
 #
-# The trailing strip uses index slicing (`${var:0:-1}`), never a `%`/`%%`
-# suffix-pattern match: against a real multi-megabyte data.js body, a
-# fixed-pattern suffix match (`${var%$'\n'}`, `${var%;}`) took minutes where
-# this takes under a tenth of a second — measured directly, not assumed.
+# The trailing strip uses index slicing (`${var:0:-1}`) rather than a `%`
+# suffix-pattern match, because the pattern would not reliably match: a real
+# data.js body reaches here already shorn of its final newline (curl's own
+# `-w '\n%{http_code}'` separator consumed it), so `${var%$'\n'}` matches
+# nothing — and it is a *non-matching* `%`/`#` pattern that is ruinous, not
+# suffix-matching as such. Bash rescans the whole string looking for a match
+# that is not there: measured here, a non-matching one-character suffix
+# pattern costs ~35s against a 1MB body (so minutes at data.js's real size),
+# where index slicing and a pattern that *does* match both cost well under a
+# tenth of a second at that size. `curl`'s `--max-time` bounds only the
+# fetch, so the cost would land as a silent multi-minute stall in every
+# collector tick rather than a clean timeout. A pattern that matches is fine
+# — which is why `host_facts_viewer_probe_one`'s own `${raw%$'\n'*}` below is
+# not a problem: curl's separator always puts its match in the last few bytes.
 host_facts_viewer_probe_unwrap() {
   local body="${1:-}" unwrapped="${1:-}"
   [[ "$unwrapped" == '//'* ]] || { printf '%s' "$body"; return 0; }
