@@ -108,13 +108,54 @@ fi
 # uses. No fixture at all means the probe fails, exactly like a real
 # unreachable/erroring `gh`.
 if [[ "$1 $2" == "api graphql" ]]; then
-  [[ -f "$d/mq-response.json" ]] || exit 1
+  query=""
   jqfilter="" prev=""
   for a in "$@"; do
+    [[ "$a" == query=* ]] && query="${a#query=}"
     [[ "$prev" == "--jq" ]] && jqfilter="$a"
     prev="$a"
   done
+  # Three distinct GraphQL shapes travel through this one branch, by content
+  # (never by call order): `closedByPullRequestsReferences` is
+  # `agent_pr_closing_merged_pr`'s own query (the agent-PR supersession
+  # shape's own closing-PR lookup, issue #2939); `reviews(last:100)` is
+  # lib/handoff.sh's `_handoff_pr_query`, which that same shape's
+  # `agent_pr_has_human_activity` calls; anything else is the dequeued
+  # shape's `merge_queue_probe`, the pre-existing behaviour below.
+  if [[ "$query" == *closedByPullRequestsReferences* ]]; then
+    [[ -f "$d/closing-pr-response.json" ]] || exit 1
+    jq -c "$jqfilter" "$d/closing-pr-response.json" 2>/dev/null
+    exit 0
+  fi
+  if [[ "$query" == *"reviews(last:100)"* ]]; then
+    [[ -f "$d/reviews-response.json" ]] || exit 1
+    jq -c "$jqfilter" "$d/reviews-response.json" 2>/dev/null
+    exit 0
+  fi
+  [[ -f "$d/mq-response.json" ]] || exit 1
   jq -c "$jqfilter" "$d/mq-response.json" 2>/dev/null
+  exit 0
+fi
+# `repos/<slug>/issues/<n>/comments --paginate --slurp` — the agent-PR
+# supersession shape's own `agent_pr_has_human_activity` (issue #2939). A
+# fixture `comments-<n>.json` holds the already-`--slurp`-shaped array of
+# pages (so `[[]]` is zero comments on one page); no fixture at all is an
+# unreadable fetch, exactly like every other missing fixture in this stub.
+if [[ "$2" == */issues/*/comments ]]; then
+  n="${2%/comments}"; n="${n##*/issues/}"
+  f="$d/comments-$n.json"
+  [[ -f "$f" ]] || exit 1
+  cat "$f"
+  exit 0
+fi
+# `repos/<slug>/issues/<n>` (bare, `--jq .state`) — the agent-PR supersession
+# shape's own tracking-issue state read. A fixture `issue-<n>-state` holds the
+# raw state string `--jq` would project; no fixture at all is unreadable.
+if [[ "$2" == */issues/* && "$2" != */issues/*/* ]]; then
+  n="${2##*/issues/}"
+  f="$d/issue-$n-state"
+  [[ -f "$f" ]] || exit 1
+  cat "$f"
   exit 0
 fi
 # `gh pr checks <n> -R <slug> --required --json bucket` — the `redhead`
@@ -790,11 +831,11 @@ out="$(void_finishing_pr_reason "Poetic-Poems/poetic" "226" "pr-226-conflict-000
 assert_eq "a labelled but still-conflicting PR is refused on the conflict shape" "1" "$rc"
 assert_contains "  ... on the conflict, not the label" "still conflicting" "$out"
 
-printf '{"state": "open", "mergeable": false, "user": {"login": "someone-else"}, "labels": [{"name": "obsolete"}]}' \
+printf '{"state": "open", "mergeable": false, "user": {"login": "someone-else"}, "labels": [{"name": "obsolete"}], "head": {"ref": "feature/not-ours"}}' \
   >"$tmp_dir/pr-227.json"
 out="$(void_finishing_pr_reason "Poetic-Poems/poetic" "227" "pr-227-superseded-000000000000")"; rc=$?
 assert_eq "a labelled PR that is not Dependabot's own is refused on the superseded shape" "1" "$rc"
-assert_contains "  ... on the author, not the label" "authored by someone-else" "$out"
+assert_contains "  ... on the agent-PR supersession test, not the label" "names no issue to check" "$out"
 
 # `-conflict-` is the shape requirement 34k closes *nothing* for
 # (TD-PPagop-26080901): the void says the conflict resolved, not the pull
@@ -960,20 +1001,82 @@ assert_eq "  ... while a newer bump found in a listing at the cap corroborates �
 assert_eq "  ... and the listing asked for the stated cap, not gh's default" \
   "1" "$(grep -c -- '--limit 2 ' "$tmp_dir/calls.log" || true)"
 
-# The author test runs first, and independently: a superseded-shaped item
-# citing a PR that is not Dependabot's own is refused on the author alone. The
-# newer bump is deliberately present in the live list for this one, and the
-# head ref deliberately of that same family, so the refusal cannot be the
-# no-newer-bump half passing itself off as the author half — the fourth of the
-# four author x newer-bump combinations, and the only one where the two tests
-# would disagree.
-printf '[{"number": 220, "headRefName": "dependabot/npm_and_yarn/eslint-10.9.0"}]' \
-  >"$tmp_dir/prlist-Poetic-Poems_poetic.json"
+# A superseded-shaped item citing a PR that is not Dependabot's own falls
+# through to the agent-PR supersession test (issue #2939), not an immediate
+# author refusal — the newer-bump read above is Dependabot-only machinery and
+# plays no part in this fixture at all. This PR's branch is not shaped
+# `agent/<n>`, so it is refused for naming no issue to check.
 printf '{"state": "open", "mergeable": false, "user": {"login": "someone-else"}, "head": {"ref": "dependabot/npm_and_yarn/eslint-9.39.5"}}' \
   >"$tmp_dir/pr-221.json"
 out="$(void_finishing_pr_reason "Poetic-Poems/poetic" "221" "pr-221-superseded-ffffffffffff")"; rc=$?
-assert_eq "a superseded item whose PR is not Dependabot's own is refused" "1" "$rc"
-assert_contains "  ... naming the author" "authored by someone-else" "$out"
+assert_eq "a superseded item whose PR is not Dependabot's own, and not an agent/<n> branch, is refused" "1" "$rc"
+assert_contains "  ... naming the branch, not the author" "names no issue to check" "$out"
+
+# --- The agent-PR half of `-superseded-` (issue #2939): a fixture that
+# reproduces poetic-fiddle #546 (branch agent/541, lost the race) and #545
+# (merged, closing #541). Every live check is re-derived fresh, never read
+# off the entry's own `evidence` — the same discipline the Dependabot half
+# already holds.
+printf '{"state": "open", "mergeable": false, "user": {"login": "poetic-pipeline"}, "head": {"ref": "agent/541"}}' \
+  >"$tmp_dir/pr-546.json"
+printf 'closed' > "$tmp_dir/issue-541-state"
+jq -nc '{data: {repository: {issue: {closedByPullRequestsReferences:
+  {nodes: [{number: 545, merged: true, headRefName: "agent/544"}]}}}}}' \
+  >"$tmp_dir/closing-pr-response.json"
+jq -nc '{data: {repository: {pullRequest: {author: {login: ""},
+  reviews: {nodes: []}, reviewRequests: {nodes: []}}}}}' \
+  >"$tmp_dir/reviews-response.json"
+printf '[[]]' >"$tmp_dir/comments-546.json"
+printf 'package.json\npackage-lock.json\n' >"$tmp_dir/files-546"
+printf 'package.json\npackage-lock.json\nCHANGELOG.md\n' >"$tmp_dir/files-545"
+out="$(void_finishing_pr_reason "Poetic-Poems/poetic-fiddle" "546" "pr-546-superseded-02afa30b9041")"; rc=$?
+assert_eq "the #546/#545 fixture corroborates: tracking issue closed by a merged sibling that covers the same files, nobody reviewing" \
+  "0" "$rc"
+assert_eq "  ... silently" "" "$out"
+
+# A human review of any standing — not only CHANGES_REQUESTED — stays a
+# human's decision, full stop: #546 was in fact `APPROVED`, and this is
+# exactly the state that must still refuse.
+one_human_review_546() {
+  jq -nc '{data: {repository: {pullRequest: {author: {login: ""},
+    reviews: {nodes: [{author: {login: "a-human", __typename: "User"},
+                        state: "APPROVED", submittedAt: "2026-10-27T02:28:05Z"}]},
+    reviewRequests: {nodes: []}}}}}' >"$tmp_dir/reviews-response.json"
+}
+one_human_review_546
+out="$(void_finishing_pr_reason "Poetic-Poems/poetic-fiddle" "546" "pr-546-superseded-02afa30b9041")"; rc=$?
+assert_eq "a pull request carrying a human review round is not closed" "1" "$rc"
+assert_contains "  ... naming the human activity, not the files" "human review or comment" "$out"
+jq -nc '{data: {repository: {pullRequest: {author: {login: ""},
+  reviews: {nodes: []}, reviewRequests: {nodes: []}}}}}' \
+  >"$tmp_dir/reviews-response.json"
+
+# A change nothing on the base addresses — the winning pull request does not
+# touch every file the losing one still conflicts on — is not closed either.
+printf 'package.json\npackage-lock.json\nsrc/only-in-546.js\n' >"$tmp_dir/files-546"
+out="$(void_finishing_pr_reason "Poetic-Poems/poetic-fiddle" "546" "pr-546-superseded-02afa30b9041")"; rc=$?
+assert_eq "a pull request whose remaining diff nothing on the base addresses is not closed" "1" "$rc"
+assert_contains "  ... naming the file it still changes" "still changes file(s)" "$out"
+printf 'package.json\npackage-lock.json\n' >"$tmp_dir/files-546"
+
+# The tracking issue must actually be closed — merely having a merged sibling
+# on record (GitHub's `closedByPullRequestsReferences` can, in principle,
+# still report a reference without the issue itself being closed) is not
+# enough.
+printf 'open' > "$tmp_dir/issue-541-state"
+out="$(void_finishing_pr_reason "Poetic-Poems/poetic-fiddle" "546" "pr-546-superseded-02afa30b9041")"; rc=$?
+assert_eq "an open tracking issue refuses, whatever closedByPullRequestsReferences says" "1" "$rc"
+assert_contains "  ... naming the issue, not closed" "finds it open" "$out"
+printf 'closed' > "$tmp_dir/issue-541-state"
+
+# A branch minted for a non-issue source (a security finding, a review
+# recommendation) names no tracking issue at all, and is refused before any
+# of the live reads above ever run.
+printf '{"state": "open", "mergeable": false, "user": {"login": "poetic-pipeline"}, "head": {"ref": "agent/dependabot-alert-42"}}' \
+  >"$tmp_dir/pr-547.json"
+out="$(void_finishing_pr_reason "Poetic-Poems/poetic-fiddle" "547" "pr-547-superseded-02afa30b9041")"; rc=$?
+assert_eq "a non-issue-shaped agent branch is refused outright" "1" "$rc"
+assert_contains "  ... naming the branch" "names no issue to check" "$out"
 
 # Dependabot's authorship buys nothing on a shape whose corroborated void
 # closes the pull request for a reason other than supersession: `-conflict-`

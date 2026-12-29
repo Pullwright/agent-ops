@@ -1,6 +1,6 @@
 ## Requirements
 
-### The Script — requirements, continued (part 11 of 13; 54–59: Wake-poll, Liveness, Readiness, and Health…)
+### The Script — requirements, continued (part 11 of 14; 54–59: Wake-poll, Liveness, Readiness, and Health…)
 
 54. <a id="impl-54"></a>**Wake-poll: an event-driven wake between cron firings (D14, issue
     #613).** `scripts/wake-poll.sh`, on its own crontab line

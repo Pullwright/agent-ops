@@ -935,21 +935,45 @@
         `-conflict-` shape's mergeability test proves the wrong claim here — a
         superseded bump can be superseded whether or not it still conflicts —
         so this shape gets its own live test instead, calibrated to the same
-        closing act #264 was lost to: accepted only when **both** hold, at
-        void time, never read off the entry's own `evidence`: the PR's author
-        is Dependabot's own account — read here off a REST fetch, which spells
-        it `dependabot[bot]`, not the `DEPENDABOT_LOGIN` spelling
-        `lib/dependabot-bump.sh` holds for the GraphQL surface `gh --json`
-        reads (the same account, two surfaces, and only the listing call below
-        takes the GraphQL one) — and
-        `dependabot_newer_open_pr`, re-run against the repository's
-        *currently* open Dependabot pull requests, still names a
-        strictly-newer open bump of the same family. Either half failing
-        refuses, naming which one. This is the excuse `-conflict-` used to
-        grant Dependabot before this shape existed — moved here because the
-        claim it excuses ("superseded") now has its own shape to be
-        corroborated against, rather than riding on a shape whose own
-        mergeability test it can never honestly pass.
+        closing act #264 was lost to, and the test taken depends on who the
+        pull request's author is, re-read fresh at void time, never off the
+        entry's own `evidence`:
+        - **Dependabot's own account** — read here off a REST fetch, which
+          spells it `dependabot[bot]`, not the `DEPENDABOT_LOGIN` spelling
+          `lib/dependabot-bump.sh` holds for the GraphQL surface `gh --json`
+          reads (the same account, two surfaces, and only the listing call
+          below takes the GraphQL one) — is accepted only when
+          `dependabot_newer_open_pr`, re-run against the repository's
+          *currently* open Dependabot pull requests, still names a
+          strictly-newer open bump of the same family; refused otherwise,
+          naming which half failed. This is the excuse `-conflict-` used to
+          grant Dependabot before this shape existed — moved here because the
+          claim it excuses ("superseded") now has its own shape to be
+          corroborated against, rather than riding on a shape whose own
+          mergeability test it can never honestly pass.
+        - **Any other author** (issue #2939: the agent-authored half of the
+          same claim — a conflicting pull request of ours that lost the race
+          to a sibling raised for the same work) is accepted only when
+          **all** hold: the pull request's own `head.ref` names a
+          bare-issue-number claim branch (`agent_pr_tracking_issue`,
+          `lib/agent-supersession.sh` — a branch minted for any other source
+          refuses here, naming no issue to check); that issue is currently
+          `closed`; a *different*, already-merged pull request closed it
+          (`agent_pr_closing_merged_pr`, GitHub's own
+          `closedByPullRequestsReferences`); nobody has reviewed or
+          commented on the pull request as a human, ever
+          (`agent_pr_has_human_activity` — excluding this pipeline's own
+          writes, which land under the same account a human also comments
+          as, by their invisible `lib/pipeline-marker.sh` marker); and every
+          file the pull request's own diff still touches is also touched by
+          the pull request that superseded it (`agent_pr_files_subset`) —
+          the mechanical reading of "already addresses the remaining diff".
+          Any one failing refuses, naming which. Closing this pull request
+          is exactly as irreversible and human-visible as closing a
+          Dependabot bump, but unlike a bot's own branch, a human can be
+          mid-review on one of ours — the #264 risk this shape's own test is
+          calibrated against — which is what the review/comment check
+          guards against that the Dependabot half never had to.
 
       An id of no recognised shape takes the strict reading, never the
       permissive one. The id names a pull request in the repository that

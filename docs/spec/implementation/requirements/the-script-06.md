@@ -1,6 +1,6 @@
 ## Requirements
 
-### The Script — requirements, continued (part 6 of 13; 3c–3v: Review-feedback pre-fetch (requirement 3c)…)
+### The Script — requirements, continued (part 6 of 14; 3c–3v: Review-feedback pre-fetch (requirement 3c)…)
 
 3c. <a id="impl-3c"></a>**Review-feedback pre-fetch (requirement 3c).** For each configured repo
    whose `sources` include `review-feedback` (requirement 48: freshly for the one repository this cycle picks, replayed from this node's expensive-gather cache for the rest), run
@@ -334,8 +334,7 @@
    open, non-draft, `mergeable` exactly `CONFLICTING`, authored by
    `DEPENDABOT_LOGIN` (`app/dependabot`, `lib/dependabot-bump.sh`) — regardless
    of `pr_label` or `branch_prefix`, neither of which a bot PR ever carries.
-   Each such entry carries `bot: true` and three fields no ours-by-label entry
-   does:
+   Each such entry carries `bot: true` and three fields:
 
    - `rebase_requested` — true iff a comment already on the PR carries
      `dependabot_rebase_marker` scoped to *this exact* head SHA (12 hex
@@ -437,9 +436,8 @@
      which claim is being made, requirement 34k's act-on-void step *does* close
      the pull request (TD-PPagop-26081304): unlike `pr-<n>-conflict-…`, which
      stays excluded because that shape also covers a live, unconflicted PR of
-     ours whose conflict merely resolved, `pr-<n>-superseded-…` names only a
-     Dependabot bump the void itself says is moot, so closing it discards
-     nothing.
+     ours whose conflict merely resolved, `pr-<n>-superseded-…` names a pull
+     request the void itself says is moot, so closing it discards nothing.
 
    `prompts/coordinator.md` states the first-sighting case explicitly, as a
    named third treatment alongside superseded and takeover, rather than

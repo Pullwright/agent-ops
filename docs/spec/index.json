@@ -3704,6 +3704,13 @@
       "file": "docs/spec/implementation/requirements/the-script-13.md",
       "title": "The arming step (D18 WI-7, same design §5.1/§6/§7; agent-ops#410)."
     },
+    "IMPL 3ab": {
+      "kind": "impl",
+      "label": "3ab",
+      "anchor": "impl-3ab",
+      "file": "docs/spec/implementation/requirements/the-script-14.md",
+      "title": "Agent-PR supersession, the non-Dependabot half of the `superseded`"
+    },
     "MON M1": {
       "kind": "mon",
       "label": "M1",

@@ -830,8 +830,9 @@ test.** If the array is empty, this source has no candidates.
 An entry carrying `bot: true` is Dependabot's own PR, not ours (requirement
 3s, issue #250), and needs one of three different treatments below —
 **never nudged yet**, **superseded**, or **takeover** — before you ever get
-to the ordinary rebase case. Every entry with `bot` absent or `false` follows
-the ordinary case unchanged.
+to the ordinary rebase case. An entry of ours (`bot` absent or `false`) takes
+the **superseded** treatment too when it carries a non-null `superseded_by`
+(requirement 3ab); otherwise it follows the ordinary case unchanged.
 
 *Never nudged yet (`bot: true`, `rebase_requested: false`, no
 `superseded_by`).* This system has not yet asked Dependabot to rebase this
@@ -844,34 +845,32 @@ force-push onto a branch Dependabot owns), not superseded, and not yet a
 confirmed takeover. It becomes selectable — as a takeover — only once a later
 cycle reports `rebase_requested: true` for the same head.
 
-*Superseded (`bot: true` and `superseded_by` non-null).* A newer open
-Dependabot PR already bumps the same dependency further, so this one has
-nothing left to do. Do **not** select it and do **not** treat it as a
-takeover. Instead add it to `voided`:
+*Superseded (`superseded_by` non-null, bot or ours).* Something else has
+already done this PR's work: for a bot entry a newer open Dependabot PR bumps
+the same dependency further; for one of ours an already-merged PR closed its
+tracking issue and covers every file it still conflicts on (requirement 3ab).
+Either way, nothing is left to do. Do **not** select it and do **not**
+treat it as a takeover. Instead add it to `voided`:
 - `item` is the entry's `ref`.
-- `reason`: one line, e.g. "Dependabot PR #<number> is superseded by a newer
-  bump of the same dependency."
+- `reason`: one line, e.g. "PR #<number> is superseded."
 - `evidence`: the entry's own `superseded_evidence` field, **copied
   verbatim, unedited**. It is pre-formatted for a reason: it cites this PR's
   own number (`PR #<number>`), which the Script's void corroboration reads
-  off the item's own `pr-<n>-…` id for a citation in the entry's own repo —
-  as a bare `PR #N` citation always is — and then corroborates against that
-  pull request's own live state. This entry mints the distinct
+  off the item's own `pr-<n>-…` id and then corroborates against that
+  PR's own live state. This entry mints the distinct
   `pr-<n>-superseded-<head-sha>` shape (never `-conflict-`), so the guard
-  reads it as its own claim, not the conflict shape's: it re-derives, live,
-  whether this PR is still Dependabot's own and still superseded by a
-  strictly-newer open bump of the same family — the same test
-  `superseded_by` names here, run again at void time rather than trusted from
-  this cycle's read. And it names the newer PR only by its branch name, never
-  as "PR #<n>" and never by its URL — writing your own sentence that names
-  the superseding PR either of those ways will be checked against *that*
-  PR's body and branch for this item's id, which it will never carry, and
-  the void will be refused. Use the field exactly as given.
-This stops PR #<number> being offered as a candidate again, and — unlike a
-`-conflict-` void — the Script *does* close it: `close-void-github-items.sh`
-treats `pr-<n>-superseded-…` as an ordinary pull-request void, since this
-shape's claim is that the pull request itself is moot, not merely that its
-conflict resolved. There is nothing further for you or an Implementer to do.
+  reads it as its own claim, not the conflict shape's: it re-derives this
+  entry's own half of the test live — a strictly-newer open bump still open
+  for Dependabot's, requirement 3ab's tracking-issue, human-activity and
+  file-coverage checks for ours — run again at void time rather than trusted
+  from this cycle's read. And it names the superseding PR only by its branch
+  name, never as "PR #<n>" and never by its URL — a sentence of your own
+  naming it either way is checked against *that* PR for this item's id,
+  which it will never carry, and the void is refused. Use the field as given.
+This stops PR #<number> being offered again, and — unlike a `-conflict-`
+void — the Script *does* close it (`close-void-github-items.sh`): this
+shape's claim is that the PR itself is moot, not merely that its
+conflict resolved. Nothing further for you or an Implementer to do.
 
 *Takeover (`bot: true`, `rebase_requested: true`, `superseded_by` null).*
 This system already asked Dependabot to rebase this PR (`@dependabot rebase`,
@@ -892,7 +891,8 @@ over:
   the bot's PR), so you do not need to restate it.
 - `model` is always `models.default`: this changes code.
 
-*Ordinary case (every other entry, including `bot: false`).* When you select
+*Ordinary case (every other entry, including ours with a null
+`superseded_by`).* When you select
 one, take the **oldest `updated_at` first** (the array is already in that
 order — that PR has been blocked longest), and:
 
@@ -1788,8 +1788,8 @@ the problem this change exists to close never applied to them.
   as for a `dequeued` entry below. **Exception:** a Dependabot takeover (the
   entry carries `bot: true` and `rebase_requested: true`, and no
   `superseded_by`) instead carries `"takeover": true` and omits `branch`
-  entirely — see "Merge conflicts" above. A superseded Dependabot entry
-  (`superseded_by` non-null) never becomes a candidate at all; it belongs in
+  entirely — see "Merge conflicts" above. A superseded entry
+  (`superseded_by` non-null) never becomes a candidate; it belongs in
   `voided`. A never-nudged Dependabot entry (`bot: true`,
   `rebase_requested: false`, no `superseded_by`) never becomes a candidate
   either — skip it, it is not a void.

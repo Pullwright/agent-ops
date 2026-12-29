@@ -1,6 +1,6 @@
 ## Requirements
 
-### The Script — requirements, continued (part 12 of 13; 60–69: The CLI surface: `scripts/node-health.sh`…)
+### The Script — requirements, continued (part 12 of 14; 60–69: The CLI surface: `scripts/node-health.sh`…)
 
 60. <a id="impl-60"></a>**The CLI surface: `scripts/node-health.sh`.** `[--live|--ready|--health|
     --metrics] [--json] [--config FILE] [--state-dir DIR] [--peers-dir DIR]`

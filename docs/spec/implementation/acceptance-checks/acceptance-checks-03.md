@@ -212,16 +212,30 @@
    checks read even being attempted, so the head check alone decides it), and
    when the checks read cannot answer — the same asymmetry `-dequeued-`'s own
    probe failure gets.
-   For `-superseded-` (requirement 3s, TD-PPagop-26081304), an
-   open PR is corroborated only when **both**, re-derived live, hold: assert
-   all four combinations — `user.login` is `dependabot[bot]` and
-   `dependabot_newer_open_pr` (re-run against a stubbed currently-open
-   Dependabot PR list) still names a strictly-newer open bump of the same
-   family is allowed; either the author is not Dependabot's, or no such newer
-   bump is open now, is refused naming which half failed; the PR's own
-   `mergeable` field is irrelevant to this shape, so assert a still-open,
-   still-superseded PR is allowed whether `mergeable` reads `true`, `false`
-   or `null`. Assert the id shortcut is
+   For `-superseded-` (requirement 3s, TD-PPagop-26081304), a
+   Dependabot-authored open PR is corroborated only when **both**, re-derived
+   live, hold: assert all four combinations — `user.login` is
+   `dependabot[bot]` and `dependabot_newer_open_pr` (re-run against a stubbed
+   currently-open Dependabot PR list) still names a strictly-newer open bump
+   of the same family is allowed; no such newer bump is open now is refused
+   naming the missing bump; the PR's own `mergeable` field is irrelevant to
+   this shape, so assert a still-open, still-superseded PR is allowed
+   whether `mergeable` reads `true`, `false` or `null`. An author other than
+   `dependabot[bot]` does **not** refuse outright — assert it falls through
+   to the agent-PR half of this shape instead (requirement 3ab, issue
+   #2939), `test/agent-supersession.test.sh`'s own province for each atomic
+   check and `test/void-guard.test.sh`'s for the composed live re-check: a
+   fixture that reproduces poetic-fiddle #546 (the losing PR, branch
+   `agent/541`) and #545 (the merged PR that closed #541) is corroborated —
+   tracking issue closed, a different merged PR named as the closer, no
+   human review or comment, and that PR's files a superset of the losing
+   PR's own; a human review of *any* standing (not only `CHANGES_REQUESTED`
+   — assert this with an `APPROVED` review, #546's own actual state) refuses
+   naming the human activity; a remaining file the closing PR does not touch
+   refuses naming the file count still outstanding; an open tracking issue
+   refuses even when `closedByPullRequestsReferences` already names a
+   closer; and a branch not shaped `agent/<n>` refuses before any live read
+   runs at all, naming the branch. Assert the id shortcut is
    slug-gated: the same item citing number `<n>` by a URL naming
    a *different* repository is fetched — refused when the fetch fails, and
    refused when the fetched body and branch name no item — and an entry

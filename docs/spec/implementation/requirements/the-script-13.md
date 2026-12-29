@@ -1,6 +1,6 @@
 ## Requirements
 
-### The Script — requirements, continued (part 13 of 13; 8d–8d: The arming step (D18 WI-7, same design §5.1/§6/§7; agent-ops#410)…)
+### The Script — requirements, continued (part 13 of 14; 8d–8d: The arming step (D18 WI-7, same design §5.1/§6/§7; agent-ops#410)…)
 
 8d. <a id="impl-8d"></a>**The arming step (D18 WI-7, same design §5.1/§6/§7; agent-ops#410).**
    Immediately after `run_approver_stage` returns — never before, and gating
