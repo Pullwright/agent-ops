@@ -316,19 +316,23 @@ host_facts_viewer_probe_reason() {
 # plain JSON" by comparing the result against its input.
 #
 # The trailing strip uses index slicing (`${var:0:-1}`) rather than a `%`
-# suffix-pattern match, because the pattern would not reliably match: a real
-# data.js body reaches here already shorn of its final newline (curl's own
-# `-w '\n%{http_code}'` separator consumed it), so `${var%$'\n'}` matches
-# nothing — and it is a *non-matching* `%`/`#` pattern that is ruinous, not
-# suffix-matching as such. Bash rescans the whole string looking for a match
-# that is not there: measured here, a non-matching one-character suffix
-# pattern costs ~35s against a 1MB body (so minutes at data.js's real size),
-# where index slicing and a pattern that *does* match both cost well under a
-# tenth of a second at that size. `curl`'s `--max-time` bounds only the
-# fetch, so the cost would land as a silent multi-minute stall in every
-# collector tick rather than a clean timeout. A pattern that matches is fine
-# — which is why `host_facts_viewer_probe_one`'s own `${raw%$'\n'*}` below is
-# not a problem: curl's separator always puts its match in the last few bytes.
+# suffix-pattern match, because a *literal* (no-wildcard) `%`/`#` pattern is
+# slow against a multi-megabyte bash string regardless of whether it
+# matches — measured directly against a 1MB body in this environment: a
+# one-character literal suffix pattern costs upward of 30s whether or not
+# it matches (so minutes at data.js's real size), where index slicing costs
+# well under a tenth of a second at the same size. This is not the same
+# case as `host_facts_viewer_probe_one`'s own `${raw%$'\n'*}` below: a
+# pattern ending in a wildcard lets bash resolve it with a cheap backward
+# scan for the literal `\n` prefix, so it stays fast regardless of where it
+# matches — the slow path is specific to a bare literal pattern with no
+# trailing wildcard, which is exactly the shape stripping one known, fixed
+# trailing character needs. (The body a real data.js fetch leaves at that
+# point keeps its own trailing newline and the `;` before it: curl's own
+# `-w '\n%{http_code}'` separator consumes only its own added newline, not
+# data.js's.) `curl`'s `--max-time` bounds only the fetch, so this cost
+# would land as a silent multi-minute stall in every collector tick rather
+# than a clean timeout.
 host_facts_viewer_probe_unwrap() {
   local body="${1:-}" unwrapped="${1:-}"
   [[ "$unwrapped" == '//'* ]] || { printf '%s' "$body"; return 0; }
