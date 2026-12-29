@@ -315,24 +315,30 @@ host_facts_viewer_probe_reason() {
 # caller can tell "unwrapped, now try parsing that" apart from "already
 # plain JSON" by comparing the result against its input.
 #
-# The trailing strip uses index slicing (`${var:0:-1}`) rather than a `%`
-# suffix-pattern match, because a *literal* (no-wildcard) `%`/`#` pattern is
-# slow against a multi-megabyte bash string regardless of whether it
-# matches — measured directly against a 1MB body in this environment: a
-# one-character literal suffix pattern costs upward of 30s whether or not
-# it matches (so minutes at data.js's real size), where index slicing costs
-# well under a tenth of a second at the same size. This is not the same
-# case as `host_facts_viewer_probe_one`'s own `${raw%$'\n'*}` below: a
-# pattern ending in a wildcard lets bash resolve it with a cheap backward
-# scan for the literal `\n` prefix, so it stays fast regardless of where it
-# matches — the slow path is specific to a bare literal pattern with no
-# trailing wildcard, which is exactly the shape stripping one known, fixed
-# trailing character needs. (The body a real data.js fetch leaves at that
-# point keeps its own trailing newline and the `;` before it: curl's own
-# `-w '\n%{http_code}'` separator consumes only its own added newline, not
-# data.js's.) `curl`'s `--max-time` bounds only the fetch, so this cost
-# would land as a silent multi-minute stall in every collector tick rather
-# than a clean timeout.
+# The trailing strip tests the last character (`${var: -1}`) and slices
+# (`${var:0:-1}`) rather than matching a `%` suffix pattern. Bash removes a
+# `%` pattern by scanning backward from the end of the string and stopping
+# at the first match, so the cost is proportional to the distance from the
+# end to the match — and to the whole string when nothing matches at all.
+# Measured against a 1MB body (bash 5.2.21): a one-character literal
+# pattern matching at the end costs ~39ms, the same pattern against a body
+# not ending in that character ~42s — so minutes at data.js's real size.
+# Whether the pattern ends in a wildcard makes no difference to this:
+# `host_facts_viewer_probe_one`'s own `${raw%$'\n'*}` below is cheap only
+# because curl's separator newline sits four bytes from the end, and that
+# same expansion costs ~30s when the newline it matches is at the start.
+#
+# A real data.js body does end `};` + newline where this strips it, so both
+# patterns would in fact match — and so be fast — against the shape the
+# publisher emits: curl's own `-w '\n%{http_code}'` separator consumes only
+# its own added newline, not data.js's, and `redact` (`lib/redact.sh`) is a
+# `sed` filter, which preserves the payload's absent final newline rather
+# than adding one. Slicing is what this uses anyway, because its cost does
+# not depend on the tail at all: a body merely *close* to that shape — a
+# truncated fetch, a publisher change, a redaction that rewrites the tail —
+# cannot turn one probe into a multi-minute stall. `curl`'s `--max-time`
+# bounds only the fetch, so such a stall would land in every collector tick
+# rather than as a clean timeout.
 host_facts_viewer_probe_unwrap() {
   local body="${1:-}" unwrapped="${1:-}"
   [[ "$unwrapped" == '//'* ]] || { printf '%s' "$body"; return 0; }
