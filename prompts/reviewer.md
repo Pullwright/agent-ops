@@ -778,9 +778,13 @@ Do this instead, for each file the resolution touched:
    its `beforeCommit.oid` is the old head you need — this recovers the old
    head even for a branch's very first force-push, unlike a derivation from
    the previous event's `commit_id`, which only relates two *consecutive*
-   force-pushes and gives up nothing for the first one. From the old head,
-   `git merge-base <old-head> <new-base-tip>` gives you the previous base
-   commit itself.
+   force-pushes and gives up nothing for the first one. This clone never
+   fetched that commit — it is an ancestor of nothing the clone's own
+   history reaches, which is exactly why the reflog lookup above came up
+   empty — so fetch it by SHA before using it: `git fetch origin
+   <old-head-sha>` (GitHub serves a force-pushed-away commit by SHA even
+   though no ref retains it any more). From the old head, `git merge-base
+   <old-head> <new-base-tip>` gives you the previous base commit itself.
 2. **Enumerate what the base side actually changed.** `git log
    <old-base>..<new-base> -- <path>` lists every commit that landed on this
    file between the branch's previous base and its new one — not just the

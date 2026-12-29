@@ -168,8 +168,18 @@ session, and it is checked against nothing you did to the tree.
    agent-ops#3162): for each file the resolution touched, enumerate the
    base's own commits to it since the branch's previous base (`git log
    <old-base>..<new-base> -- <path>`) and confirm each one's content
-   survived — the same check `prompts/reviewer.md`'s `merge-conflicts`
-   subsection performs, rather than trusting that it already caught it.
+   survived. Recover `<old-base>` yourself rather than following a pointer
+   that would not resolve in this clone of the repository under review: the
+   pre-force-push head is usually still in this clone's own reflog (`git
+   reflog show <branch>`, or `git log -g <branch>`); where that entry is
+   absent because the resolution landed in an earlier cycle's clone,
+   recover it instead from the `beforeCommit.oid` of GitHub's GraphQL
+   `HeadRefForcePushedEvent` for that push (never the REST events
+   timeline's `commit_id`, which names the push's *new* head and cannot
+   answer this), then `git fetch origin <old-head-sha>` before using it —
+   this clone never fetched that commit, which is exactly why the reflog
+   lookup came up empty. From the old head, `git merge-base <old-head>
+   <new-base-tip>` gives you `<old-base>` itself.
 3. **Read what the Implementer and Reviewer already said**, including any PR
    comments and the Reviewer's `fixes_applied`. You are not re-doing their
    review; you are asking whether their account holds up against the diff
