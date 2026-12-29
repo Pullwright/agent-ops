@@ -232,6 +232,13 @@
       "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-02.md",
       "title": "Blocked/void exclusion reaches every pre-fetched band, `issues`"
     },
+    "IMPL AC 2u": {
+      "kind": "impl-ac",
+      "label": "2u",
+      "anchor": "impl-ac-2u",
+      "file": "docs/spec/implementation/acceptance-checks/acceptance-checks-02.md",
+      "title": "A `voided` entry for an item the fleet already holds void is"
+    },
     "IMPL AC 7g": {
       "kind": "impl-ac",
       "label": "7g",

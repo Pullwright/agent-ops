@@ -320,7 +320,8 @@ coordinator_fit_report_json='{}'
 # assembly below reads this variable on every path.
 coordinator_refinements_json="$(coordinator_refinements_view "$refinements_json" "$ordered_repos_json")"
 if (( coordinator_prompt_max_bytes > 0 )); then
-  coordinator_fit_blocked_json="$(coordinator_blocked_view "$blocked_json" "$ordered_repos_json")"
+  coordinator_fit_blocked_json="$(coordinator_blocked_view "$blocked_json" "$ordered_repos_json" \
+    "$void_json" "${void_refusal_escalated_json:-[]}")"
   coordinator_fit_overhead_json="$(jq -nc \
     --argjson blocked "$coordinator_fit_blocked_json" \
     --arg model_default "$implementer_model_default" \
@@ -657,5 +658,14 @@ fi
 # never reach the Co-Ordinator either (the loop above already excluded
 # them), so what remains of this list's purpose is `issues`' live re-check
 # duty and the three Co-Ordinator-derived sources' own exclusion-1 check.
-coordinator_blocked_json="$(coordinator_blocked_view "$blocked_json" "$ordered_repos_json")"
+#
+# Issue #2937: `void_json`/`void_refusal_escalated_json` are passed through
+# too, so an entry this list would otherwise still carry for an item the
+# fleet has since accepted void (or 34p-escalated) is dropped here as well —
+# the one place a project-review/failed-runs/implementation-plan ref, which
+# carries no pre-fetched band of its own for the loop above to filter, could
+# still reach the Co-Ordinator describing itself as open work after it was
+# already settled.
+coordinator_blocked_json="$(coordinator_blocked_view "$blocked_json" "$ordered_repos_json" \
+  "$void_json" "${void_refusal_escalated_json:-[]}")"
 }

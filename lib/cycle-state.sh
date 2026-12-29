@@ -1001,10 +1001,17 @@ OPEN_BLOCKED_JQ='
 # on the same terms `blocked_items`/`void_items` document. Defaults to `{}`
 # (every repo resolves to itself).
 #
-# `blocked_items` remains the raw rule of requirement 34 and is what the
-# Co-Ordinator's own skip list is built from: it is handed the void list beside
-# the blocked one and requirement 34c is emphatic that it must be able to see
-# both, so nothing is subtracted there.
+# `blocked_items` remains the raw rule of requirement 34, un-subtracted, and
+# is what the Co-Ordinator's own skip list is built from — but that skip list
+# is `coordinator_blocked_view` (lib/candidate-select.sh), a narrower
+# derivative of `blocked_items`, never this function's own void-subtracted
+# one: the Co-Ordinator is never handed a void list at all, for any source
+# (prompts/coordinator.md's "Void items"), so there is no void array for it
+# to see "beside" anything. What `coordinator_blocked_view` does subtract
+# (issue #2937) is a `blocked` entry whose own item is itself already void or
+# 34p-escalated — the one channel that still reaches a `project-review`/
+# `failed-runs`/`implementation-plan` ref, which carries no pre-fetched band
+# of its own for an earlier void pass to have dropped it from.
 open_blocked_items() {
   local src="${1:--}" aliases="${2:-{\}}" out=""
   jq -e 'type == "object"' <<<"$aliases" >/dev/null 2>&1 || aliases='{}'

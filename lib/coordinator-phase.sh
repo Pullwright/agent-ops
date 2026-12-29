@@ -301,9 +301,16 @@ claim_skips=0
 # stand-down ladder, whose cause `node_time_state_for_cause` translates to
 # `peer-claimed` — so folding these in would have a cycle that refused its
 # own void work report a peer holding it, sending the reader after contention
-# that never happened. Nothing was claimed by anyone here: the band
-# subtraction upstream (lib/eligibility.sh) should already have dropped the
-# candidate, and this count is the one signal that it did not.
+# that never happened. Nothing was claimed by anyone here. For a candidate
+# from one of the nine pre-fetched bands, the band subtraction upstream
+# (lib/eligibility.sh) should already have dropped it, and this count is the
+# one signal that it did not. For the three sources the Co-Ordinator derives
+# itself (`project-review`, `failed-runs`, `implementation-plan`) there is no
+# band to have subtracted from, so a count here is the ordinary working of
+# this check rather than a write-back failure — the Co-Ordinator can
+# rediscover an already-void `project-review` ref, whose id survives for as
+# long as its review folder stays the newest one, and propose it in good
+# faith (issue #2937).
 void_skips=0
 # trace_faults: candidates dropped by requirement 17f that the repair above
 # could not rescue, or by requirement 17h (agent-ops#769) failing to compose
@@ -551,12 +558,15 @@ if [[ -z "$claimed_json" ]]; then
   # exclusion 3, which is a selection defect worth its own name.
   # `void-or-escalated` means the same thing one step earlier and for a
   # different reason: nothing was attempted because every candidate was still
-  # void or still carried a 34p escalation (requirement 4g's backstop). It is
-  # ranked above `pre-claimed` because it is the more diagnostic of the two
-  # where a cycle saw both — a pre-claimed candidate is work the fleet is
-  # genuinely doing elsewhere, whereas a void one is work nothing should be
-  # doing at all, and its presence here means the band subtraction upstream
-  # (lib/eligibility.sh) failed to drop it.
+  # void or still carried a 34p escalation (requirement 4g's backstop for the
+  # nine pre-fetched bands; the derived three's only exclusion — see
+  # `void_skips` above). It is ranked above `pre-claimed` because it is the
+  # more diagnostic of the two where a cycle saw both — a pre-claimed
+  # candidate is work the fleet is genuinely doing elsewhere, whereas a void
+  # one reaching here, for a pre-fetched-band candidate, means the band
+  # subtraction upstream (lib/eligibility.sh) failed to drop it; for
+  # `project-review`/`failed-runs`/`implementation-plan`, it is this check
+  # doing its only, ordinary job.
   if (( claim_attempts > 0 && claim_unreachable == claim_attempts )); then
     standdown_reason="GitHub could not be reached for any candidate — this is an outage, not contention"
     standdown_cause="unreachable"
