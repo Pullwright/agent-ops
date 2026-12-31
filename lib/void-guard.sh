@@ -970,30 +970,31 @@ void_finishing_pr_reason() {
 # void_review_item_tech_debt_id ITEM SLUG
 # Resolve a `review-<date>-R-<nn>` recommendation ref (the id
 # `scripts/gather-project-review.sh` mints, e.g. `review-2026-08-08-R-08`) to
-# the tech-debt id its own recommendation designates — the id on its own
-# "Tech-debt item: `<id>`" line in `reviews/project-review-<date>/
-# 03-recommendations.md`, read from SLUG's default branch. A pull request
-# implementing a recommendation is opened against that tech-debt issue, so it
-# names that id in its body and branch — never the review ref itself, which
-# appears nowhere in the repository's own convention for raising the PR
-# (issue #2030). `void_pr_matches_item` calls this to resolve what a
-# review-shaped item's citation should actually be checked against, before
-# falling through to its ordinary refusal.
+# the tech-debt id its own recommendation designates — the single id on its
+# own tracking field (its `Tech-debt item: …` sentence, its `**Issue:**`
+# field, or its `**Tracking:**` field; see lib/review-recommendation.sh) in
+# `reviews/project-review-<date>/03-recommendations.md`, read from SLUG's
+# default branch. A pull request implementing a recommendation is opened
+# against that designated id, so it names that id in its body and branch —
+# never the review ref itself, which appears nowhere in the repository's own
+# convention for raising the PR (issue #2030). `void_pr_matches_item` calls
+# this to resolve what a review-shaped item's citation should actually be
+# checked against, before falling through to its ordinary refusal.
 #
 # Prints the resolved id and returns 0 on success. Prints nothing and returns
 # 1 the moment anything is not exactly as expected — ITEM is not shaped like a
 # recommendation ref, SLUG is empty, the recommendations file cannot be
-# fetched, or no "Tech-debt item: `…`" line is found inside this
-# recommendation's own section — so the caller falls through to today's
-# existing refusal rather than this resolver fabricating a pass from a
-# half-read file.
+# fetched, this recommendation's own section carries no tracking field at
+# all, or that field names more than one id — so the caller falls through to
+# today's existing refusal rather than this resolver fabricating a pass from
+# a half-read file or guessing among several ids.
 #
 # Thin wrapper over lib/review-recommendation.sh's own
-# `review_recommendation_tech_debt_id` (issue #2333) — the section isolation
-# and the backtick-only extraction below both moved there unchanged, shared
-# with scripts/gather-review-status.sh's broader "every tracking id" reading
-# of the same line, so this file still resolves its default branch itself
-# (BRANCH left empty) exactly as it always has.
+# `review_recommendation_tech_debt_id` (issue #2333, extended by #2936) — the
+# section isolation and the field extraction below both moved there
+# unchanged, shared with scripts/gather-review-status.sh's broader "every
+# tracking id" reading of the same field, so this file still resolves its
+# default branch itself (BRANCH left empty) exactly as it always has.
 void_review_item_tech_debt_id() {
   local item="$1" slug="$2" gh_bin="${VOID_GUARD_GH:-gh}"
   review_recommendation_tech_debt_id "$item" "$slug" "" "$gh_bin"

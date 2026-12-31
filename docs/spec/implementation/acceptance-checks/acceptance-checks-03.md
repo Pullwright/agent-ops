@@ -653,11 +653,14 @@
    `not-debt` register item, a project-review recommendation named by a merged
    pull request or whose every own tracking id is itself closed or resolved
    (`"tracked-closed"`, a distinct status from `"merged"`, asserted for every
-   text shape a recommendation's "Tech-debt item(s): …" line can take — a
-   single bare `#NNN`, several "and"-joined, one backtick-quoted register id,
-   and two backtick-quoted register ids on one line, which clears only once
-   both of them resolve and not while either is still open), and an
-   implementation-plan task checked off in its document
+   text shape a recommendation's tracking field can take — a single bare
+   `#NNN`, several "and"-joined, one backtick-quoted register id, two
+   backtick-quoted register ids on one line (which clears only once both of
+   them resolve and not while either is still open), and the field read from
+   a Severity/Effort/Addresses-joined `**Issue:** #NNN` label rather than a
+   trailing "Tech-debt item(s): …" sentence (issue #2936) — and never a code
+   span sitting earlier in the same sentence or paragraph as that label), and
+   an implementation-plan task checked off in its document
    each clear their block, while an **open** issue, an **open** pull request, an
    **open** register item, a recommendation no merged pull request names and
    whose tracking id(s) are not every one confirmed closed or resolved —

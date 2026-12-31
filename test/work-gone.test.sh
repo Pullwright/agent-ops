@@ -486,12 +486,15 @@ assert_eq "but is diagnosed on stderr" \
 STUB_PULLS_MODE=hit
 
 # --- gather-review-status.sh, the PR-independent tracking-id signal (issue -----
-# --- #2333) -----------------------------------------------------------------
+# --- #2333, extended by issue #2936) ----------------------------------------
 # Covers all three text shapes observed in the wild: a single bare `#NNN`
 # (R-01), several "and"-joined (R-02, this item's own trigger shape), and one
 # backtick-quoted register id (R-03). R-04 names no tracking line at all. R-05
 # and R-06 are issue #2355's two over-clearing edge shapes: two backtick-quoted
 # register ids on one line, and a bare id prefixed with an owner/repo form.
+# R-07 is issue #2936's own shape: Poetic-Poems/poetic's "**Issue:** #N" field,
+# joined onto the Severity/Effort/Addresses line by " · " rather than written
+# as a trailing "Tech-debt item(s): …" sentence.
 export STUB_RECS_FILE="$tmp_dir/recs.md"
 # shellcheck disable=SC2016  # the backtick below is literal Markdown.
 cat >"$STUB_RECS_FILE" <<'RECS'
@@ -518,6 +521,12 @@ cat >"$STUB_RECS_FILE" <<'RECS'
 ## R-06 — a bare id prefixed with owner/repo
 
 **Approach:** see the other repo. Tech-debt item: Poetic-Poems/poetic-fiddle#999.
+
+## R-07 — Poetic-Poems/poetic's own field form
+
+**Severity:** Medium · **Effort:** Small · **Addresses:** F-ARCH-02 · **Issue:** #230 (closed)
+
+**Approach:** Something resolved by a plain issue rather than a tech-debt register entry.
 RECS
 export STUB_RECS_MODE=hit
 
@@ -593,6 +602,16 @@ assert_eq "  ... and clear once both resolve" \
 printf '[999]' > "$issues_file"
 assert_eq "a bare owner/repo#999 reference is never resolved against local issue 999" \
   "{}" "$(run_review_gather --issues-file "$issues_file" review-2026-09-28-R-06)"
+
+# issue #2936: Poetic-Poems/poetic's own "**Issue:** #N" field clears the
+# same way a trailing "Tech-debt item: #N." sentence always has.
+printf '[]' > "$issues_file"
+assert_eq "a '**Issue:**' field recommendation clears once that issue is closed" \
+  "tracked-closed" \
+  "$(run_review_gather --issues-file "$issues_file" review-2026-09-28-R-07 | jq -r '.["review-2026-09-28-R-07"] // ""')"
+printf '[230]' > "$issues_file"
+assert_eq "  ... but not while that issue is still open" \
+  "{}" "$(run_review_gather --issues-file "$issues_file" review-2026-09-28-R-07)"
 
 export STUB_CALL_LOG="$tmp_dir/gh-calls.log"
 : > "$STUB_CALL_LOG"
