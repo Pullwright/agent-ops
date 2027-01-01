@@ -357,13 +357,41 @@ assert_eq "a tick the window cannot fit is not started" "1" "$(grep -c . "$pace_
 # ever had to respect before. A one-second tick at a deliberately inflated
 # 1:50 duty divisor reproduces the same shape without waiting for the real
 # defect or a five-minute window.
-run_paced 20 1 50
+#
+# dashboard.log accumulates across every run_paced call above (only pace_log,
+# the tick-timestamp file, is truncated per call), so reading the assertion's
+# own line needs both a deterministic read and a deterministic write
+# (agent-ops#1323):
+#
+#   - read: grep only the lines this call appends — backoff_log_lines_before,
+#     taken before the call, the same wc -l/tail -n "+…" convention
+#     lib/candidate-gather.sh uses for a union log — so a "next tick in …s"
+#     line left by the 40s/1:9 run above (the one assert_contains checks
+#     two blocks up) can never be mistaken for this call's own.
+#   - write: 30 seconds, not 20. The clamp ceiling here is
+#     (window - tick_margin) measured from tick_end_ms, which includes the
+#     loop's own 1-5s alignment sleep plus this tick's 1s cost — so at a
+#     20-second window the clamped backoff swings in roughly 4-8s on the
+#     alignment sleep alone, landing under the launcher's 5000ms log
+#     threshold whenever that sleep lands at 4-5s, and this call logs no
+#     "next tick in …s" line at all on that fraction of runs. A 30-second
+#     window raises the clamp ceiling by 10s, clearing the threshold for the
+#     full 1-5s alignment range every time, while the 1:50 duty divisor still
+#     guarantees the same single-tick shape the first assertion below checks
+#     for — the clamp, never the raw figure, is what admits only one tick,
+#     and widening the window only loosens the clamp's ceiling, not the
+#     reason it fires.
+backoff_log_lines_before="$(wc -l < "$pace_home/.local/state/poetic-agents/dashboard.log" 2>/dev/null || echo 0)"
+run_paced 30 1 50
 assert_eq "a hugely inflated backoff still starts only the one tick the window can fit" \
   "1" "$(grep -c . "$pace_log")"
-logged_backoff_s="$(grep -oE 'next tick in [0-9]+s' "$pace_home/.local/state/poetic-agents/dashboard.log" | \
-  tail -n1 | grep -oE '[0-9]+')"
+new_backoff_lines="$(tail -n "+$(( backoff_log_lines_before + 1 ))" \
+  "$pace_home/.local/state/poetic-agents/dashboard.log" 2>/dev/null)"
+assert_eq "…and this run actually logged its own pacing line" "1" \
+  "$(( $(grep -coE 'next tick in [0-9]+s' <<<"$new_backoff_lines") > 0 ))"
+logged_backoff_s="$(grep -oE 'next tick in [0-9]+s' <<<"$new_backoff_lines" | tail -n1 | grep -oE '[0-9]+')"
 assert_eq "…and the logged backoff never claims more seconds than the window itself has" \
-  "1" "$(( logged_backoff_s <= 20 ))"
+  "1" "$(( logged_backoff_s <= 30 ))"
 
 # ---------------------------------------------------------------------------------
 if (( failures > 0 )); then
