@@ -1172,6 +1172,18 @@ recorded any of this," and a `data.js` written before the aggregate existed
 says so outright rather than rendering a clean-looking empty card set it has
 no data for.
 
+A third case is distinguished from both: a fold that aborts mid-computation
+(a peer record shaped unexpectedly — issue #1203's own `post-merge-revert`
+record carrying a bare JSON scalar `evidence`, guarded against directly, but
+the fallback below holds for any other shape nobody anticipated either) sets
+`actors` itself to `null` rather than substituting the all-`rows: []` shape
+above, the same "an outage is not a quiet zero" distinction the Rework panel
+draws for its own aborted fold. `scorecardsPanel()` reads that `null` as a
+third, distinguishable message — "could not be assembled this tick" — never
+the missing-aggregate wording (that one means a Publisher that predates the
+aggregate entirely, a permanent fact about that release, not a transient
+failure this tick).
+
 The **Token economics** panel (issue #594, D21) surfaces the token dimension
 `lib/metering.sh` records on every stage and nothing before this read: two
 breakdowns, **by stage** and **by model**, each a table of input/output/

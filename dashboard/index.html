@@ -3324,6 +3324,8 @@
     var sc = (D.counts && D.counts.actor_scorecards) || null;
     if (!sc) return el("div", {class:"panel"}, el("div", {class:"empty",
       text:"No actor-scorecard data in this page — it was written by a Publisher that did not record it yet."}));
+    if (sc.actors == null) return el("div", {class:"panel"}, el("div", {class:"empty",
+      text:"The actor-scorecards aggregate could not be assembled this tick. See cron.log."}));
     var wrap = el("div");
     wrap.appendChild(el("div", {class:"muted", style:"font-size:11.5px; margin-bottom:10px"}, [
       "Window " + (sc.window_from ? fmtTime(sc.window_from) : "—") + " → " +

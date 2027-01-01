@@ -1356,6 +1356,48 @@ assert_eq "one of which bounced back" "1" \
 assert_eq "and one of which landed" "1" \
   "$(jq -r '.rows[0].measure.landed' <<<"$fdata")"
 
+# --- A scalar `evidence` on a post-merge-revert record must not abort the
+# actor-scorecard fold (issue #1203) -----------------------------------------
+# docs/reference/flow-schema.md types `evidence` as `any | null`, so a post-merge-revert
+# record carrying a bare JSON scalar (a string, here) is legal — and indexing
+# it as `.evidence.by` unconditionally used to abort the whole jq program from
+# inside the dedup-key `map`, emptying every actor's scorecard rather than
+# just mis-keying the one malformed record. The guarded index
+# (`(.evidence | objects | .by) // ""`, matching lib/rework-panel.sh's own)
+# must let the fold run to completion, still grading every other record
+# normally.
+sca="$(new_home nodeSCA)"
+sca_today="$(date -u +%Y-%m-%d)"
+sca_repo="Pullwright/agent-ops"
+{
+  printf '{"ts":"%sT01:00:00Z","cycle":"c601","node":"nodeSCA","event":"stage-end","stage":"reviewer","exit_code":0,"model":"claude-sonnet-5","cost_usd":0.5,"duration_ms":200000,"repo":"%s","item":"601"}\n' "$sca_today" "$sca_repo"
+  printf '{"ts":"%sT01:05:00Z","cycle":"c601","node":"nodeSCA","event":"pr-raised","pr_url":"https://github.com/%s/pull/601","repo":"%s","item":"601"}\n' "$sca_today" "$sca_repo" "$sca_repo"
+  printf '{"ts":"%sT02:00:00Z","cycle":"c601","node":"nodeSCA","event":"merge-observed","repo":"%s","item":"601","pr_url":"https://github.com/%s/pull/601"}\n' "$sca_today" "$sca_repo" "$sca_repo"
+  # A bare scalar evidence value, keyed by the reverted pull request's own
+  # number (601) and re-keyed onto the work item through pr_url, same as any
+  # well-formed post-merge-revert record.
+  printf '{"ts":"%sT03:00:00Z","node":"nodeSCA","cycle":null,"event":"rework","class":"post-merge-revert","detector":"y","evidence":"a-scalar-evidence-value","repo":"%s","item":"601","pr_url":"https://github.com/%s/pull/601"}\n' "$sca_today" "$sca_repo" "$sca_repo"
+} > "$sca/.local/state/poetic-agents/log.jsonl"
+run_publish "$sca" NODE_NAME=nodeSCA
+assert_eq "a publish over a scalar-evidence post-merge-revert record still exits 0" "0" "$?"
+scadata="$(data_of "$sca")"
+assert_eq "the fold still runs to completion: actors is a real array, not the outage's null" \
+  "array" "$(jq -r '.counts.actor_scorecards.actors | type' <<<"$scadata")"
+scardata="$(jq -c '.counts.actor_scorecards.actors[] | select(.actor=="reviewer")' <<<"$scadata")"
+assert_eq "the reviewed item still grades normally despite the malformed evidence" "1" \
+  "$(jq -r '.rows[0].measure.of' <<<"$scardata")"
+assert_eq "...and the scalar-evidence revert still counts as an escape, re-keyed via pr_url" "1" \
+  "$(jq -r '.rows[0].measure.escapes' <<<"$scardata")"
+
+# A fold that genuinely cannot be assembled renders as a distinguishable
+# outage — `actors: null` — rather than the populated-but-empty card set a log
+# with no actor stage-ends legitimately ships (asserted above): the two mean
+# opposite things to a reader. That substitution (scripts/publish-dashboard.sh)
+# and the page's own distinguishable wording for it (dashboard/index.html's
+# scorecardsPanel()) are exercised end to end in test/dashboard-render.test.sh
+# via the actor-scorecards-outage.json fixture, since nothing in this jq fold
+# can be made to fail from valid shell-level inputs alone.
+
 # --- A provider-qualified tier model resolves, not just the bare config value
 # (issue #2131) --------------------------------------------------------------
 # tier_of compares each stage-end's own recorded model (the bare id the

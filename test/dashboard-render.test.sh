@@ -631,6 +631,19 @@ assert_contains "the Refiner's own measure counts bounce-backs against items it 
 assert_contains "a data.js from before the aggregate existed reads as missing data" \
   "written by a Publisher that did not record it yet" "$(render finished.json)"
 
+# A fold that aborted this tick (a malformed peer record, agent-ops#1203) must
+# read as a distinguishable outage too — never the same "nothing to report"
+# shape a log with no actor stage-ends legitimately ships (the all-`rows: []`
+# case asserted above), since the two mean opposite things to a reader.
+sc_outage="$(render actor-scorecards-outage.json)" || \
+  { printf 'FAIL - actor-scorecards-outage.json did not render:\n%s\n' "$sc_outage"; exit 1; }
+assert_contains "a fold that aborted this tick reads as an outage, not a quiet empty card set" \
+  "could not be assembled this tick" "$sc_outage"
+assert_not_contains "...never the missing-aggregate wording (that means a pre-D22 Publisher)" \
+  "No actor-scorecard data in this page" "$sc_outage"
+assert_not_contains "...and never renders the scorecard table itself, empty or otherwise" \
+  "<th> Model <th> Tier" "$(tr '\n' ' ' <<<"$sc_outage" | tr -s ' ')"
+
 # --- #186: the spend-today card's persisted GMT/local/24h toggle -----------------
 # `render`'s optional second argument seeds the harness's localStorage stub, so
 # each mode is exercised as a fresh page load would read it back — not by

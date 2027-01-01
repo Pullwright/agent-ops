@@ -2476,7 +2476,7 @@ jq -sc --arg cut "$day_cut" --argjson min_sample "$SCORECARD_MIN_SAMPLE" \
                then . + $pr_to_item[(.pr_url // "")] else . end)
          | map(. + {dedup_key:
              (item_key(.repo; .item) + "|" + (.class // "")
-              + (if .class == "post-merge-revert" then "|" + ((.evidence.by // "") | tostring) else "" end))})
+              + (if .class == "post-merge-revert" then "|" + ((.evidence | objects | .by) // "" | tostring) else "" end))})
          | group_by(.dedup_key) | map(sort_by(.ts // "") | first)) as $rework
   | ($rework | map(select(((.repo // "") | tostring) != "" and ((.item // "") | tostring) != ""))
              | group_by(item_key(.repo; .item))
@@ -2679,10 +2679,17 @@ jq -sc --arg cut "$day_cut" --argjson min_sample "$SCORECARD_MIN_SAMPLE" \
   | {window_from: $span.lo, window_to: $span.hi, min_sample: $min_sample, actors: $actors_out}
 ' "$union_kept_dir/scorecards.jsonl" > "$scorecards_file" 2>/dev/null
 # union-reader-end: scorecards
+# A fold that aborts (a malformed peer record the index above does not guard
+# against) must not read as the all-zero "nothing recorded in this window"
+# shape the successful fold already ships for a log with no actor stage-ends
+# (the `actors[].rows: []` case the test suite covers directly) — the two
+# mean opposite things to a reader, the same "an outage is not a quiet zero"
+# distinction lib/rework-panel.sh's own fallback draws. So this substitutes
+# `actors: null` rather than a populated-but-empty card set; the site reads
+# that as a distinguishable outage message instead of silently rendering an
+# empty row count.
 if ! jq -e 'type == "object"' "$scorecards_file" >/dev/null 2>&1; then
-  printf '%s' '{"window_from":null,"window_to":null,"min_sample":5,"actors":[
-    {"actor":"coordinator","rows":[]},{"actor":"implementer","rows":[]},{"actor":"reviewer","rows":[]},
-    {"actor":"enabler","rows":[]},{"actor":"refiner","rows":[]}]}' \
+  printf '%s' '{"window_from":null,"window_to":null,"min_sample":null,"actors":null}' \
     > "$scorecards_file"
 fi
 # Merged into `counts` rather than shipped as a key of its own: it is a
