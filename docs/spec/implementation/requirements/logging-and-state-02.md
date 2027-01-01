@@ -47,13 +47,15 @@
       to say a recommendation is done (requirement 25), so the merged PR's
       own text naming the ref, put there by the Implementer that closed the
       recommendation out, is the one fact anywhere that answers "is this
-      done?"); or every tracking id the recommendation's own "Tech-debt
-      item(s): …" line names (one bare `#NNN`, several "and"-joined, or
-      every backtick-quoted register id the line carries, so a line naming
-      two of them is answered only once both are; a bare id counts only
-      standalone, an `owner/repo#NNN`-prefixed reference naming another
-      repository's issue rather than one of this repo's) is itself already
-      closed or resolved — satisfied by owner action outside this pipeline
+      done?"); or every tracking id the recommendation's own tracking field
+      names — whichever of its "Tech-debt item(s): …" sentence, `**Issue:**`
+      field, or `**Tracking:**` field carries it (issue #2936) — (one bare
+      `#NNN`, several "and"-joined, or every backtick-quoted register id the
+      field carries, so a field naming two of them is answered only once
+      both are; a bare id counts only standalone, an `owner/repo#NNN`-prefixed
+      reference naming another repository's issue rather than one of this
+      repo's) is itself already closed or resolved — satisfied by owner
+      action outside this pipeline
       entirely (closing the named issue(s) by hand, or flipping a register
       file's frontmatter directly), which never produces a pull request
       naming the ref, so the first signal alone would leave such a

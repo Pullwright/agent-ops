@@ -1186,6 +1186,10 @@ Some detail paragraph about the gap.
 ## R-11 — a long Approach paragraph with code spans ahead of the label (issue #2936)
 
 **Approach:** This is a pure refactor with existing test coverage as the safety net (`use-poem-persistence.test.ts` is 546 lines). Verify with the existing test suites (`npm test`) passing unchanged, plus `npm run typecheck` to confirm `instanceof` checks still narrow correctly. Tech-debt item: #552.
+
+## R-13 — two backtick register ids on one line (issue #2355, re-verified for #2936)
+
+**Approach:** A fourth thing. Tech-debt items: `TD-PPpfid-26080912` and `TD-PPpfid-26080913`.
 '
 printf '{"content":"%s"}' "$(printf '%s' "$recs_fixture" | base64 -w0)" \
   >"$tmp_dir/contents-main-reviews_project-review-2026-08-08_03-recommendations.md"
@@ -1230,6 +1234,15 @@ assert_eq "  ... and a neighbouring '**Issue:**' field does not bleed over" \
 assert_eq "code spans earlier in the same sentence are never read as the id" \
   "552" \
   "$(void_review_item_tech_debt_id "review-2026-08-08-R-11" "Poetic-Poems/poetic-fiddle")"
+
+# issue #2936 review: the single-id resolver must refuse a field naming more
+# than one id, rather than returning the first the way pre-34d code did —
+# void corroboration checks a citing pull request against one designated id,
+# never "any one of several" (review_recommendation_tech_debt_id's own
+# `wc -l` guard, lib/review-recommendation.sh).
+out="$(void_review_item_tech_debt_id "review-2026-08-08-R-13" "Poetic-Poems/poetic-fiddle")"; rc=$?
+assert_eq "a field naming two ids resolves to nothing, not the first" "1" "$rc"
+assert_eq "  ... and prints nothing" "" "$out"
 
 # --- review_recommendation_tracking_ids: every tracking id a recommendation ----
 # --- names, in any of the shapes observed in the wild (issue #2333, extended --
