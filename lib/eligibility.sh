@@ -528,12 +528,20 @@ fi
 #
 # The `unblocked` event is logged (never `item-void` — see `lib/work-gone.sh`'s
 # header for why a reversible clearance is not a void) and, like every other
-# same-cycle clearance this function's sibling blocks in
-# `lib/candidate-gather.sh` already make, appended onto `$union_log` itself so
-# `compute_enabler_eligible_set` — which runs immediately after this function,
-# against the same `$union_log` — sees the item already unblocked rather than
-# waiting a cycle for the per-node log to fold back in. Skipped on --dry-run,
-# the same as every other durable log write a dry run must not leave behind.
+# same-cycle clearance `lib/candidate-gather.sh`'s sibling sweeps already make,
+# appended onto `$union_log` itself rather than left in `$log_file` alone to
+# fold back in next cycle: `refresh_after_decision_veto_sweep` above re-derives
+# `blocked_json` straight off `$union_log` later this same cycle, and without
+# the append that re-derivation would resurrect every block just retired here.
+# The retirement does not reach this cycle's own readers otherwise — both
+# `enabler_eligible_json` above and the `blocked_json` that
+# `coordinator_blocked_view` (lib/gather-phase.sh) hands the Co-Ordinator were
+# settled before this point and are not recomputed — so a block retired here
+# leaves the Co-Ordinator's skip list from the next cycle on. That is the whole
+# of the intended effect: the durability is the fix, not the timing, since what
+# #2853 reports is refs that never leave the blocked set at all.
+# Skipped on --dry-run, the same as every other durable log write a dry run
+# must not leave behind.
 if ! (( DRY_RUN )); then
   blocked_pr_ref_superseded_json='[]'
   [[ -z "$live_pr_refs_json" ]] || { blocked_pr_ref_superseded_json="$(jq -c \

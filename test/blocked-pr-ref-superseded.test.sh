@@ -15,7 +15,7 @@
 # old ones sat in `open_blocked_items` forever — the shape PR #2437
 # accumulated 7+ of in the issue's own evidence. This is the "Superseded
 # SHA-scoped PR-ref blocks retire outright" block added to
-# `compute_band_eligibility` (lib/eligibility.sh) to close that gap: it
+# `compute_enabler_eligible_set` (lib/eligibility.sh) to close that gap: it
 # writes a real `unblocked` event (`by: "superseded"`) for every blocked item
 # of those five shapes absent from this cycle's own live gather, the same
 # test `stale_enabler_refs_json` already performs, just applied to the raw
