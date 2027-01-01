@@ -2458,14 +2458,22 @@ $(jq . <<<"$input")
 # malformed PR_URL or a failed `gh` read both print nothing, which the caller
 # reads as "nothing to point at" — the same fail-open the bare placeholder
 # already was before this function existed.
+#
+# `gh api --paginate` applies `--jq` once per page rather than once to the
+# whole result (agent-ops#3268 review): with more than one page of comments,
+# filtering and `reverse`-ing inline would only reorder each page's own
+# comments, never the pages relative to each other, so "most recent first"
+# would silently stop holding past the first page. `--slurp` wraps every
+# page into one outer array instead, and the filter/reverse runs once, in a
+# separate `jq` invocation, over the whole thing.
 landing_open_question_reviewer_comment_urls() {
   local pr_url="$1" repo="$2" gh_bin="${LANDING_GH:-gh}" number
   [[ "$pr_url" =~ /pull/([0-9]+)$ ]] || return 0
   number="${BASH_REMATCH[1]}"
   [[ -n "$repo" && -n "$number" ]] || return 0
-  "$gh_bin" api "repos/$repo/issues/$number/comments" --paginate \
-    --jq '[.[] | select((.body // "") | contains("agent-ops:pipeline-comment") and contains("actor=reviewer")) | .html_url] | reverse | .[]' \
-    2>/dev/null
+  "$gh_bin" api "repos/$repo/issues/$number/comments" --paginate --slurp 2>/dev/null \
+    | jq -r '[.[][] | select((.body // "") | contains("agent-ops:pipeline-comment") and contains("actor=reviewer")) | .html_url] | reverse | .[]' \
+      2>/dev/null
 }
 
 # _landing_open_question_unrecorded_text REPO PR_URL
@@ -2500,6 +2508,29 @@ _landing_open_question_unrecorded_text() {
   fi
 }
 
+# landing_open_question_backfilled NUMBER REPO
+# Exit 0 when NUMBER's own issue thread already carries a backfill comment —
+# the `<!-- agent-ops:open-question-backfilled -->` marker `landing_open_
+# question_backfill` stamps on the comment it posts — 1 otherwise, including
+# on a failed `gh` read. `landing_open_question_backfill`'s only guard
+# against re-posting used to be the issue's own *body*, which it deliberately
+# never edits (see below) — so once a later round did recover the question
+# text, the body kept matching the placeholder case on every round after
+# that too, and each one posted another copy of the same comment
+# (agent-ops#3268 review). A live GitHub read, same reasoning as
+# `landing_open_question_reviewer_comment_urls` above: the defect this
+# guards against is itself a replication-lag-adjacent bug, so a log-based
+# dedup (the log source whose own lag this item exists to work around)
+# would only reintroduce a weaker version of it.
+landing_open_question_backfilled() {
+  local number="$1" repo="$2" gh_bin="${LANDING_GH:-gh}" hits
+  [[ -n "$number" && -n "$repo" ]] || return 1
+  hits="$("$gh_bin" api "repos/$repo/issues/$number/comments" --paginate --slurp 2>/dev/null \
+    | jq -r '[.[][] | select((.body // "") | contains("agent-ops:open-question-backfilled"))] | length' \
+      2>/dev/null)"
+  [[ "$hits" =~ ^[0-9]+$ ]] && (( hits > 0 ))
+}
+
 # landing_open_question_backfill REPO NUMBER ISSUE_URL PR_URL QUESTIONS_JSON
 # `create_escalation_issue`'s own dedup (the short-circuit in `open_question_
 # escalate` below) means no later round ever re-renders an escalation issue's
@@ -2507,11 +2538,14 @@ _landing_open_question_unrecorded_text() {
 # where an earlier round's own filing carried none, must say so itself, or the
 # issue sits at its original placeholder forever even once a peer's fleet-log
 # write finally replicates in (the agent-ops#2437/#2538 cross-node shape).
-# Posts one comment naming the now-recovered text; never edits the original
-# body, which stays the issue's own permanent record of what the pipeline
-# knew when it filed. A still-empty QUESTIONS_JSON, an unreadable issue, or an
-# issue whose current body already carries real question text (nothing left
-# to backfill) all do nothing.
+# Posts one comment naming the now-recovered text, guarded by `landing_open_
+# question_backfilled` so a later round that finds the body still unchanged
+# (expected — the comment never edits it) does not post a second one; never
+# edits the original body, which stays the issue's own permanent record of
+# what the pipeline knew when it filed. A still-empty QUESTIONS_JSON, an
+# unreadable issue, an issue whose current body already carries real
+# question text (nothing left to backfill), or one that was already
+# backfilled all do nothing.
 landing_open_question_backfill() {
   local repo="$1" number="$2" issue_url="$3" pr_url="$4" questions_json="${5:-[]}"
   local gh_bin="${LANDING_GH:-gh}" current_body questions_text comment_file
@@ -2523,12 +2557,14 @@ landing_open_question_backfill() {
     *"could not be recovered automatically"*) ;;
     *) return 0 ;;
   esac
+  landing_open_question_backfilled "$number" "$repo" && return 0
   questions_text="$(jq -r 'map("- **" + (.question // "(no question given)") + "**\n  Why the Reviewer could not settle it: "
       + (.why_this_actor_cannot_settle_it // "(not given)") + "\n  " + (.comment_url // "")) | join("\n\n")' \
     <<<"$questions_json" 2>/dev/null)"
   [[ -n "$questions_text" ]] || return 0
   comment_file="$cycle_dir/open-question-backfill-${number}.md"
   {
+    printf '<!-- agent-ops:open-question-backfilled -->\n'
     printf '## The question (recovered)\n\n'
     printf 'This escalation could not recover the question text when it was filed — a fleet replication lag, not a genuinely unanswerable escalation (agent-ops#2872). It has since been recovered:\n\n'
     printf '%s\n' "$questions_text"

@@ -104,6 +104,7 @@ latest_block="$(extract landing_open_question_latest)"
 # earlier round's own filing could not recover.
 reviewer_comment_urls_block="$(extract landing_open_question_reviewer_comment_urls)"
 unrecorded_text_block="$(extract _landing_open_question_unrecorded_text)"
+backfilled_block="$(extract landing_open_question_backfilled)"
 backfill_block="$(extract landing_open_question_backfill)"
 # The requirement 8f re-filing guard (agent-ops#779) reuses these two pure
 # comparators verbatim from lib/escalation-autonomy.sh (they are `approver_
@@ -127,6 +128,7 @@ for pair in "resolve_block:_landing_open_question_resolve" "refuse_block:_landin
             "latest_block:landing_open_question_latest" \
             "reviewer_comment_urls_block:landing_open_question_reviewer_comment_urls" \
             "unrecorded_text_block:_landing_open_question_unrecorded_text" \
+            "backfilled_block:landing_open_question_backfilled" \
             "backfill_block:landing_open_question_backfill"; do
   var="${pair%%:*}" name="${pair#*:}"
   if [[ -z "${!var}" ]]; then
@@ -552,7 +554,7 @@ HARNESS
 
 run_case_d() {
   : >"$tmp_dir/events"; : >"$tmp_dir/create_args"; : >"$tmp_dir/recent_close_args"
-  : >"$tmp_dir/open_existing_args"; rm -f "$tmp_dir/body.md"
+  : >"$tmp_dir/open_existing_args"; : >"$tmp_dir/backfill_args"; rm -f "$tmp_dir/body.md"
   env -i PATH="$PATH" HOME="$HOME" T="$tmp_dir" \
     CREATE_RC="0" \
     "$@" \
@@ -609,6 +611,15 @@ assert_contains "... and the pull request" \
 assert_contains "... and the item ref" \
   '"item":"pr-512-open-question"' \
   "$(awk -F'\t' '$1=="open-question-escalation-skipped-open"{print $2}' "$tmp_dir/events")"
+# agent-ops#3268 review: this stub's own args were captured but never
+# asserted on, so even this much of the wiring (that the short-circuit
+# really does hand off to the backfill function, naming the open issue, the
+# pull request and the recovered-question JSON) went unverified.
+assert_contains "... and hands off to the backfill stub naming the open issue and the pull request" \
+  "Poetic-Poems/agent-ops 43 https://github.com/Poetic-Poems/agent-ops/issues/43 https://github.com/Poetic-Poems/agent-ops/pull/512" \
+  "$(cat "$tmp_dir/backfill_args")"
+assert_contains "... including the question text itself" \
+  "Is CODEOWNERS in scope?" "$(cat "$tmp_dir/backfill_args")"
 
 run_case_d QUESTIONS_JSON="$QUESTIONS"
 assert_contains "no open issue: the open-existing check still ran, against the item's own repo and ref" \
@@ -768,21 +779,27 @@ echo
 
 # ============================================================================
 # A fake `gh`, shared by Parts F-H below (agent-ops#2872): `landing_open_
-# question_reviewer_comment_urls` and `landing_open_question_backfill` are
-# live GitHub reads/writes by design — the whole point is to reach past a
-# log source's own replication lag — so they cannot be exercised for real
-# without one. `FAKE_GH_API_OUT` stands in for `gh api .../comments`'s own
-# `--jq`-filtered output (already-filtered html_urls, one per line, since
-# this harness is testing this file's own logic, never gh's `--jq` feature
-# itself); `FAKE_GH_ISSUE_BODY` for `gh issue view --json body --jq .body`;
-# `gh issue comment --body-file <path>` appends that file's own content to
-# $T/comment_log and always succeeds.
+# question_reviewer_comment_urls`, `landing_open_question_backfilled` and
+# `landing_open_question_backfill` are live GitHub reads/writes by design —
+# the whole point is to reach past a log source's own replication lag — so
+# they cannot be exercised for real without one. `FAKE_GH_API_OUT` stands in
+# for `gh api .../comments --paginate --slurp`'s own raw output — a JSON
+# array of pages, each page itself an array of comment objects — since both
+# callers now pipe that through a real `jq` of their own (agent-ops#3268
+# review) rather than `gh`'s `--jq`, which only ever filtered one page at a
+# time; defaults to `[]` (no pages) when unset. `FAKE_GH_ISSUE_BODY` stands
+# in for `gh issue view --json body --jq .body`; `gh issue comment
+# --body-file <path>` appends that file's own content to $T/comment_log and
+# always succeeds.
 # ============================================================================
 
 cat >"$tmp_dir/fake_gh.sh" <<'FAKE_GH'
 #!/usr/bin/env bash
 case "$1" in
-  api) printf '%s' "${FAKE_GH_API_OUT:-}" ;;
+  api)
+    [[ -z "${FAKE_GH_API_FAIL:-}" ]] || exit 1
+    printf '%s' "${FAKE_GH_API_OUT:-[]}"
+    ;;
   issue)
     case "$2" in
       view) printf '%s' "${FAKE_GH_ISSUE_BODY:-}" ;;
@@ -817,24 +834,52 @@ run_case_f() {  # <call> [env assignments...]
     bash -c "source \"\$T/harness_f.sh\"; $call" 2>"$tmp_dir/stderr_f"
 }
 
+single_page_hit='[[{"html_url":"https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-1","body":"<!-- agent-ops:pipeline-comment cycle=c actor=reviewer -->"}]]'
+
 out="$(run_case_f 'landing_open_question_reviewer_comment_urls "https://github.com/Poetic-Poems/agent-ops/pull/512" "Poetic-Poems/agent-ops"' \
-  FAKE_GH_API_OUT=$'https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-1\n')"
-assert_eq "reviewer_comment_urls prints what gh's own --jq filter returned" \
+  FAKE_GH_API_OUT="$single_page_hit")"
+assert_eq "reviewer_comment_urls prints the reviewer-marked comment's own url" \
   "https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-1" "$out"
 
 out="$(run_case_f 'landing_open_question_reviewer_comment_urls "https://github.com/Poetic-Poems/agent-ops/pull/512" "Poetic-Poems/agent-ops"' \
-  FAKE_GH_API_OUT='')"
-assert_eq "... nothing when gh's own filter found no reviewer-marked comment" "" "$out"
+  FAKE_GH_API_OUT='[]')"
+assert_eq "... nothing when gh's own pages carried no reviewer-marked comment" "" "$out"
 
 out="$(run_case_f 'landing_open_question_reviewer_comment_urls "not-a-pr-url" "Poetic-Poems/agent-ops"')"
 assert_eq "... nothing for a PR_URL with no /pull/<n> to parse, never invoking gh at all" "" "$out"
+
+# The cross-page ordering bug (agent-ops#3268 review): `gh api --paginate`
+# applies `--jq` once per page, so filtering and reversing inline only
+# reordered each page's own comments, never the pages relative to each
+# other. Two pages of two comments each, oldest (#1) to newest (#4); the
+# fix (`--slurp` plus a separate `jq`, reversing once over the flattened
+# whole) must read "most recent first" across both pages, not just within
+# one.
+two_pages=$(cat <<'JSON'
+[
+  [
+    {"html_url": "https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-1", "body": "<!-- agent-ops:pipeline-comment cycle=c actor=reviewer -->"},
+    {"html_url": "https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-2", "body": "<!-- agent-ops:pipeline-comment cycle=c actor=reviewer -->"}
+  ],
+  [
+    {"html_url": "https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-3", "body": "<!-- agent-ops:pipeline-comment cycle=c actor=reviewer -->"},
+    {"html_url": "https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-4", "body": "<!-- agent-ops:pipeline-comment cycle=c actor=reviewer -->"}
+  ]
+]
+JSON
+)
+out="$(run_case_f 'landing_open_question_reviewer_comment_urls "https://github.com/Poetic-Poems/agent-ops/pull/512" "Poetic-Poems/agent-ops"' \
+  FAKE_GH_API_OUT="$two_pages")"
+assert_eq "most recent first holds across pages, not only within one" \
+  $'https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-4\nhttps://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-3\nhttps://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-2\nhttps://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-1' \
+  "$out"
 
 # `_landing_open_question_unrecorded_text`: a Reviewer comment standing on
 # the pull request (agent-ops#2872's own recoverable-but-stale case) says so
 # plainly and points at it, rather than the bare placeholder agent-ops#1525
 # reserves for the one case with nothing to point at.
 out="$(run_case_f '_landing_open_question_unrecorded_text "Poetic-Poems/agent-ops" "https://github.com/Poetic-Poems/agent-ops/pull/512"' \
-  FAKE_GH_API_OUT=$'https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-1\n')"
+  FAKE_GH_API_OUT="$single_page_hit")"
 assert_contains "a standing Reviewer comment: says the text could not be recovered automatically" \
   "could not be recovered automatically" "$out"
 assert_contains "... and points at the comment" \
@@ -842,7 +887,7 @@ assert_contains "... and points at the comment" \
 assert_not_contains "... never the bare placeholder" "(no question text recorded)" "$out"
 
 out="$(run_case_f '_landing_open_question_unrecorded_text "Poetic-Poems/agent-ops" "https://github.com/Poetic-Poems/agent-ops/pull/512"' \
-  FAKE_GH_API_OUT='')"
+  FAKE_GH_API_OUT='[]')"
 assert_eq "no Reviewer comment at all (agent-ops#1525's own genuinely unexplained case): the original wording, unchanged" \
   "(no question text recorded)" "$out"
 
@@ -860,7 +905,10 @@ cycle_dir="$T/cycle"
 mkdir -p "$cycle_dir"
 log_event() { printf '%s\t%s\n' "$1" "$2" >>"$T/events"; }
 HARNESS
-printf '%s\n' "$backfill_block" >>"$tmp_dir/harness_g.sh"
+{
+  printf '%s\n' "$backfilled_block"
+  printf '%s\n' "$backfill_block"
+} >>"$tmp_dir/harness_g.sh"
 
 QJSON='[{"question":"Is CODEOWNERS in scope?","why_this_actor_cannot_settle_it":"scope judgement call","comment_url":"https://github.com/x/y/pull/1#issuecomment-1"}]'
 
@@ -905,16 +953,68 @@ env -i PATH="$PATH" HOME="$HOME" T="$tmp_dir" FAKE_GH_COMMENT_LOG="$tmp_dir/comm
 assert_eq "an empty QUESTIONS_JSON (still not recovered): nothing to backfill, no gh write at all" \
   "" "$(cat "$tmp_dir/comment_log" 2>/dev/null || true)"
 
+# `landing_open_question_backfilled`, exercised directly: true (exit 0)
+# whenever the issue's own comments already carry the backfill marker,
+# false (exit 1) otherwise — including a `gh` read that fails outright,
+# which must fail open to "not yet backfilled" the same way every other
+# read in this file does, never silently claim the opposite.
+run_case_g_backfilled() {  # env assignments...
+  env -i PATH="$PATH" HOME="$HOME" T="$tmp_dir" "$@" \
+    bash -c "source \"\$T/harness_g.sh\"; landing_open_question_backfilled '43' 'Poetic-Poems/agent-ops'" \
+    2>"$tmp_dir/stderr_g"
+}
+run_case_g_backfilled FAKE_GH_API_OUT='[[{"html_url":"https://github.com/x/y/issues/43#issuecomment-99","body":"<!-- agent-ops:open-question-backfilled -->\n## The question (recovered)"}]]'
+assert_eq "a comment carrying the backfill marker: already backfilled" "0" "$?"
+run_case_g_backfilled FAKE_GH_API_OUT='[[{"html_url":"https://github.com/x/y/issues/43#issuecomment-1","body":"some other comment"}]]'
+assert_eq "no comment carries the marker: not yet backfilled" "1" "$?"
+run_case_g_backfilled FAKE_GH_API_FAIL=1
+assert_eq "a failed gh read: not yet backfilled, never the opposite" "1" "$?"
+
+# The repeat-round defect itself (agent-ops#3268 review): `landing_open_
+# question_backfill`'s only guard used to be the issue's own *body*, which
+# it deliberately never edits — so a later round's live read, landed after
+# an earlier round's own backfill comment already posted (the body is still
+# the unchanged placeholder either way), must still see that comment and
+# post nothing a second time. Two separate invocations, exactly as two
+# separate pipeline rounds would make them — never a single process calling
+# the function twice, which this defect's own nature (a fresh `gh` read
+# each round) would not exercise faithfully.
+run_case_g FAKE_GH_ISSUE_BODY='## The question
+
+(no question text recorded)'
+assert_contains "round 1: no backfill comment exists yet, so it posts one" \
+  "Is CODEOWNERS in scope?" "$(cat "$tmp_dir/comment_log")"
+
+run_case_g FAKE_GH_ISSUE_BODY='## The question
+
+(no question text recorded)' \
+  FAKE_GH_API_OUT='[[{"html_url":"https://github.com/x/y/issues/43#issuecomment-99","body":"<!-- agent-ops:open-question-backfilled -->\n## The question (recovered)\n\nIs CODEOWNERS in scope?"}]]'
+assert_eq "round 2, same unchanged placeholder body: the standing backfill comment is found, so nothing posts again" \
+  "" "$(cat "$tmp_dir/comment_log")"
+assert_eq "... and logs no second open-question-escalation-backfilled either" "" \
+  "$(awk -F'\t' '$1=="open-question-escalation-backfilled"{print $2}' "$tmp_dir/events")"
+
 echo
 
 # ============================================================================
 # Part H (agent-ops#2872): `open_question_escalate` end to end, with the
-# real `landing_open_question_backfill`/`landing_open_question_reviewer_
-# comment_urls`/`_landing_open_question_unrecorded_text` lifted alongside it
-# — the acceptance criteria's (b) cross-node case (a question raised on a
-# peer node, escalated before replication catches up to either log source,
-# still carries *something* a human can use) and (c) agent-ops#1525's own
-# untouched case.
+# real `landing_open_question_backfill`/`landing_open_question_backfilled`/
+# `landing_open_question_reviewer_comment_urls`/`_landing_open_question_
+# unrecorded_text` lifted alongside it — the acceptance criteria's (b)
+# cross-node case (a question raised on a peer node, escalated before
+# replication catches up to either log source, still carries *something* a
+# human can use), (c) agent-ops#1525's own untouched case, and (d) the
+# open-issue short-circuit (agent-ops#2620) actually handing off to a real,
+# live-gh-backed backfill rather than the black-box stub Part D exercises.
+#
+# `escalation_open_existing` honours OPEN_EXISTING the same way Part D's own
+# stub does (`"<number>\t<url>"`, unset/empty meaning no open issue) — the
+# agent-ops#3268 review's own finding: the prior version's `return 0` with no
+# output always read as "no open issue" to the `[[ -n "$open_existing" ]]`
+# check in `open_question_escalate`, so the open-issue short-circuit — the
+# only path that reaches the backfill — was never actually taken here, and a
+# repeat-round regression in that handoff could not have shown up in this
+# file.
 # ============================================================================
 
 cat >"$tmp_dir/harness_h.sh" <<'HARNESS'
@@ -929,7 +1029,10 @@ escalation_refile_after_hours="24"
 mkdir -p "$cycle_dir"
 
 log_event() { printf '%s\t%s\n' "$1" "$2" >>"$T/events"; }
-escalation_open_existing() { return 0; }
+escalation_open_existing() {
+  [[ -n "${OPEN_EXISTING:-}" ]] && printf '%s' "$OPEN_EXISTING"
+  return 0
+}
 escalation_recent_close() { return 0; }
 create_escalation_issue() {
   cat "$5" >"$T/body.md"
@@ -941,22 +1044,25 @@ HARNESS
   printf '%s\n' "$event_logged_since_block"
   printf '%s\n' "$reviewer_comment_urls_block"
   printf '%s\n' "$unrecorded_text_block"
+  printf '%s\n' "$backfilled_block"
   printf '%s\n' "$backfill_block"
   printf '%s\n' "$escalate_block"
-  printf 'open_question_escalate "Poetic-Poems/agent-ops" "%s" "pr-512-open-question" "[]"\n' \
+  printf 'open_question_escalate "Poetic-Poems/agent-ops" "%s" "pr-512-open-question" "${QUESTIONS_JSON:-[]}"\n' \
     'https://github.com/Poetic-Poems/agent-ops/pull/512'
 } >>"$tmp_dir/harness_h.sh"
 
 run_case_h() {
-  env -i PATH="$PATH" HOME="$HOME" T="$tmp_dir" "$@" \
+  env -i PATH="$PATH" HOME="$HOME" T="$tmp_dir" FAKE_GH_COMMENT_LOG="$tmp_dir/comment_log" "$@" \
     bash "$tmp_dir/harness_h.sh" >/dev/null 2>"$tmp_dir/stderr_h"
 }
+
+single_page_hit='[[{"html_url":"https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-7","body":"<!-- agent-ops:pipeline-comment cycle=c actor=reviewer -->"}]]'
 
 # (b) The cross-node shape: both log sources came back empty (hence the "[]"
 # passed above, matching a real caller's own `landing_open_question_latest`
 # read under the same replication-lag race), but the Reviewer's own
 # pipeline-marked comment is standing on the pull request.
-run_case_h FAKE_GH_API_OUT=$'https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-7\n'
+run_case_h FAKE_GH_API_OUT="$single_page_hit"
 assert_contains "cross-node, replication not yet caught up: still points at the Reviewer's own comment" \
   "https://github.com/Poetic-Poems/agent-ops/pull/512#issuecomment-7" "$(cat "$tmp_dir/body.md")"
 assert_not_contains "... never the bare placeholder" \
@@ -965,9 +1071,37 @@ assert_not_contains "... never the bare placeholder" \
 # (c) agent-ops#1525's own genuinely-unexplained case: no Reviewer comment
 # stands at all (a human applied the label by hand), so the wording this
 # item must not touch stays exactly as it was.
-run_case_h FAKE_GH_API_OUT=''
+run_case_h FAKE_GH_API_OUT='[]'
 assert_contains "no Reviewer comment at all: the original placeholder, unchanged" \
   "(no question text recorded)" "$(cat "$tmp_dir/body.md")"
+
+# (d) The open-issue short-circuit (agent-ops#2620) handing off to the real
+# backfill, across two separate invocations — exactly the repeat-round shape
+# agent-ops#3268's review found broken. `OPEN_EXISTING` makes `escalation_
+# open_existing`'s stub behave like Part D's own (an open issue already
+# carries this item's escalation), so `open_question_escalate` takes the
+# short-circuit and calls the real `landing_open_question_backfill` instead
+# of filing a second issue.
+OPEN_ISSUE=$'43\thttps://github.com/Poetic-Poems/agent-ops/issues/43'
+RECOVERED_QUESTIONS='[{"question":"Is CODEOWNERS in scope?","why_this_actor_cannot_settle_it":"scope judgement call","comment_url":"https://github.com/x/y/pull/1#issuecomment-1"}]'
+placeholder_body='## The question
+
+(no question text recorded)'
+
+body_before="$(cat "$tmp_dir/body.md" 2>/dev/null || true)"
+run_case_h OPEN_EXISTING="$OPEN_ISSUE" QUESTIONS_JSON="$RECOVERED_QUESTIONS" \
+  FAKE_GH_ISSUE_BODY="$placeholder_body" FAKE_GH_API_OUT='[]'
+assert_contains "round 1: the open-issue short-circuit backfills the now-recovered text" \
+  "Is CODEOWNERS in scope?" "$(cat "$tmp_dir/comment_log")"
+assert_eq "... never files a second issue (the escalation issue's body is untouched)" \
+  "$body_before" "$(cat "$tmp_dir/body.md" 2>/dev/null || true)"
+
+round1_comment_log="$(cat "$tmp_dir/comment_log")"
+run_case_h OPEN_EXISTING="$OPEN_ISSUE" QUESTIONS_JSON="$RECOVERED_QUESTIONS" \
+  FAKE_GH_ISSUE_BODY="$placeholder_body" \
+  FAKE_GH_API_OUT='[[{"html_url":"https://github.com/x/y/issues/43#issuecomment-99","body":"<!-- agent-ops:open-question-backfilled -->\nIs CODEOWNERS in scope?"}]]'
+assert_eq "round 2, same unchanged placeholder body: the short-circuit finds the standing backfill comment and posts nothing further" \
+  "$round1_comment_log" "$(cat "$tmp_dir/comment_log")"
 
 echo
 
