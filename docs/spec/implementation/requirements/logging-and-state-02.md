@@ -1,6 +1,6 @@
 ## Requirements
 
-### Logging and state — requirements, continued (part 2 of 2; 34i–34q: A block whose work is gone is cleared without asking anyone…)
+### Logging and state — requirements, continued (part 2 of 2; 34i–34r: A block whose work is gone is cleared without asking anyone…)
 
 34i. <a id="impl-34i"></a>**A block whose work is gone is cleared without asking anyone.** The
     common way a block ends is not that the impediment lifts — it is that
@@ -1234,3 +1234,46 @@
     ordinary "the pipeline's Enabler will re-examine it" wording every other
     block gets, since that wording would otherwise read as a promise this
     shape never keeps.
+34r. <a id="impl-34r"></a>**A blocked SHA-scoped merge-conflict/superseded/dequeued/red-head/
+    abandoned-draft ref absent from this cycle's own gather is unblocked
+    outright, not merely excluded from this cycle's Enabler eligibility
+    (issue #2853).** Requirement 35e's own filter only narrows
+    `enabler_eligible_items`'s output for the cycle it runs in, and only once
+    an entry is old enough to have reached eligibility at all — the
+    underlying `attempt-failed` block itself is never cleared, so a ref this
+    shape names that is superseded (a fresh push, a requeue, outright
+    resolution) before it ever reaches eligibility sits in `open_blocked_items`
+    — the Co-Ordinator's own skip list, and the dashboard's Blocked table —
+    until some later cycle's recheck happens to catch up with it, which for a
+    PR kept being rebased or re-pushed may never come: a single pull request
+    (#2437) accumulated seven such refs this way, each counted separately
+    toward the fit ladder's own narrowing (requirement 3b's sibling pressure,
+    tracked at issue #2577) on every cycle, with no path back out of the
+    blocked set.
+
+    `compute_enabler_eligible_set` (`lib/eligibility.sh`) tests this
+    durably, at the same point and against the same per-cycle
+    `live_pr_refs_json` snapshot requirement 35e's own filter already reads
+    (never re-derived by a second source): every entry of `blocked_json` —
+    the raw, unthresholded open-blocked set requirement 34 defines, not
+    `enabler_eligible_json` — whose `item` matches
+    `pr-<n>-conflict-<sha>`, `pr-<n>-superseded-<sha>`, `pr-<n>-dequeued-<sha>`,
+    `pr-<n>-redhead-<sha>` or `pr-<n>-abandoned-<sha>` and is absent from that
+    snapshot is cleared with a genuine `unblocked` event, `by: "superseded"`,
+    rather than merely dropped from one cycle's candidate list. Clearing the
+    block outright, rather than only the Enabler's view of it, reaches every
+    reader of `open_blocked_items` at once — the Co-Ordinator's skip list,
+    the Blocked table, a later eligibility pass — instead of leaving each to
+    independently rediscover the same staleness requirement 35e's test
+    already decided.
+
+    Skipped entirely under `--dry-run`, the same as every other durable event
+    a dry run must not leave behind; and only once `live_pr_refs_json` itself
+    derived successfully (a jq failure leaves every block standing, never
+    wrongly retiring the lot — the same fail-open direction requirement 35e's
+    own filter takes for the identical failure). Retiring a block that later
+    turns out to be wrong is the safe direction, not a defect to guard
+    against further: the underlying pull request simply re-mints the
+    identical ref at the same head SHA next cycle if it is genuinely still in
+    that state, costing one rediscovered block rather than a block nothing
+    can ever clear.
