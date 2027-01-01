@@ -368,6 +368,12 @@ own. `run_model_stage` is also not launched with a Grok Build stage whose
 group-writable — the shapes a stage could otherwise have left in its place,
 since `[auth] auth_provider_command` names a command Grok Build executes to
 mint its own credential, silently, on every later invocation that reads it.
+Confirmed against the running `grok` binary under this mode (issue #3236):
+an ordinary Grok Build stage invocation leaves `config.toml`'s inode, owner
+and mode unchanged, and `grok login --device-auth` makes no filesystem
+attempt on the file during the device-code wait either — only a completed
+sign-in persists a session at all, and that step is the interactive,
+per-node, human action described above.
 
 Verify either xAI credential the same way:
 
