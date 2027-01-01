@@ -2446,6 +2446,134 @@ $(jq . <<<"$input")
   fi
 }
 
+# landing_open_question_reviewer_comment_urls PR_URL REPO
+# Every PR comment on PR_URL carrying the Reviewer's own pipeline-comment
+# marker (`actor=reviewer` — lib/pipeline-marker.sh), most recent first;
+# nothing if none. A live GitHub read, deliberately never the log: this
+# exists to find the Reviewer's own words — requirement 8f's other durable
+# copy of the question, already guaranteed to exist on GitHub by the time a
+# `ready` verdict with an open question hands off — when the log join
+# `landing_open_question_latest` reads from could not, so a log source's own
+# replication lag (agent-ops#2872) must not limit this one the same way. A
+# malformed PR_URL or a failed `gh` read both print nothing, which the caller
+# reads as "nothing to point at" — the same fail-open the bare placeholder
+# already was before this function existed.
+#
+# `gh api --paginate` applies `--jq` once per page rather than once to the
+# whole result (agent-ops#3268 review): with more than one page of comments,
+# filtering and `reverse`-ing inline would only reorder each page's own
+# comments, never the pages relative to each other, so "most recent first"
+# would silently stop holding past the first page. `--slurp` wraps every
+# page into one outer array instead, and the filter/reverse runs once, in a
+# separate `jq` invocation, over the whole thing.
+landing_open_question_reviewer_comment_urls() {
+  local pr_url="$1" repo="$2" gh_bin="${LANDING_GH:-gh}" number
+  [[ "$pr_url" =~ /pull/([0-9]+)$ ]] || return 0
+  number="${BASH_REMATCH[1]}"
+  [[ -n "$repo" && -n "$number" ]] || return 0
+  "$gh_bin" api "repos/$repo/issues/$number/comments" --paginate --slurp 2>/dev/null \
+    | jq -r '[.[][] | select((.body // "") | contains("agent-ops:pipeline-comment") and contains("actor=reviewer")) | .html_url] | reverse | .[]' \
+      2>/dev/null
+}
+
+# _landing_open_question_unrecorded_text REPO PR_URL
+# What `open_question_escalate` renders under "## The question" once
+# `landing_open_question_latest`'s log join comes back empty. Reaching this
+# at all means some round raised a question — the gate itself reads the
+# `open-question` label fresh from GitHub, never the log (requirement 8f) —
+# so an empty result is never "nothing stands", only "not found by this
+# read". Two shapes follow, same as agent-ops#1525 already drew the line
+# between them: a Reviewer pipeline-marked comment standing on the pull
+# request means a round genuinely ran and raised this, and the log join
+# simply could not recover its text here — a cross-node or same-cycle
+# replication race (agent-ops#2872) — so this says so plainly and points at
+# that comment rather than asking the human to answer a question they
+# cannot see. No such comment at all is agent-ops#1525's own "genuinely
+# unexplained" case (a human applying the label by hand, with no pipeline
+# round behind it) — nothing to point at, so the original bare placeholder
+# stands unchanged; that path's own nicer wording (naming a settled
+# question whose label-release merely failed) is #1525's own separate,
+# still-open item, not this one's.
+_landing_open_question_unrecorded_text() {
+  local repo="$1" pr_url="$2" urls line
+  urls="$(landing_open_question_reviewer_comment_urls "$pr_url" "$repo")"
+  if [[ -n "$urls" ]]; then
+    printf 'The question text could not be recovered automatically when this escalation was filed — a known fleet-replication gap (agent-ops#2872), not a sign that nothing was ever raised. Read the Reviewer'"'"'s own comment(s) on %s for the question in its own words:\n\n' \
+      "$pr_url"
+    while IFS= read -r line; do
+      [[ -n "$line" ]] && printf -- '- %s\n' "$line"
+    done <<<"$urls"
+  else
+    printf '(no question text recorded)'
+  fi
+}
+
+# landing_open_question_backfilled NUMBER REPO
+# Exit 0 when NUMBER's own issue thread already carries a backfill comment —
+# the `<!-- agent-ops:open-question-backfilled -->` marker `landing_open_
+# question_backfill` stamps on the comment it posts — 1 otherwise, including
+# on a failed `gh` read. `landing_open_question_backfill`'s only guard
+# against re-posting used to be the issue's own *body*, which it deliberately
+# never edits (see below) — so once a later round did recover the question
+# text, the body kept matching the placeholder case on every round after
+# that too, and each one posted another copy of the same comment
+# (agent-ops#3268 review). A live GitHub read, same reasoning as
+# `landing_open_question_reviewer_comment_urls` above: the defect this
+# guards against is itself a replication-lag-adjacent bug, so a log-based
+# dedup (the log source whose own lag this item exists to work around)
+# would only reintroduce a weaker version of it.
+landing_open_question_backfilled() {
+  local number="$1" repo="$2" gh_bin="${LANDING_GH:-gh}" hits
+  [[ -n "$number" && -n "$repo" ]] || return 1
+  hits="$("$gh_bin" api "repos/$repo/issues/$number/comments" --paginate --slurp 2>/dev/null \
+    | jq -r '[.[][] | select((.body // "") | contains("agent-ops:open-question-backfilled"))] | length' \
+      2>/dev/null)"
+  [[ "$hits" =~ ^[0-9]+$ ]] && (( hits > 0 ))
+}
+
+# landing_open_question_backfill REPO NUMBER ISSUE_URL PR_URL QUESTIONS_JSON
+# `create_escalation_issue`'s own dedup (the short-circuit in `open_question_
+# escalate` below) means no later round ever re-renders an escalation issue's
+# body once filed — so a round that finds the question text recoverable now,
+# where an earlier round's own filing carried none, must say so itself, or the
+# issue sits at its original placeholder forever even once a peer's fleet-log
+# write finally replicates in (the agent-ops#2437/#2538 cross-node shape).
+# Posts one comment naming the now-recovered text, guarded by `landing_open_
+# question_backfilled` so a later round that finds the body still unchanged
+# (expected — the comment never edits it) does not post a second one; never
+# edits the original body, which stays the issue's own permanent record of
+# what the pipeline knew when it filed. A still-empty QUESTIONS_JSON, an
+# unreadable issue, an issue whose current body already carries real
+# question text (nothing left to backfill), or one that was already
+# backfilled all do nothing.
+landing_open_question_backfill() {
+  local repo="$1" number="$2" issue_url="$3" pr_url="$4" questions_json="${5:-[]}"
+  local gh_bin="${LANDING_GH:-gh}" current_body questions_text comment_file
+  [[ -n "$questions_json" && "$questions_json" != "null" ]] || questions_json='[]'
+  [[ "$(jq -r 'length' <<<"$questions_json" 2>/dev/null)" != "0" ]] || return 0
+  current_body="$("$gh_bin" issue view "$number" -R "$repo" --json body --jq '.body' 2>/dev/null)" || return 0
+  case "$current_body" in
+    *"(no question text recorded)"*) ;;
+    *"could not be recovered automatically"*) ;;
+    *) return 0 ;;
+  esac
+  landing_open_question_backfilled "$number" "$repo" && return 0
+  questions_text="$(jq -r 'map("- **" + (.question // "(no question given)") + "**\n  Why the Reviewer could not settle it: "
+      + (.why_this_actor_cannot_settle_it // "(not given)") + "\n  " + (.comment_url // "")) | join("\n\n")' \
+    <<<"$questions_json" 2>/dev/null)"
+  [[ -n "$questions_text" ]] || return 0
+  comment_file="$cycle_dir/open-question-backfill-${number}.md"
+  {
+    printf '<!-- agent-ops:open-question-backfilled -->\n'
+    printf '## The question (recovered)\n\n'
+    printf 'This escalation could not recover the question text when it was filed — a fleet replication lag, not a genuinely unanswerable escalation (agent-ops#2872). It has since been recovered:\n\n'
+    printf '%s\n' "$questions_text"
+  } > "$comment_file"
+  "$gh_bin" issue comment "$number" -R "$repo" --body-file "$comment_file" >/dev/null 2>&1 \
+    && log_event "open-question-escalation-backfilled" "$(jq -nc --arg u "$pr_url" --arg n "$number" --arg iu "$issue_url" \
+         '{pr_url: $u, issue_number: ($n|tonumber), issue_url: $iu}')"
+}
+
 # open_question_escalate REPO PR_URL ITEM_REF QUESTIONS_JSON [ADJUDICATION_JSON]
 # File (or find already-filed, via `create_escalation_issue`'s own dedup)
 # the escalation issue for a pull request an open question holds — land it,
@@ -2456,7 +2584,10 @@ $(jq . <<<"$input")
 # Takes REPO explicitly, never `$selected_repo` — this runs from
 # `_landing_stage_attempt`, which the acceptance check 8u retry sweep calls once
 # per candidate across every configured repository, not only the one this
-# cycle selected.
+# cycle selected. An open-existing short-circuit below that finds the
+# question now recoverable where an earlier round's own filing found none
+# hands off to `landing_open_question_backfill` rather than re-filing
+# (agent-ops#2872).
 open_question_escalate() {
   local repo="$1" pr_url="$2" item_ref="$3" questions_json="$4" adjudication_json="${5:-}"
   local body_file questions_text adj_section reopen_section created
@@ -2477,6 +2608,7 @@ open_question_escalate() {
     log_event "open-question-escalation-skipped-open" "$(jq -nc --arg r "$repo" --arg u "$pr_url" \
       --arg i "$item_ref" --arg iu "$open_url" \
       '{repo: $r, pr_url: $u, item: $i, issue_url: $iu}')"
+    landing_open_question_backfill "$repo" "$open_number" "$open_url" "$pr_url" "$questions_json"
     return 0
   fi
 
@@ -2511,10 +2643,13 @@ open_question_escalate() {
 
   body_file="$cycle_dir/open-question-escalation-${item_ref}.md"
   [[ -n "$questions_json" && "$questions_json" != "null" ]] || questions_json='[]'
-  questions_text="$(jq -r 'if length == 0 then "(no question text recorded)" else
-    map("- **" + (.question // "(no question given)") + "**\n  Why the Reviewer could not settle it: "
-        + (.why_this_actor_cannot_settle_it // "(not given)") + "\n  " + (.comment_url // "")) | join("\n\n") end' \
-    <<<"$questions_json" 2>/dev/null)"
+  if [[ "$(jq -r 'length' <<<"$questions_json" 2>/dev/null)" == "0" ]]; then
+    questions_text="$(_landing_open_question_unrecorded_text "$repo" "$pr_url")"
+  else
+    questions_text="$(jq -r 'map("- **" + (.question // "(no question given)") + "**\n  Why the Reviewer could not settle it: "
+        + (.why_this_actor_cannot_settle_it // "(not given)") + "\n  " + (.comment_url // "")) | join("\n\n")' \
+      <<<"$questions_json" 2>/dev/null)"
+  fi
   adj_section=""
   if [[ -n "$adjudication_json" && "$adjudication_json" != "{}" ]]; then
     adj_section="
