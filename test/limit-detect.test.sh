@@ -20,8 +20,12 @@ FIXTURES_DIR="$SCRIPT_DIR/test/fixtures"
 
 weekly_fixture="$FIXTURES_DIR/weekly-limit.txt"
 monthly_fixture="$FIXTURES_DIR/monthly-spend-limit.txt"
+credit_exhausted_fixture="$FIXTURES_DIR/credit-exhausted.txt"
+workspace_limit_fixture="$FIXTURES_DIR/workspace-usage-limit.txt"
 weekly_text="$(cat "$weekly_fixture")"
 monthly_text="$(cat "$monthly_fixture")"
+credit_exhausted_text="$(cat "$credit_exhausted_fixture")"
+workspace_limit_text="$(cat "$workspace_limit_fixture")"
 
 failures=0
 
@@ -68,6 +72,17 @@ assert_match() {
 # --- limit_phrase_in: the two exact record fixtures must both match --------
 assert_true  "limit_phrase_in matches the weekly-limit fixture"        limit_phrase_in "$weekly_fixture"
 assert_true  "limit_phrase_in matches the monthly-spend-limit fixture" limit_phrase_in "$monthly_fixture"
+
+# --- limit_phrase_in: issue #2243's two exhaustion refusals ----------------
+# The account-wide credit-balance-too-low refusal is a new phrase
+# (LIMIT_PHRASE_REGEX did not match it before this issue); the Console's own
+# workspace-usage-limit refusal already matched (its "usage limits" is a
+# substring of the existing "usage limit" term — the 2026-10-16 comment's own
+# finding) and is re-asserted here as a regression guard.
+assert_true  "limit_phrase_in matches the credit-balance-too-low fixture" \
+  limit_phrase_in "$credit_exhausted_fixture"
+assert_true  "limit_phrase_in matches the workspace-usage-limit fixture" \
+  limit_phrase_in "$workspace_limit_fixture"
 
 # --- limit_phrase_in: original terms must still match (no regression) -----
 for phrase in 'usage limit exceeded' 'hit the rate limit' 'over the usage cap' 'quota exceeded, try later'; do
@@ -138,6 +153,55 @@ assert_eq "limit_class_of classifies the monthly fixture" "monthly" "$(limit_cla
 assert_eq "limit_class_of classifies a generic rate-limit message as other" \
   "other" "$(limit_class_of "rate limit hit, please retry")"
 
+# Issue #2243: both of Anthropic's own account-wide exhaustion refusals grade
+# "exhausted", not "other" or "monthly" — the Console's workspace-limit
+# message never says "monthly" itself, which is exactly what let it fall to
+# "other" before this issue (the 2026-10-16 comment's own finding).
+assert_eq "limit_class_of classifies the credit-balance-too-low fixture as exhausted" \
+  "exhausted" "$(limit_class_of "$credit_exhausted_text")"
+assert_eq "limit_class_of classifies the workspace-usage-limit fixture as exhausted" \
+  "exhausted" "$(limit_class_of "$workspace_limit_text")"
+
+# …and so do xAI's own three exhaustion texts, which issue #2243's Exhaustion
+# clause names alongside the Anthropic pair: each is a drained account, not a
+# window that rolls, so the short default cooldown would retry a lane that
+# cannot answer until someone acts on the account.
+assert_eq "limit_class_of classifies xAI's resource-exhausted text as exhausted" \
+  "exhausted" "$(limit_class_of "Error: resource has been exhausted, try again later")"
+assert_eq "limit_class_of classifies xAI's used-all-credits text as exhausted" \
+  "exhausted" "$(limit_class_of "You have used all available credits for this account.")"
+assert_eq "limit_class_of classifies xAI's spending-limit text as exhausted" \
+  "exhausted" "$(limit_class_of "Your team has reached its spending limit.")"
+# But not xAI's fourth phrase: "too many requests" also opens its transient
+# 429 text, so grading it exhausted would turn an ordinary retry into a long
+# stand-down and an immediate page.
+assert_eq "limit_class_of leaves xAI's too-many-requests text out of exhausted" \
+  "other" "$(limit_class_of "Too many requests: Rate limit exceeded")"
+# And the Anthropic monthly fixture is not shadowed by the new "spending
+# limit" alternative — "monthly spend limit" is not "spending limit".
+assert_eq "limit_class_of still classifies the monthly fixture as monthly, not exhausted" \
+  "monthly" "$(limit_class_of "$monthly_text")"
+
+# --- limit_parse_console_reset ----------------------------------------------
+# The Console's own "on <date> at <time> UTC" clause parses straight to the
+# same ISO-8601 shape every other resume_at in this system uses — no year
+# inference and no named-zone resolution needed, unlike the weekly clause,
+# since the message already states a full date and "UTC" literally.
+assert_eq "limit_parse_console_reset parses the workspace-usage-limit fixture" \
+  "2026-11-01T00:00:00Z" "$(limit_parse_console_reset "$workspace_limit_text")"
+if reset="$(limit_parse_console_reset "$credit_exhausted_text" 2>/dev/null)"; then
+  printf 'FAIL - limit_parse_console_reset should fail on the credit-balance-too-low fixture (got %q)\n' "$reset"
+  failures=$(( failures + 1 ))
+else
+  printf 'ok   - limit_parse_console_reset fails cleanly on the credit-balance-too-low fixture (no date clause)\n'
+fi
+if reset="$(limit_parse_console_reset "$monthly_text" 2>/dev/null)"; then
+  printf 'FAIL - limit_parse_console_reset should fail on the monthly fixture (got %q)\n' "$reset"
+  failures=$(( failures + 1 ))
+else
+  printf 'ok   - limit_parse_console_reset fails cleanly on the monthly fixture\n'
+fi
+
 # --- limit_parse_human_reset ------------------------------------------------
 # Monthly fixture has no reset clause at all: must fail cleanly.
 if reset="$(limit_parse_human_reset "$monthly_text" 2>/dev/null)"; then
@@ -197,6 +261,37 @@ else
   printf 'FAIL - limit_decide produced no resume_at for the monthly fixture\n'
   failures=$(( failures + 1 ))
 fi
+
+# Issue #2243: the credit-balance-too-low refusal states no reset at all, so
+# it must still log a limit-hit (a non-empty resume_at) with the long
+# fallback cooldown (the same class of "no cheap way to know when this
+# clears" the weekly/monthly cases already get) and mark the reset unknown —
+# the only automatic exit is 2.1b's own probe, once a top-up has happened.
+IFS=$'\t' read -r d_resume d_class d_reset_known < <(limit_decide "$credit_exhausted_text" 3)
+assert_eq "limit_decide class for the credit-balance-too-low fixture" "exhausted" "$d_class"
+assert_eq "limit_decide reset_known is false for the credit-balance-too-low fixture" "false" "$d_reset_known"
+if [[ -n "$d_resume" ]]; then
+  d_resume_epoch="$(date -d "$d_resume" +%s 2>/dev/null || echo 0)"
+  now_epoch="$(date +%s)"
+  delta_hours=$(( (d_resume_epoch - now_epoch) / 3600 ))
+  assert_true "limit_decide's credit-exhausted fallback is a long cooldown (>12h), not the 3h default" \
+    bash -c "(( $delta_hours > 12 ))"
+else
+  printf 'FAIL - limit_decide produced no resume_at for the credit-balance-too-low fixture\n'
+  failures=$(( failures + 1 ))
+fi
+
+# Issue #2243: the Console's own workspace-usage-limit refusal states a real
+# reset — "on 2026-11-01 at 00:00 UTC" — so limit_decide must use it verbatim
+# as resume_at, class exhausted, and mark the reset KNOWN, unlike the generic
+# credit-balance-too-low case above and unlike the pre-#2243 reading the
+# 2026-10-16/17 comments describe (a provider-wide `other`-class hit with an
+# invented three-hour cooldown).
+IFS=$'\t' read -r d_resume d_class d_reset_known < <(limit_decide "$workspace_limit_text" 3)
+assert_eq "limit_decide resume_at for the workspace-usage-limit fixture is the stated date" \
+  "2026-11-01T00:00:00Z" "$d_resume"
+assert_eq "limit_decide class for the workspace-usage-limit fixture" "exhausted" "$d_class"
+assert_eq "limit_decide reset_known is true for the workspace-usage-limit fixture" "true" "$d_reset_known"
 
 # Generic/other phrasing with no timestamp: preserve the original behaviour
 # of falling back to the short default cooldown. The reset is unknown here
@@ -684,6 +779,27 @@ assert_eq "no limit is ever described as needing a human before it can clear" \
 assert_eq "an unstated reset says the cycle's probe is watching for the lift" \
   "yes" "$(contains "$guess_note" "probe")"
 
+# Issue #2243: an exhausted account with no stated reset names its own exit —
+# an act on the account itself, a top-up or a raised spending limit — rather
+# than the weekly/monthly pair's "plan's rollover", which an exhausted account
+# does not have and which would leave an operator waiting for one.
+exhausted_note="$(limit_describe "2030-01-01T00:00:00Z" exhausted false)"
+assert_eq "an exhausted account is marked as an estimate" \
+  "yes" "$(contains "$exhausted_note" "estimated")"
+assert_eq "an exhausted account is not presented as a deadline" \
+  "no" "$(contains "$exhausted_note" "until ")"
+assert_eq "an exhausted account's note names a top-up" \
+  "yes" "$(contains "$exhausted_note" "topped up")"
+# Both exits, because `exhausted` now covers xAI's spending-limit text too
+# (issue #2135's phrases, graded by limit_class_of above) as well as
+# Anthropic's drained credit balance.
+assert_eq "…and a raised spending limit, xAI's own form of the same exit" \
+  "yes" "$(contains "$exhausted_note" "spending limit raised")"
+assert_eq "an exhausted account's note never sends the operator to a plan rollover" \
+  "no" "$(contains "$exhausted_note" "rollover")"
+assert_eq "an exhausted account with a KNOWN reset (the Console's own stated date) is still a deadline" \
+  "until 2026-11-01T00:00:00Z" "$(limit_describe "2026-11-01T00:00:00Z" exhausted true)"
+
 # --- limit_probe_verdict: the three answers a probe can give ---------------
 # The envelope fixtures are canned transcripts of the two real probe shapes
 # observed on 2026-07-28: a clean answer, and a 429 whose limit message
@@ -762,6 +878,139 @@ for junk in '' 'not json at all' '[]' 'null'; do
   fi
 done
 
+# --- Issue #2243 end-to-end: the Console refusal closes the lane it names,
+#     not the whole provider -------------------------------------------------
+# The 2026-10-17 incident this issue's comments describe: a provider-wide
+# `limit-hit` with no lane at all stood the whole provider down, including
+# the sibling lane that never hit anything. Built the way
+# detect_and_log_limit_hit actually would — limit_decide's own output, fed
+# into a record naming the api lane — and read back through the lane-scoped
+# fold #2242 already ships (limit_union_record_for_lane), proving the two
+# issues compose: the right class/reset/resume_at from this issue, scoped to
+# the right lane by that one.
+IFS=$'\t' read -r console_resume console_class console_reset_known < <(limit_decide "$workspace_limit_text" 3)
+console_hit_api="$(jq -nc --arg r "$console_resume" --arg c "$console_class" --argjson k "$console_reset_known" \
+  '{ts: "2026-10-17T02:56:29Z", event: "limit-hit", resume_at: $r, class: $c, reset_known: $k,
+    provider: "anthropic", lane: "api"}')"
+assert_eq "a Console workspace-limit hit scoped to the api lane closes anthropic/api with the parsed date" \
+  "2026-11-01T00:00:00Z" "$(limit_union_record_for_lane anthropic api <<<"$console_hit_api" | jq -r '.resume_at')"
+assert_eq "…and leaves anthropic/subscription open" \
+  "" "$(limit_union_record_for_lane anthropic subscription <<<"$console_hit_api")"
+
+# --- limit_lane_cost_window: the ledger fold issue #2243 adds --------------
+lc_union="$(mktemp)"
+two_h_ago="$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)"
+one_h_ago="$(date -u -d '-1 hours' +%Y-%m-%dT%H:%M:%SZ)"
+printf '%s\n' \
+  "{\"ts\":\"$two_h_ago\",\"event\":\"stage-end\",\"provider\":\"anthropic\",\"lane\":\"api\",\"cost_usd\":6}" \
+  "{\"ts\":\"$one_h_ago\",\"event\":\"stage-end\",\"provider\":\"anthropic\",\"lane\":\"api\",\"cost_usd\":5}" \
+  "{\"ts\":\"$one_h_ago\",\"event\":\"stage-end\",\"provider\":\"anthropic\",\"lane\":\"subscription\",\"cost_usd\":100}" \
+  "{\"ts\":\"$one_h_ago\",\"event\":\"stage-end\",\"provider\":\"xai\",\"lane\":\"api\",\"cost_usd\":100}" \
+  "{\"ts\":\"$one_h_ago\",\"event\":\"stage-end\",\"provider\":\"anthropic\",\"lane\":\"api\",\"cost_usd\":null}" \
+  > "$lc_union"
+assert_eq "limit_lane_cost_window sums only the named provider's own lane" \
+  "11" "$(limit_lane_cost_window anthropic api "$two_h_ago" < "$lc_union" | cut -f1)"
+assert_eq "…leaving the sibling lane's spend out" \
+  "100" "$(limit_lane_cost_window anthropic subscription "$two_h_ago" < "$lc_union" | cut -f1)"
+assert_eq "…and a null cost_usd contributes 0 rather than aborting the sum" \
+  "5" "$(limit_lane_cost_window anthropic api "$one_h_ago" < "$lc_union" | cut -f1)"
+assert_eq "limit_lane_cost_window reports the earliest matching record's own ts" \
+  "$two_h_ago" "$(limit_lane_cost_window anthropic api "$two_h_ago" < "$lc_union" | cut -f2)"
+assert_eq "…never a record older than SINCE" \
+  "$one_h_ago" "$(limit_lane_cost_window anthropic api "$one_h_ago" < "$lc_union" | cut -f2)"
+rm -f "$lc_union"
+
+# --- lane_closure: issue #2243's one openness predicate ---------------------
+# Exercised with STATE_REPO empty throughout, so only the ledger half runs —
+# the frozen-record half is #2242's own `limit_governing_record_for`, already
+# proved above and in test/standdown-lane-openness.test.sh, and re-deriving a
+# fleet-flag fixture here would test that function a second time rather than
+# this issue's own addition.
+declare -gA PROVIDER_LANES=()
+LANE_CLOSURE_CACHE=()
+assert_eq "lane_closure is open with no lanes configured for the provider at all" \
+  '{"state":"open"}' "$(lane_closure anthropic api '' '' /dev/null)"
+
+# Spend cap: two stage-end rows inside the window sum past the cap, closing
+# the lane with the computed clearing time (the oldest row in the window,
+# plus the window) — never "now plus the window".
+spend_union="$(mktemp)"
+printf '%s\n' \
+  "{\"ts\":\"$two_h_ago\",\"event\":\"stage-end\",\"provider\":\"anthropic\",\"lane\":\"api\",\"cost_usd\":6}" \
+  "{\"ts\":\"$one_h_ago\",\"event\":\"stage-end\",\"provider\":\"anthropic\",\"lane\":\"api\",\"cost_usd\":5}" \
+  > "$spend_union"
+PROVIDER_LANES[anthropic]='{"api":{"spend_cap_usd":10,"spend_window_hours":24}}'
+LANE_CLOSURE_CACHE=()
+spend_closure="$(lane_closure anthropic api '' '' "$spend_union")"
+assert_eq "a lane whose trailing-window spend reaches its cap closes" \
+  "closed" "$(jq -r '.state' <<<"$spend_closure")"
+assert_eq "…with cause spend-cap" "spend-cap" "$(jq -r '.cause' <<<"$spend_closure")"
+assert_eq "…and a clearing time of the window's own oldest row plus the window" \
+  "$(date -u -d "$two_h_ago +24 hours" +%Y-%m-%dT%H:%M:%SZ)" "$(jq -r '.resume_at' <<<"$spend_closure")"
+assert_eq "…leaving the sibling lane open, since the cap is api's own" \
+  '{"state":"open"}' "$(lane_closure anthropic subscription '' '' "$spend_union")"
+rm -f "$spend_union"
+
+# Balance floor: the declared balance minus the ledger's own spend since
+# balance_as_of reaches the floor.
+bal_union="$(mktemp)"
+as_of="$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)"
+printf '%s\n' \
+  "{\"ts\":\"$one_h_ago\",\"event\":\"stage-end\",\"provider\":\"anthropic\",\"lane\":\"subscription\",\"cost_usd\":16}" \
+  > "$bal_union"
+PROVIDER_LANES[anthropic]='{"subscription":{"balance_usd":20,"balance_as_of":"'"$as_of"'","balance_floor_usd":5}}'
+LANE_CLOSURE_CACHE=()
+floor_closure="$(lane_closure anthropic subscription '' '' "$bal_union")"
+assert_eq "a lane whose estimated remaining balance reaches its floor closes" \
+  "closed" "$(jq -r '.state' <<<"$floor_closure")"
+assert_eq "…with cause balance-floor" "balance-floor" "$(jq -r '.cause' <<<"$floor_closure")"
+
+# Balance staleness: analytics_retained_days bounds how far back a declared
+# balance may be trusted at all (requirement 2.6d) — a balance declared
+# before that boundary closes the lane rather than compute a (possibly
+# wrong) remaining figure, even though the arithmetic above would otherwise
+# have read it as comfortably open (no spend recorded at all here).
+stale_union="$(mktemp -p "" -t lane-closure-stale.XXXXXX)"
+: > "$stale_union"
+stale_as_of="$(date -u -d '-10 days' +%Y-%m-%dT%H:%M:%SZ)"
+PROVIDER_LANES[anthropic]='{"subscription":{"balance_usd":50,"balance_as_of":"'"$stale_as_of"'","balance_floor_usd":5}}'
+analytics_retained_days=7
+LANE_CLOSURE_CACHE=()
+stale_closure="$(lane_closure anthropic subscription '' '' "$stale_union")"
+assert_eq "a balance declared before the retention boundary closes the lane as stale, not open" \
+  "closed" "$(jq -r '.state' <<<"$stale_closure")"
+assert_eq "…with cause balance-stale rather than a computed remaining figure" \
+  "balance-stale" "$(jq -r '.cause' <<<"$stale_closure")"
+unset analytics_retained_days
+rm -f "$stale_union"
+
+# The fold runs once per cycle: lane_closure's own memo answers every repeat
+# call for the same (provider, lane) without re-reading the union, and never
+# reads it at all for a lane whose own config carries no threshold.
+count_union="$(mktemp)"
+printf '%s\n' \
+  "{\"ts\":\"$two_h_ago\",\"event\":\"stage-end\",\"provider\":\"anthropic\",\"lane\":\"api\",\"cost_usd\":6}" \
+  > "$count_union"
+PROVIDER_LANES[anthropic]='{"api":{"spend_cap_usd":10,"spend_window_hours":24}}'
+LANE_CLOSURE_CACHE=()
+count_log="$(mktemp)"
+eval "$(declare -f limit_lane_cost_window | sed '1s/^limit_lane_cost_window/_real_limit_lane_cost_window/')"
+limit_lane_cost_window() { printf '%s\n' "call" >> "$count_log"; _real_limit_lane_cost_window "$@"; }
+lane_closure anthropic api '' '' "$count_union" >/dev/null
+lane_closure anthropic api '' '' "$count_union" >/dev/null
+lane_closure anthropic api '' '' "$count_union" >/dev/null
+assert_eq "lane_closure's own memo folds the ledger once per (provider, lane) however many times it is asked" \
+  "1" "$(wc -l < "$count_log" | tr -d '[:space:]')"
+: > "$count_log"
+LANE_CLOSURE_CACHE=()
+PROVIDER_LANES[anthropic]='{"api":{}}'
+lane_closure anthropic api '' '' "$count_union" >/dev/null
+assert_eq "…and never folds it at all when the lane carries no threshold" \
+  "0" "$(wc -l < "$count_log" | tr -d '[:space:]')"
+rm -f "$count_union" "$count_log"
+unset PROVIDER_LANES
+LANE_CLOSURE_CACHE=()
+
 # --- Regression guard: must not abort under `set -e -o pipefail` ----------
 # agent-cycle.sh runs with `set -euo pipefail`. Several helpers above build a
 # result via `grep ... | head -n1` inside a plain assignment; under
@@ -784,6 +1033,9 @@ strict_probe="$(bash -euo pipefail -c '
   limit_narrow_to_phrase /nonexistent /also-nonexistent >/dev/null
   limit_sanitize_resume_at "not a date" "also not a date" 3 >/dev/null || true
   limit_sanitize_resume_at "not a date" "also not a date" 0.5 >/dev/null || true
+  limit_parse_console_reset "no reset clause in this text at all" 2>/dev/null || true
+  limit_lane_cost_window anthropic api "no timestamp here" < /dev/null >/dev/null
+  lane_closure anthropic api "" "" /nonexistent >/dev/null
   echo STRICT_MODE_SURVIVED
 ' 2>&1)"
 assert_eq "every limit-detect helper survives set -e -o pipefail with a non-matching input" \

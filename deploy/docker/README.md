@@ -250,7 +250,12 @@ container that holds the read-only Docker socket and cgroup mounts that let
 A node may hold one or both of the two credential lanes below at once (D30,
 the credit mix) — `providers.anthropic.lanes` in `config.json` weights
 launches across whichever of them are present, and `scripts/doctor.sh`'s own
-"Claude" section reports each lane independently.
+"Claude" section reports each lane independently. A lane also closes on its
+own `spend_cap_usd`, `balance_floor_usd` or an account-wide exhaustion
+refusal (issue #2243), sending launches to its open sibling until it
+clears — `agent-cycle.sh --mix <lane>.balance_usd=<n>` restates a balance
+once it is topped up, which is the only way a balance-floor or balance-stale
+closure clears.
 
 **API key (primary, D4):** set `ANTHROPIC_API_KEY` in `.env` (step 2) and
 `docker compose up -d` to pick it up — `claude` reads it from the environment

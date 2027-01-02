@@ -79,6 +79,24 @@ either emits the same shape.
 | `gaps.p50`, `.p95`, `.p99` | integer | seconds | Nearest-rank percentiles of the gap sample. |
 | `gaps.max` | integer | seconds | The longest single silence in the run. |
 
+**`cost_usd`/`lane` feed the credit mix's own ledger thresholds** (D30, issue
+#2243): `lane_closure` (`lib/limit-detect.sh`) sums a lane's own `cost_usd`
+across `stage-end` events in the fleet union — never the dashboard's own
+`cost_rows[]`/`by_lane[]` roll-up above, which exists for a human reading the
+Token economics page, not for a per-launch gate — to measure a
+`spend_cap_usd` over its trailing `spend_window_hours`, and to subtract a
+lane's spend since `balance_as_of` from its declared `balance_usd`. That
+subtraction's own result is this system's **estimated remaining** balance: an
+estimate twice over, since `cost_usd` is already the provider's own
+client-side estimate (above) and the declared `balance_usd` is whatever the
+operator last stated by hand or via `--mix`, never read back from the
+provider — it is not a balance the provider has confirmed, and nothing in
+this pipeline treats it as one. Where the union cannot account for spend back
+to `balance_as_of` at all — older than `analytics_retained_days` lets a
+declared balance be trusted (requirement 2.6d) — `lane_closure` declines to
+compute a remaining figure at all and closes the lane `balance-stale`
+instead, rather than publish an estimate it knows may already be wrong.
+
 A field's absence from the envelope is distinct from it being genuinely zero
 or `false` — a stage entirely served from cache can have `cost_usd: 0`, and
 `is_error: false` is the common case, not a null. `metering_fields` preserves

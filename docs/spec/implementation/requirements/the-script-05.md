@@ -630,8 +630,12 @@
    installation wants less than indefinite retention, are open questions of
    their own (`docs/ROADMAP.md`'s D21 open-questions table, priced under
    D14) — this requirement states the contract, not the number, and
-   enforcing it (actually expiring anything) is future work this key does
-   not yet perform.
+   enforcing it (actually expiring anything against `log.jsonl`/
+   `review-log.jsonl` themselves) is future work this key does not yet
+   perform. `lane_closure` (requirement 2.1, issue #2243) is this number's
+   first actual consumer, for a narrower purpose: how long a credit-mix
+   lane's own declared balance may be trusted, never a pruner of either
+   file.
 
    **De-duplication.** A record two or more nodes might independently
    produce for the same real-world occurrence — a claim race today, or,
