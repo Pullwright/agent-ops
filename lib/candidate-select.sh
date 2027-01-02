@@ -2369,6 +2369,24 @@ gather_abandoned_drafts() {
   safe="${slug//\//_}"
   out="$("$SCRIPT_DIR/scripts/gather-abandoned-drafts.sh" "$slug" "$pr_label" "$branch_prefix" "$abandoned_draft_after_hours" \
         2>"$cycle_dir/abandoned-drafts-$safe.err" || true)"
+  # An `abandoned-drafts-$safe.ok` marker, written iff this cycle's own read
+  # produced a valid array and said nothing on stderr — mirroring
+  # `gather_merge_conflicts` below line for line, and valid as a mirror
+  # because scripts/gather-abandoned-drafts.sh has the identical properties
+  # that one relies on: it always exits 0 on its can't-look paths (a source
+  # that cannot look must not abort the cycle) and writes real failures to
+  # stderr, so stderr is the only signal a `gh` failure leaves.
+  #
+  # Requirement 34r's retirement (issue #2853) is the consumer: without this
+  # marker an abandoned-draft band that is `[]` because the read failed is
+  # indistinguishable from one that is `[]` because no draft is abandoned, and
+  # a durable `unblocked` would be written over every still-live
+  # `pr-<n>-abandoned-<sha>` block in the log. This is the one shape of the
+  # five whose gather minted no marker.
+  if [[ -n "$out" ]] && jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1 \
+     && [[ ! -s "$cycle_dir/abandoned-drafts-$safe.err" ]]; then
+    : > "$cycle_dir/abandoned-drafts-$safe.ok"
+  fi
   if [[ -n "$out" ]] && jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1; then
     printf '%s\n' "$out" > "$cycle_dir/abandoned-drafts-$safe.json"
     printf '%s' "$out"

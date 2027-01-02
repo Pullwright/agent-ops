@@ -1267,34 +1267,45 @@
     independently rediscover the same staleness requirement 35e's test
     already decided.
 
-    Scoped, however, to the repositories whose bands this cycle actually
-    read. Absence from the snapshot is evidence of supersession only where
-    the gather ran: under requirement 48 one repository per node per cycle is
-    read fresh and every other replays `expensive_gather_cache_load`'s
-    capture, and a repository with no valid cache to replay — never yet read
-    on this node, its cache file truncated, or its last persist having failed
-    — contributes empty PR bands, indistinguishable in the snapshot from a
-    repository whose every pull request has been resolved. So
-    `fresh_gather_slugs_json` (`lib/eligibility.sh`, taken beside
-    `live_pr_refs_json` from the same untouched gather) names the slugs
-    reporting `expensive_gather.fresh`, and only a blocked ref whose own repo
-    is among them is retired; an entry carrying no `expensive_gather` stamp
-    at all reads as fresh, the convention the stale-cache live re-check
-    (issue #2709) and `issues_by_repo_json` both already observe. A ref
-    belonging to any other repository is left standing until a cycle that
-    does read its repo, which requirement 48's own rotation guarantees
-    arrives. This is `lib/candidate-gather.sh`'s "unknown decides nothing"
-    rule, the direction `work_gone_clearances` already takes for a failed
-    `gh` read: requirement 35e's filter can afford to mistake a live ref for
-    a stale one, because that costs one cycle of Enabler eligibility and the
-    next cycle re-decides from nothing, whereas this retirement is durable —
-    a later gather re-mints the superseded *ref* into a band, never the
-    *block*, so a wrong clearance is paid for with a whole rediscovery
-    engagement on the very item the block existed to stop being selected.
+    Gated, however, per repository **and per shape**, on that gather having
+    actually succeeded this cycle. Absence from the snapshot is not by itself
+    evidence of anything: a band is `[]` indistinguishably when nothing is in
+    that state, when the `gh` read failed, when the source is not configured,
+    and when the repository was narrowed out by `--repo` or by requirement
+    48's own gather rotation. Requirement 35e's filter can afford not to tell
+    those apart, because mistaking a live ref for a stale one costs it one
+    cycle of Enabler eligibility and the next cycle re-decides from nothing;
+    this retirement cannot, because a later gather re-mints the superseded
+    *ref* into its band but never the *block*, so a wrong clearance is paid
+    for with a whole rediscovery engagement on the very item the block
+    existed to stop being selected, plus the loss of requirement 35a's clock
+    and any `void_refusal_streaks` run that item had accumulated.
+
+    So `pr_ref_gather_ok_json` (`lib/eligibility.sh`) reads each gather's own
+    `<cycle-dir>/<source>-<safe>.ok` marker — written only where that gather
+    produced a valid array *and* said nothing on stderr, which is what
+    distinguishes "empty because there is nothing" from "empty because it
+    could not look" — and a blocked ref is retired only where its own
+    repository and shape is among them: `conflict` and `superseded` both from
+    `merge-conflicts-<safe>.ok` (one marker licences the pair, since
+    `scripts/gather-merge-conflicts.sh` mints both, exactly as
+    `VOID_LIVENESS_MERGE_CONFLICT_RE` already pairs them), `dequeued` from
+    `dequeued-<safe>.ok`, `redhead` from `red-heads-<safe>.ok`, `abandoned`
+    from `abandoned-drafts-<safe>.ok`. **A repository and shape with no
+    marker decides nothing** — the same `ok: true` gate
+    `void_liveness_actioned` (`lib/void-liveness.sh`) applies to the void side
+    of these same five shapes, and the same "unknown is not gone" rule
+    requirement 34i's own clearances observe. A ref whose gather did not
+    report in is left standing until a cycle whose gather does.
+
+    `gather_abandoned_drafts` (`lib/candidate-select.sh`) mints
+    `abandoned-drafts-<safe>.ok` on the same terms its merge-conflicts
+    sibling does, which is what lets the `abandoned` shape be licensed at all
+    — it is the one shape of the five whose gather wrote no marker, and
+    #2853's own headline evidence is half `pr-<n>-abandoned-<sha>` refs.
 
     Skipped entirely under `--dry-run`, the same as every other durable event
-    a dry run must not leave behind; and only once `live_pr_refs_json` and
-    `fresh_gather_slugs_json` both derived successfully (a jq failure in
-    either leaves every block standing, never wrongly retiring the lot — the
-    same fail-open direction requirement 35e's own filter takes for the
-    identical failure).
+    a dry run must not leave behind; and only once `live_pr_refs_json` itself
+    derived successfully (a jq failure leaves every block standing, never
+    wrongly retiring the lot — the same fail-open direction requirement 35e's
+    own filter takes for the identical failure).

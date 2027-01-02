@@ -88,7 +88,7 @@ if [[ -z "$PR_REF_LIVENESS_RE" ]]; then
 fi
 
 # run_superseded_block <log-file> <blocked-json> <live-pr-refs-json> [dry-run]
-#                      [fresh-slugs-json]
+#                      [gather-ok-json]
 # Writes attempt-failed events for every item named in BLOCKED_JSON into
 # LOG_FILE (and a union_log starting identical to it — the shape a real
 # cycle's union_log already has by the time compute_band_eligibility runs),
@@ -97,17 +97,18 @@ fi
 # assertions below read `open_blocked_items` back off what the block itself
 # wrote.
 #
-# FRESH-SLUGS-JSON is `fresh_gather_slugs_json` — the repos whose bands this
-# cycle actually read (requirement 48). It defaults to every slug BLOCKED_JSON
-# names, the "every repo was gathered fresh" case, so each assertion below
-# that is about the liveness test itself is not silently also testing the
-# freshness gate; the gate has its own cases at the end.
+# GATHER-OK-JSON is `pr_ref_gather_ok_json` — the `<slug>|<shape>` pairs whose
+# own gather succeeded this cycle, which `lib/eligibility.sh` builds by reading
+# each gather's `$cycle_dir/<source>-<safe>.ok` marker. It defaults to every
+# pair BLOCKED_JSON names, the "every gather succeeded" case, so each
+# assertion below that is about the liveness test itself is not silently also
+# testing the gather gate; the gate has its own cases at the end.
 run_superseded_block() {
   local log="$1" blocked="$2" live="$3" dry="${4:-0}"
   # `${5-…}`, not `${5:-…}`: an explicitly empty argument is the
-  # never-derived-snapshot case the fail-open assertion below exercises, and
-  # must not be replaced by the default the way an omitted one is.
-  local fresh="${5-$(jq -c '[.[] | .repo // ""] | unique' <<<"$blocked")}"
+  # no-marker-at-all case the assertions below exercise, and must not be
+  # replaced by the default the way an omitted one is.
+  local gather_ok="${5-$(jq -c '[.[] | (.repo // "") + "|" + ((.item | split("-"))[-2] // "")] | unique' <<<"$blocked")}"
   local union="$tmp_dir/union-$$_$RANDOM.jsonl"
   : > "$log"
   # A fixed, long-past `ts` — never `log_event_append`'s own "now" — so the
@@ -128,7 +129,7 @@ run_superseded_block() {
   # shellcheck disable=SC2034  # read by the eval'd block below.
   log_file="$log" union_log="$union" DRY_RUN="$dry" \
     blocked_json="$blocked" live_pr_refs_json="$live" \
-    fresh_gather_slugs_json="$fresh"
+    pr_ref_gather_ok_json="$gather_ok"
   # shellcheck disable=SC2317,SC2329
   guard_warn() { :; }
   # shellcheck disable=SC2317,SC2329
@@ -197,6 +198,10 @@ assert_eq "an empty (never-derived) live set leaves every block standing" "5" \
 # A PR fully resolved — no longer conflicted, abandoned, dequeued or red at
 # all — supersedes its blocked ref exactly as a moved head does: absent from
 # the live set either way, genuinely `[]` rather than a failed derivation.
+# This case turns entirely on the gather markers (supplied by the helper's
+# default here): `[]` means "resolved" only because every gather reported in
+# and still returned nothing. Strip those markers and the identical input is
+# the rate-limited-read case asserted further down, where nothing may retire.
 resolved_after="$(run_superseded_block "$tmp_dir/log5.jsonl" "$blocked" '[]')"
 assert_eq "a resolved PR's now-stale refs are dropped too" "1" \
   "$(jq 'length' <<<"$resolved_after")"
@@ -208,40 +213,132 @@ dry_after="$(run_superseded_block "$tmp_dir/log6.jsonl" "$blocked" "$live" 1)"
 assert_eq "--dry-run leaves every block standing (no event is written)" "5" \
   "$(jq 'length' <<<"$dry_after")"
 
-# --- Requirement 48's freshness gate: "unknown decides nothing" ------------
-# Under requirement 48 exactly one repo per node per cycle is gathered fresh;
-# the rest replay `expensive_gather_cache_load`'s capture, and one with no
-# valid cache to replay contributes *empty* PR bands — identical, in
-# `live_pr_refs_json`, to a repo whose every PR really has been resolved.
-# Retiring on that would clear every SHA-scoped PR-ref block the repo holds
-# while each of its PRs is still conflicted at exactly the head SHA named, and
-# no later gather re-mints the block (it re-mints only the ref), so the cost
-# is a whole rediscovery engagement. The retirement is therefore scoped to the
-# slugs this cycle genuinely read.
+# --- "Unknown is not gone": the gather-succeeded precondition --------------
+# A PR band is `[]` indistinguishably when nothing is in that state, when the
+# `gh` read failed, when the source is not configured, and when the repo was
+# narrowed out by `--repo` or requirement 48's own gather rotation. Retiring
+# on the bare absence would, after one rate-limited read, durably unblock
+# every still-genuinely-conflicted ref in the log — and no later gather
+# re-mints the *block* (it re-mints only the ref), so the cost is a whole
+# rediscovery engagement on the very item the block existed to stop being
+# selected. So the retirement reads each gather's own
+# `$cycle_dir/<source>-<safe>.ok` marker, the same evidence
+# `void_liveness_actioned` gates the void side of these shapes on, under the
+# same rule: a repo+shape with no marker decides nothing.
 unread_after="$(run_superseded_block "$tmp_dir/log7.jsonl" "$blocked" '[]' 0 '[]')"
-assert_eq "a repo whose bands were not read this cycle retires nothing" "5" \
+assert_eq "no gather reported in: every block stands, none retires" "5" \
   "$(jq 'length' <<<"$unread_after")"
-assert_eq "  ... and writes no unblocked event at all" "0" \
+assert_eq "  ... and no unblocked event is written at all" "0" \
   "$(grep -c '"event":"unblocked"' "$tmp_dir/log7.jsonl" 2>/dev/null || true)"
 
-# The gate is per-repo, not all-or-nothing: a fresh repo's superseded refs
-# retire in the same pass that leaves an unread repo's standing.
+# The gate is per repo, not all-or-nothing — one repo's failed read must not
+# strand another's retirement, nor vice versa. (This is also the `--repo`
+# path: a repo narrowed out of `ordered_repos_json` mints no marker, so its
+# blocks are left undecided rather than retired.)
 mixed_blocked='[
-  {"repo": "o/fresh", "item": "pr-1-conflict-aaaaaaaaaaaa", "ts": "2026-11-01T00:00:00Z"},
-  {"repo": "o/cached", "item": "pr-2-conflict-bbbbbbbbbbbb", "ts": "2026-11-01T00:00:00Z"}
+  {"repo": "o/gathered", "item": "pr-1-conflict-aaaaaaaaaaaa", "ts": "2026-11-01T00:00:00Z"},
+  {"repo": "o/failed", "item": "pr-2-conflict-bbbbbbbbbbbb", "ts": "2026-11-01T00:00:00Z"}
 ]'
-mixed_after="$(run_superseded_block "$tmp_dir/log8.jsonl" "$mixed_blocked" '[]' 0 '["o/fresh"]')"
-assert_eq "the gathered repo's superseded ref still retires" "0" \
-  "$(jq '[.[] | select(.repo == "o/fresh")] | length' <<<"$mixed_after")"
-assert_eq "  ... while the un-gathered repo's ref is left standing" "1" \
-  "$(jq '[.[] | select(.repo == "o/cached")] | length' <<<"$mixed_after")"
+mixed_after="$(run_superseded_block "$tmp_dir/log8.jsonl" "$mixed_blocked" '[]' 0 \
+  '["o/gathered|conflict"]')"
+assert_eq "the repo whose gather succeeded still retires its superseded ref" "0" \
+  "$(jq '[.[] | select(.repo == "o/gathered")] | length' <<<"$mixed_after")"
+assert_eq "  ... while the repo whose read failed keeps its block" "1" \
+  "$(jq '[.[] | select(.repo == "o/failed")] | length' <<<"$mixed_after")"
 
-# Fail-open on the freshness snapshot itself, the same direction the live-set
-# derivation takes: a jq failure deriving it must retire nothing, never treat
-# every repo as gathered.
-unfresh_failed_after="$(run_superseded_block "$tmp_dir/log9.jsonl" "$blocked" "$live" 0 "")"
-assert_eq "an empty (never-derived) freshness snapshot leaves every block standing" "5" \
-  "$(jq 'length' <<<"$unfresh_failed_after")"
+# And per *shape*, not merely per repo: each of the five has its own gather,
+# and a `dequeued` read failing says nothing about the `conflict` one that
+# succeeded in the same repo on the same cycle.
+shape_blocked='[
+  {"repo": "o/r", "item": "pr-3-conflict-cccccccccccc", "ts": "2026-11-01T00:00:00Z"},
+  {"repo": "o/r", "item": "pr-3-dequeued-dddddddddddd", "ts": "2026-11-01T00:00:00Z"},
+  {"repo": "o/r", "item": "pr-3-abandoned-eeeeeeeeeeee", "ts": "2026-11-01T00:00:00Z"}
+]'
+shape_after="$(run_superseded_block "$tmp_dir/log9.jsonl" "$shape_blocked" '[]' 0 \
+  '["o/r|conflict", "o/r|abandoned"]')"
+assert_eq "the shapes whose gathers reported in retire" "0" \
+  "$(jq '[.[] | select((.item | test("conflict|abandoned")))] | length' <<<"$shape_after")"
+assert_eq "  ... and the one whose gather did not is left standing" "1" \
+  "$(jq '[.[] | select((.item | test("dequeued")))] | length' <<<"$shape_after")"
+
+# `conflict` and `superseded` are both minted by gather-merge-conflicts.sh, so
+# its single marker licenses the pair — the same pairing
+# `VOID_LIVENESS_MERGE_CONFLICT_RE` already makes on the void side.
+pair_blocked='[
+  {"repo": "o/r", "item": "pr-4-conflict-ffffffffffff", "ts": "2026-11-01T00:00:00Z"},
+  {"repo": "o/r", "item": "pr-4-superseded-999999999999", "ts": "2026-11-01T00:00:00Z"}
+]'
+pair_after="$(run_superseded_block "$tmp_dir/log10.jsonl" "$pair_blocked" '[]' 0 \
+  '["o/r|conflict", "o/r|superseded"]')"
+assert_eq "one merge-conflicts marker retires both of its shapes" "0" \
+  "$(jq 'length' <<<"$pair_after")"
+
+# --- The marker the gate needs: gather_abandoned_drafts mints one too -------
+# `abandoned-drafts` is the one shape of the five whose gather minted no
+# `.ok` marker, and #2853's own headline evidence (PR #2437) is half
+# abandoned-draft refs — so without this the gate above could never license
+# that shape. Lifted and driven with stubs the same way
+# test/merge-conflicts.test.sh exercises `gather_merge_conflicts`' own
+# fallback, since the marker's whole contract is about what the real script
+# leaves on stderr.
+lift_bash_fn() {
+  awk -v name="$2" '
+    $0 == name "() {" { on = 1 }
+    on               { print }
+    on && /^\}$/      { exit }
+  ' "$1"
+}
+ad_fn="$(lift_bash_fn "$SCRIPT_DIR/lib/candidate-select.sh" gather_abandoned_drafts)"
+if [[ -z "$ad_fn" ]]; then
+  echo "FAIL - could not lift gather_abandoned_drafts from lib/candidate-select.sh"
+  failures=$(( failures + 1 ))
+else
+  # A clean read: valid array, nothing on stderr.
+  ad_tmp="$tmp_dir/ad-ok"
+  mkdir -p "$ad_tmp/scripts" "$ad_tmp/cycle"
+  cat > "$ad_tmp/scripts/gather-abandoned-drafts.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s' '[{"ref": "pr-80-abandoned-aaaaaaaaaaaa", "number": 80}]'
+STUB
+  chmod +x "$ad_tmp/scripts/gather-abandoned-drafts.sh"
+  bash -c "
+    $ad_fn
+    SCRIPT_DIR='$ad_tmp'
+    cycle_dir='$ad_tmp/cycle'
+    pr_label=autonomous-agent
+    branch_prefix=agent/
+    abandoned_draft_after_hours=6
+    gather_abandoned_drafts o/r
+  " >/dev/null
+  assert_eq "a clean abandoned-drafts read mints its .ok marker" "yes" \
+    "$([[ -f "$ad_tmp/cycle/abandoned-drafts-o_r.ok" ]] && echo yes || echo no)"
+
+  # A read that could not look: the script still exits 0 and still prints an
+  # array (its own can't-look contract), so stderr is the only signal — and it
+  # must withhold the marker, or the gate above licenses a retirement over a
+  # band that is empty because `gh` failed.
+  ad_tmp2="$tmp_dir/ad-err"
+  mkdir -p "$ad_tmp2/scripts" "$ad_tmp2/cycle"
+  cat > "$ad_tmp2/scripts/gather-abandoned-drafts.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "gh: API rate limit exceeded" >&2
+printf '%s' '[]'
+exit 0
+STUB
+  chmod +x "$ad_tmp2/scripts/gather-abandoned-drafts.sh"
+  ad_out2="$(bash -c "
+    $ad_fn
+    SCRIPT_DIR='$ad_tmp2'
+    cycle_dir='$ad_tmp2/cycle'
+    pr_label=autonomous-agent
+    branch_prefix=agent/
+    abandoned_draft_after_hours=6
+    gather_abandoned_drafts o/r
+  ")"
+  assert_eq "  ... while a read that wrote to stderr mints none" "no" \
+    "$([[ -f "$ad_tmp2/cycle/abandoned-drafts-o_r.ok" ]] && echo yes || echo no)"
+  assert_eq "  ... and still returns the empty array to the caller as before" "[]" "$ad_out2"
+fi
 
 if (( failures > 0 )); then
   printf '%d assertion(s) failed\n' "$failures"
