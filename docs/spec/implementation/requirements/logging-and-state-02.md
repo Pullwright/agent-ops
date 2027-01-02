@@ -1315,7 +1315,14 @@
     #2853's own headline evidence is half `pr-<n>-abandoned-<sha>` refs.
 
     Skipped entirely under `--dry-run`, the same as every other durable event
-    a dry run must not leave behind; and only once `live_pr_refs_json` itself
-    derived successfully (a jq failure leaves every block standing, never
-    wrongly retiring the lot — the same fail-open direction requirement 35e's
-    own filter takes for the identical failure).
+    a dry run must not leave behind. The fail-open direction requirement 35e's
+    own filter takes for an identical read failure — deciding nothing rather
+    than wrongly retiring — does not yet hold here the same way: this
+    retirement licenses a repo+shape off `pr_ref_gather_ok_json`'s marker
+    alone, so a `.ok` minted without a readable sibling
+    `<cycle-dir>/<source>-<safe>.json` would still license the shape while
+    `live_pr_refs_raw_json` silently kept its prior value for it, rather than
+    the retirement itself checking that the read succeeded. Not reachable
+    today, because every writer of `.ok` validates that same array before
+    minting the marker — tracked as a latent gap at issue #3322, not a live
+    one.
