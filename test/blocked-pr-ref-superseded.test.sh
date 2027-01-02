@@ -88,6 +88,7 @@ if [[ -z "$PR_REF_LIVENESS_RE" ]]; then
 fi
 
 # run_superseded_block <log-file> <blocked-json> <live-pr-refs-json> [dry-run]
+#                      [fresh-slugs-json]
 # Writes attempt-failed events for every item named in BLOCKED_JSON into
 # LOG_FILE (and a union_log starting identical to it — the shape a real
 # cycle's union_log already has by the time compute_band_eligibility runs),
@@ -95,8 +96,18 @@ fi
 # genuinely appending, not a test double that only records call text) so the
 # assertions below read `open_blocked_items` back off what the block itself
 # wrote.
+#
+# FRESH-SLUGS-JSON is `fresh_gather_slugs_json` — the repos whose bands this
+# cycle actually read (requirement 48). It defaults to every slug BLOCKED_JSON
+# names, the "every repo was gathered fresh" case, so each assertion below
+# that is about the liveness test itself is not silently also testing the
+# freshness gate; the gate has its own cases at the end.
 run_superseded_block() {
   local log="$1" blocked="$2" live="$3" dry="${4:-0}"
+  # `${5-…}`, not `${5:-…}`: an explicitly empty argument is the
+  # never-derived-snapshot case the fail-open assertion below exercises, and
+  # must not be replaced by the default the way an omitted one is.
+  local fresh="${5-$(jq -c '[.[] | .repo // ""] | unique' <<<"$blocked")}"
   local union="$tmp_dir/union-$$_$RANDOM.jsonl"
   : > "$log"
   # A fixed, long-past `ts` — never `log_event_append`'s own "now" — so the
@@ -116,7 +127,8 @@ run_superseded_block() {
 
   # shellcheck disable=SC2034  # read by the eval'd block below.
   log_file="$log" union_log="$union" DRY_RUN="$dry" \
-    blocked_json="$blocked" live_pr_refs_json="$live"
+    blocked_json="$blocked" live_pr_refs_json="$live" \
+    fresh_gather_slugs_json="$fresh"
   # shellcheck disable=SC2317,SC2329
   guard_warn() { :; }
   # shellcheck disable=SC2317,SC2329
@@ -195,6 +207,41 @@ assert_eq "  ... leaving only the unrelated tech-debt item" "TD999" \
 dry_after="$(run_superseded_block "$tmp_dir/log6.jsonl" "$blocked" "$live" 1)"
 assert_eq "--dry-run leaves every block standing (no event is written)" "5" \
   "$(jq 'length' <<<"$dry_after")"
+
+# --- Requirement 48's freshness gate: "unknown decides nothing" ------------
+# Under requirement 48 exactly one repo per node per cycle is gathered fresh;
+# the rest replay `expensive_gather_cache_load`'s capture, and one with no
+# valid cache to replay contributes *empty* PR bands — identical, in
+# `live_pr_refs_json`, to a repo whose every PR really has been resolved.
+# Retiring on that would clear every SHA-scoped PR-ref block the repo holds
+# while each of its PRs is still conflicted at exactly the head SHA named, and
+# no later gather re-mints the block (it re-mints only the ref), so the cost
+# is a whole rediscovery engagement. The retirement is therefore scoped to the
+# slugs this cycle genuinely read.
+unread_after="$(run_superseded_block "$tmp_dir/log7.jsonl" "$blocked" '[]' 0 '[]')"
+assert_eq "a repo whose bands were not read this cycle retires nothing" "5" \
+  "$(jq 'length' <<<"$unread_after")"
+assert_eq "  ... and writes no unblocked event at all" "0" \
+  "$(grep -c '"event":"unblocked"' "$tmp_dir/log7.jsonl" 2>/dev/null || true)"
+
+# The gate is per-repo, not all-or-nothing: a fresh repo's superseded refs
+# retire in the same pass that leaves an unread repo's standing.
+mixed_blocked='[
+  {"repo": "o/fresh", "item": "pr-1-conflict-aaaaaaaaaaaa", "ts": "2026-11-01T00:00:00Z"},
+  {"repo": "o/cached", "item": "pr-2-conflict-bbbbbbbbbbbb", "ts": "2026-11-01T00:00:00Z"}
+]'
+mixed_after="$(run_superseded_block "$tmp_dir/log8.jsonl" "$mixed_blocked" '[]' 0 '["o/fresh"]')"
+assert_eq "the gathered repo's superseded ref still retires" "0" \
+  "$(jq '[.[] | select(.repo == "o/fresh")] | length' <<<"$mixed_after")"
+assert_eq "  ... while the un-gathered repo's ref is left standing" "1" \
+  "$(jq '[.[] | select(.repo == "o/cached")] | length' <<<"$mixed_after")"
+
+# Fail-open on the freshness snapshot itself, the same direction the live-set
+# derivation takes: a jq failure deriving it must retire nothing, never treat
+# every repo as gathered.
+unfresh_failed_after="$(run_superseded_block "$tmp_dir/log9.jsonl" "$blocked" "$live" 0 "")"
+assert_eq "an empty (never-derived) freshness snapshot leaves every block standing" "5" \
+  "$(jq 'length' <<<"$unfresh_failed_after")"
 
 if (( failures > 0 )); then
   printf '%d assertion(s) failed\n' "$failures"

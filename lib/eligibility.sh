@@ -36,7 +36,8 @@
 # `decisions_json`, `enabler_eligible_json`, `enabler_allowed`,
 # `refiner_prefetch_source_json`, `refiner_repos_json`,
 # `refiner_candidates_json`, `refiner_allowed`, `open_issues_json`,
-# `live_pr_refs_json`, `live_td_refs_json`, `stale_enabler_refs_json`/`_n`,
+# `live_pr_refs_json`, `live_td_refs_json`, `fresh_gather_slugs_json`,
+# `stale_enabler_refs_json`/`_n`,
 # `blocked_pr_ref_superseded_json`/`_n`, `still_blocked_by_json`,
 # `open_blocked_by_json`/`_n` — plus, for
 # `refresh_after_decision_veto_sweep` alone, a read of
@@ -155,6 +156,36 @@ compute_band_eligibility() {
 # blocked ref that is still at its live head SHA reach the Enabler at all.
 live_pr_refs_json="$(jq -c \
   '[.[] | .slug as $s | ((.merge_conflicts // []) + (.dequeued // []) + (.red_heads // []) + (.abandoned_drafts // []))[] | ($s + "#" + .ref)]' \
+  <<<"$ordered_repos_json" 2>/dev/null || true)"
+
+# --- Which repos the snapshot above can actually speak for (issue #2853) ---
+# `live_pr_refs_json` answers "is this ref in one of the four PR bands", and
+# absence is only evidence of supersession where the bands were *read*. Under
+# requirement 48 exactly one repository per node per cycle is gathered fresh;
+# every other replays `expensive_gather_cache_load`'s own capture, and a repo
+# with no valid cache to replay — never yet read on this node, its cache file
+# truncated, or its last persist having failed (`lib/candidate-gather.sh`
+# logs that warning naming this very consequence) — contributes *empty* bands,
+# indistinguishable in the snapshot from a repo whose every PR has been
+# resolved.
+#
+# Requirement 35e's own filter can afford not to care: mistaking a live ref
+# for a stale one costs it one cycle of Enabler eligibility, and the next
+# cycle re-decides from nothing. Requirement 34r's retirement below cannot —
+# it writes a durable `unblocked`, and a gather re-minting the *ref* next
+# cycle does not re-mint the *block*, so a wrong clearance is paid for with a
+# whole rediscovery engagement on an item the block existed to stop being
+# selected. So the retirement is scoped to the slugs this cycle genuinely
+# read, on `lib/candidate-gather.sh`'s own "unknown decides nothing" rule —
+# the same direction `work_gone_clearances` takes for a failed `gh` read, and
+# the same `expensive_gather.fresh` stamp the stale-cache live re-check
+# (issue #2709) further down already gates on.
+#
+# An entry carrying no `expensive_gather` stamp at all reads as fresh, the
+# convention that gate and `issues_by_repo_json` (lib/candidate-gather.sh)
+# both already observe.
+fresh_gather_slugs_json="$(jq -c \
+  '[.[] | select(if .expensive_gather.fresh == null then true else .expensive_gather.fresh end) | .slug]' \
   <<<"$ordered_repos_json" 2>/dev/null || true)"
 
 # Same snapshot, for the one other ref shape a blocked marker can be keyed to
@@ -520,11 +551,15 @@ fi
 # raw, unthresholded open-blocked set requirement 34 defines) rather than off
 # `enabler_eligible_json`, so a ref superseded a moment after it was recorded
 # retires just as readily as one the Enabler had already queued to re-examine.
-# Retiring a block that is wrongly judged superseded is the safe direction
-# (`lib/work-gone.sh`'s own "over-clearing" rule): the underlying PR simply
-# re-mints the identical ref at the same head SHA next cycle if it is in fact
-# still in that state, costing one rediscovered block, never a silent loss of
-# one that still matters.
+# Retiring a block wrongly is *not* cheap the way requirement 35e's own
+# misjudgement is, which is why the liveness test is gated on
+# `fresh_gather_slugs_json` below rather than taken at face value: the next
+# fresh gather re-mints a still-current ref into its band, but nothing
+# re-mints the *block*, which only reappears once another engagement has
+# failed again. So a wrong clearance is paid for with a full rediscovery
+# engagement on the very item the block existed to stop being selected, plus
+# the loss of requirement 35a's clock and any `void_refusal_streaks` run the
+# item had accumulated — not with "one rediscovered block".
 #
 # The `unblocked` event is logged (never `item-void` — see `lib/work-gone.sh`'s
 # header for why a reversible clearance is not a void) and, like every other
@@ -542,12 +577,26 @@ fi
 # #2853 reports is refs that never leave the blocked set at all.
 # Skipped on --dry-run, the same as every other durable log write a dry run
 # must not leave behind.
+#
+# Scoped to `fresh_gather_slugs_json` — the repos whose bands this cycle
+# actually read, see that snapshot's own derivation above: absence from
+# `live_pr_refs_json` is evidence of supersession only for a repo that was
+# gathered, and is nothing at all for one replaying an absent expensive-gather
+# cache, whose four PR bands are empty whatever state its pull requests are
+# really in. A blocked ref belonging to any other repo is simply left standing
+# for a cycle in which its own repo is read, which requirement 48's rotation
+# guarantees arrives (`expensive_gather_pick_repo`'s epoch-0 default reaches
+# every never-cached repo before any cached one) — the retirement is a
+# durability fix, never a promptness one, so deferring it by a cycle costs
+# nothing that #2853 was about.
 if ! (( DRY_RUN )); then
   blocked_pr_ref_superseded_json='[]'
-  [[ -z "$live_pr_refs_json" ]] || { blocked_pr_ref_superseded_json="$(jq -c \
-    --argjson live_pr "$live_pr_refs_json" --arg pr_re "$PR_REF_LIVENESS_RE" '
+  [[ -z "$live_pr_refs_json" || -z "$fresh_gather_slugs_json" ]] || { blocked_pr_ref_superseded_json="$(jq -c \
+    --argjson live_pr "$live_pr_refs_json" --argjson fresh "$fresh_gather_slugs_json" \
+    --arg pr_re "$PR_REF_LIVENESS_RE" '
     [ .[] | (.repo // "") as $repo | (.item // "") as $item
-          | select(($item | test($pr_re))
+          | select(($fresh | index($repo)) != null
+                   and ($item | test($pr_re))
                    and (($live_pr | index($repo + "#" + $item)) == null))
           | {repo: $repo, item: $item} ]
     ' <<<"$blocked_json" 2>&1)" \

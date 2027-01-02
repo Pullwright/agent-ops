@@ -1267,13 +1267,34 @@
     independently rediscover the same staleness requirement 35e's test
     already decided.
 
+    Scoped, however, to the repositories whose bands this cycle actually
+    read. Absence from the snapshot is evidence of supersession only where
+    the gather ran: under requirement 48 one repository per node per cycle is
+    read fresh and every other replays `expensive_gather_cache_load`'s
+    capture, and a repository with no valid cache to replay — never yet read
+    on this node, its cache file truncated, or its last persist having failed
+    — contributes empty PR bands, indistinguishable in the snapshot from a
+    repository whose every pull request has been resolved. So
+    `fresh_gather_slugs_json` (`lib/eligibility.sh`, taken beside
+    `live_pr_refs_json` from the same untouched gather) names the slugs
+    reporting `expensive_gather.fresh`, and only a blocked ref whose own repo
+    is among them is retired; an entry carrying no `expensive_gather` stamp
+    at all reads as fresh, the convention the stale-cache live re-check
+    (issue #2709) and `issues_by_repo_json` both already observe. A ref
+    belonging to any other repository is left standing until a cycle that
+    does read its repo, which requirement 48's own rotation guarantees
+    arrives. This is `lib/candidate-gather.sh`'s "unknown decides nothing"
+    rule, the direction `work_gone_clearances` already takes for a failed
+    `gh` read: requirement 35e's filter can afford to mistake a live ref for
+    a stale one, because that costs one cycle of Enabler eligibility and the
+    next cycle re-decides from nothing, whereas this retirement is durable —
+    a later gather re-mints the superseded *ref* into a band, never the
+    *block*, so a wrong clearance is paid for with a whole rediscovery
+    engagement on the very item the block existed to stop being selected.
+
     Skipped entirely under `--dry-run`, the same as every other durable event
-    a dry run must not leave behind; and only once `live_pr_refs_json` itself
-    derived successfully (a jq failure leaves every block standing, never
-    wrongly retiring the lot — the same fail-open direction requirement 35e's
-    own filter takes for the identical failure). Retiring a block that later
-    turns out to be wrong is the safe direction, not a defect to guard
-    against further: the underlying pull request simply re-mints the
-    identical ref at the same head SHA next cycle if it is genuinely still in
-    that state, costing one rediscovered block rather than a block nothing
-    can ever clear.
+    a dry run must not leave behind; and only once `live_pr_refs_json` and
+    `fresh_gather_slugs_json` both derived successfully (a jq failure in
+    either leaves every block standing, never wrongly retiring the lot — the
+    same fail-open direction requirement 35e's own filter takes for the
+    identical failure).
