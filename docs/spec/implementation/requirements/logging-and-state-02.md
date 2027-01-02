@@ -1,6 +1,6 @@
 ## Requirements
 
-### Logging and state — requirements, continued (part 2 of 2; 34i–34q: A block whose work is gone is cleared without asking anyone…)
+### Logging and state — requirements, continued (part 2 of 2; 34i–34r: A block whose work is gone is cleared without asking anyone…)
 
 34i. <a id="impl-34i"></a>**A block whose work is gone is cleared without asking anyone.** The
     common way a block ends is not that the impediment lifts — it is that
@@ -1234,3 +1234,95 @@
     ordinary "the pipeline's Enabler will re-examine it" wording every other
     block gets, since that wording would otherwise read as a promise this
     shape never keeps.
+34r. <a id="impl-34r"></a>**A blocked SHA-scoped merge-conflict/superseded/dequeued/red-head/
+    abandoned-draft ref absent from this cycle's own gather is unblocked
+    outright, not merely excluded from this cycle's Enabler eligibility
+    (issue #2853).** Requirement 35e's own filter only narrows
+    `enabler_eligible_items`'s output for the cycle it runs in, and only once
+    an entry is old enough to have reached eligibility at all — the
+    underlying `attempt-failed` block itself is never cleared, so a ref this
+    shape names that is superseded (a fresh push, a requeue, outright
+    resolution) before it ever reaches eligibility sits in `open_blocked_items`
+    — the Co-Ordinator's own skip list, and the dashboard's Blocked table —
+    until some later cycle's recheck happens to catch up with it, which for a
+    PR kept being rebased or re-pushed may never come: a single pull request
+    (#2437) accumulated seven such refs this way, each counted separately
+    toward the fit ladder's own narrowing (requirement 3b's sibling pressure,
+    tracked at issue #2577) on every cycle, with no path back out of the
+    blocked set.
+
+    `compute_enabler_eligible_set` (`lib/eligibility.sh`) tests this
+    durably against `live_pr_refs_raw_json`, a snapshot built from each
+    gather's own raw, pre-claim-exclusion output file
+    (`<cycle-dir>/<source>-<safe>.json`, the same file each gather's own
+    `.ok` marker sits beside) — deliberately *not* the
+    `live_pr_refs_json` snapshot requirement 35e's own filter reads, which is
+    read off `ordered_repos_json`'s bands after `exclude_claimed_prs`
+    (`lib/candidate-gather.sh`) has already dropped any PR another node
+    holds the PR-keyed claim on. Requirement 35e's filter can afford that:
+    mistaking a claimed-but-live ref for a stale one only costs it one
+    cycle of Enabler eligibility. This retirement cannot, because it writes
+    a durable `unblocked` — reading the post-exclusion snapshot here would
+    retire a block on a ref that is neither superseded nor stale, merely
+    claimed elsewhere this cycle, every cycle a peer node holds that claim.
+    Every entry of `blocked_json` — the raw, unthresholded open-blocked set
+    requirement 34 defines, not `enabler_eligible_json` — whose `item`
+    matches `pr-<n>-conflict-<sha>`, `pr-<n>-superseded-<sha>`, `pr-<n>-dequeued-<sha>`,
+    `pr-<n>-redhead-<sha>` or `pr-<n>-abandoned-<sha>` and is absent from that
+    snapshot is cleared with a genuine `unblocked` event, `by: "superseded"`,
+    rather than merely dropped from one cycle's candidate list. Clearing the
+    block outright, rather than only the Enabler's view of it, reaches every
+    reader of `open_blocked_items` at once — the Co-Ordinator's skip list,
+    the Blocked table, a later eligibility pass — instead of leaving each to
+    independently rediscover the same staleness requirement 35e's test
+    already decided.
+
+    Gated, however, per repository **and per shape**, on that gather having
+    actually succeeded this cycle. Absence from the snapshot is not by itself
+    evidence of anything: a band is `[]` indistinguishably when nothing is in
+    that state, when the `gh` read failed, when the source is not configured,
+    and when the repository was narrowed out by `--repo` or by requirement
+    48's own gather rotation. Requirement 35e's filter can afford not to tell
+    those apart, because mistaking a live ref for a stale one costs it one
+    cycle of Enabler eligibility and the next cycle re-decides from nothing;
+    this retirement cannot, because a later gather re-mints the superseded
+    *ref* into its band but never the *block*, so a wrong clearance is paid
+    for with a whole rediscovery engagement on the very item the block
+    existed to stop being selected, plus the loss of requirement 35a's clock
+    and any `void_refusal_streaks` run that item had accumulated.
+
+    So `pr_ref_gather_ok_json` (`lib/eligibility.sh`) reads each gather's own
+    `<cycle-dir>/<source>-<safe>.ok` marker — written only where that gather
+    produced a valid array *and* said nothing on stderr, which is what
+    distinguishes "empty because there is nothing" from "empty because it
+    could not look" — and a blocked ref is retired only where its own
+    repository and shape is among them: `conflict` and `superseded` both from
+    `merge-conflicts-<safe>.ok` (one marker licences the pair, since
+    `scripts/gather-merge-conflicts.sh` mints both, exactly as
+    `VOID_LIVENESS_MERGE_CONFLICT_RE` already pairs them), `dequeued` from
+    `dequeued-<safe>.ok`, `redhead` from `red-heads-<safe>.ok`, `abandoned`
+    from `abandoned-drafts-<safe>.ok`. **A repository and shape with no
+    marker decides nothing** — the same `ok: true` gate
+    `void_liveness_actioned` (`lib/void-liveness.sh`) applies to the void side
+    of these same five shapes, and the same "unknown is not gone" rule
+    requirement 34i's own clearances observe. A ref whose gather did not
+    report in is left standing until a cycle whose gather does.
+
+    `gather_abandoned_drafts` (`lib/candidate-select.sh`) mints
+    `abandoned-drafts-<safe>.ok` on the same terms its merge-conflicts
+    sibling does, which is what lets the `abandoned` shape be licensed at all
+    — it is the one shape of the five whose gather wrote no marker, and
+    #2853's own headline evidence is half `pr-<n>-abandoned-<sha>` refs.
+
+    Skipped entirely under `--dry-run`, the same as every other durable event
+    a dry run must not leave behind. The fail-open direction requirement 35e's
+    own filter takes for an identical read failure — deciding nothing rather
+    than wrongly retiring — does not yet hold here the same way: this
+    retirement licenses a repo+shape off `pr_ref_gather_ok_json`'s marker
+    alone, so a `.ok` minted without a readable sibling
+    `<cycle-dir>/<source>-<safe>.json` would still license the shape while
+    `live_pr_refs_raw_json` silently kept its prior value for it, rather than
+    the retirement itself checking that the read succeeded. Not reachable
+    today, because every writer of `.ok` validates that same array before
+    minting the marker — tracked as a latent gap at issue #3322, not a live
+    one.

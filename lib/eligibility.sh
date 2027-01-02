@@ -37,7 +37,9 @@
 # `refiner_prefetch_source_json`, `refiner_repos_json`,
 # `refiner_candidates_json`, `refiner_allowed`, `open_issues_json`,
 # `live_pr_refs_json`, `live_td_refs_json`, `stale_enabler_refs_json`/`_n`,
-# `still_blocked_by_json`, `open_blocked_by_json`/`_n` — plus, for
+# `pr_ref_gather_ok_json`, `live_pr_refs_raw_json`,
+# `blocked_pr_ref_superseded_json`/`_n`, `still_blocked_by_json`,
+# `open_blocked_by_json`/`_n` — plus, for
 # `refresh_after_decision_veto_sweep` alone, a read of
 # `decision_veto_blocks_recorded` (`lib/decision-veto.sh`'s own global) —
 # so each call is
@@ -46,6 +48,21 @@
 # original top-level indentation for the same reason `lib/candidate-gather.sh`
 # does: these were never functions, and reformatting them would bury the move
 # in whitespace.
+
+# The SHA-scoped merge-conflicts/superseded/dequeued/red-heads/abandoned-
+# drafts ref shape, shared by `stale_enabler_refs_json` and
+# `blocked_pr_ref_superseded_json` (both inside `compute_enabler_eligible_set`
+# below, the latter added by issue #2853): a ref this shape names is stale
+# once it is absent from this cycle's own fresh gather for that band.
+# Defined at file scope, like `lib/void-liveness.sh`'s own
+# `VOID_LIVENESS_MERGE_CONFLICT_RE` and siblings, rather than inside either
+# call site: `test/pr-claim-exclusion.test.sh` lifts `stale_enabler_refs_json`'s
+# own block out of `compute_enabler_eligible_set` and evals it standalone,
+# never calling the function itself (which needs inputs that test has no
+# reason to assemble) — a function-body assignment would simply not exist yet
+# by the time that lifted text runs, whereas sourcing this file alone is
+# enough for a file-scope one.
+PR_REF_LIVENESS_RE='^pr-[0-9]+-(conflict|superseded|dequeued|redhead|abandoned)-[0-9a-f]+$'
 
 # apply_blocked_void_band_exclusions — the second pass of requirements 3t/3u
 # (issues #310, #320): drop any entry `blocked_json`/`void_json`/
@@ -461,10 +478,11 @@ enabler_eligible_json="$(enabler_eligible_items "$union_log" \
 # and `test` on either simply never matches either pattern below.
 stale_enabler_refs_json='[]'
 [[ -z "$live_pr_refs_json" || -z "$live_td_refs_json" ]] || { stale_enabler_refs_json="$(jq -c \
-  --argjson live_pr "$live_pr_refs_json" --argjson live_td "$live_td_refs_json" '
+  --argjson live_pr "$live_pr_refs_json" --argjson live_td "$live_td_refs_json" \
+  --arg pr_re "$PR_REF_LIVENESS_RE" '
   [ .[] | (.repo // "") as $repo | (.item // "") as $item
         | select(
-            (($item | test("^pr-[0-9]+-(conflict|superseded|dequeued|redhead|abandoned)-[0-9a-f]+$"))
+            (($item | test($pr_re))
              and (($live_pr | index($repo + "#" + $item)) == null))
             or
             (($item | test("^TD-[A-Za-z0-9]+-[0-9]+$"))
@@ -484,6 +502,163 @@ if [[ "$stale_enabler_refs_n" != "0" ]]; then
     | [ .[] | (.repo // "") as $repo | (.item // "") as $item
             | select(($staleset | index($repo + "#" + $item)) == null) ]
     ' <<<"$enabler_eligible_json" 2>/dev/null || printf '%s' "$enabler_eligible_json")" # TD-PPagop-26081407: passes test 2 -- falls back to the unchanged prior aggregate, not a fabricated empty
+fi
+
+# --- Which repo+shape pairs this cycle's gathers can actually speak for, ---
+# --- and what they actually saw (issue #2853; corrected by its own review ---
+# --- round, PR #3312) -------------------------------------------------------
+# `live_pr_refs_json` (used by requirement 35e's filter above) is a flat read
+# of `ordered_repos_json`'s four PR bands, which by the time this function
+# runs have already been through `exclude_claimed_prs` (lib/candidate-
+# gather.sh) — a ref another node holds the PR-keyed claim on is absent from
+# those bands even though the gather itself saw it alive. Requirement 35e's
+# filter can afford that: mistaking a claimed-but-live ref for a stale one
+# costs it one cycle of Enabler eligibility, and the next cycle re-decides
+# from nothing. The retirement below writes a durable `unblocked`, so reading
+# the same post-exclusion snapshot there would durably clear a block on a ref
+# that is neither superseded nor stale, merely claimed — exactly what PR
+# #2437 (this issue's own evidence) would hit on every cycle a peer node held
+# its claim. So the retirement reads a second, separate snapshot,
+# `live_pr_refs_raw_json`, built below from each gather's own pre-exclusion
+# output file — never from `ordered_repos_json` — so a claim taken elsewhere
+# cannot be mistaken for the PR going away.
+#
+# Both snapshots key off the same per-gather `$cycle_dir/<source>-<safe>.ok`
+# marker, the same evidence `void_liveness_actioned` (lib/void-liveness.sh)
+# gates the void side of these same shapes on, and under the same rule: a
+# repo+shape with no marker **decides nothing**. Each marker is written only
+# where that gather produced a valid array *and* said nothing on stderr,
+# which is what distinguishes "empty because there is nothing" from "empty
+# because it could not look" — and each marker's sibling `$cycle_dir/<source>-
+# <safe>.json` file (written by the same `gather_*` function in lib/
+# candidate-select.sh, before `exclude_claimed_prs` ever runs) is exactly the
+# raw array `live_pr_refs_raw_json` reads its refs from.
+#
+# Read independently here rather than by reusing `void_liveness_gather_json`'s
+# own `{ok, ids}` map, which is the right shape but is built inside
+# `if (( void_retire_after_days > 0 ))` (lib/candidate-gather.sh) — an
+# installation that has switched void retirement off, as this one has
+# (agent-cycle.sh defaults it to `0`), never populates it, and a retirement
+# gating on it would silently never fire. Hoisting that build out of its guard
+# would also disturb `test/void-retire-wiring.test.sh`'s own lifted snippet of
+# it; this map reads the identical marker files, so the two stay one source of
+# truth in substance.
+#
+# `conflict` and `superseded` are both minted by
+# scripts/gather-merge-conflicts.sh, so its one marker (and its one raw
+# `merge-conflicts-<safe>.json`) licenses the pair — exactly as
+# `VOID_LIVENESS_MERGE_CONFLICT_RE` already pairs them.
+pr_ref_gather_ok_json='[]'
+live_pr_refs_raw_json='[]'
+while IFS= read -r prg_slug; do
+  [[ -n "$prg_slug" ]] || continue
+  prg_safe="${prg_slug//\//_}"
+  prg_pairs=()
+  for prg_entry in "merge-conflicts:conflict,superseded" "dequeued:dequeued" \
+                   "red-heads:redhead" "abandoned-drafts:abandoned"; do
+    prg_source="${prg_entry%%:*}"
+    [[ -f "$cycle_dir/$prg_source-$prg_safe.ok" ]] || continue
+    IFS=',' read -r -a prg_shapes <<<"${prg_entry#*:}"
+    for prg_shape in "${prg_shapes[@]}"; do
+      prg_pairs+=("$prg_slug|$prg_shape")
+    done
+    [[ -f "$cycle_dir/$prg_source-$prg_safe.json" ]] || continue
+    live_pr_refs_raw_json="$(jq -c --arg s "$prg_slug" --argjson acc "$live_pr_refs_raw_json" \
+      '$acc + [.[] | $s + "#" + .ref]' "$cycle_dir/$prg_source-$prg_safe.json" 2>/dev/null \
+      || printf '%s' "$live_pr_refs_raw_json")"
+  done
+  (( ${#prg_pairs[@]} )) || continue
+  pr_ref_gather_ok_json="$(printf '%s\n' "${prg_pairs[@]}" \
+    | jq -Rc --argjson acc "$pr_ref_gather_ok_json" -s '$acc + (split("\n") | map(select(length > 0)))' \
+      2>/dev/null || printf '%s' "$pr_ref_gather_ok_json")"
+done < <(jq -r '.[].slug' <<<"$ordered_repos_json" 2>/dev/null || true)
+
+# --- Superseded SHA-scoped PR-ref blocks retire outright (issue #2853) ---
+# The filter above only ever narrows *this cycle's* Enabler-eligible set, and
+# only for a ref old enough to have reached eligibility at all
+# (`enabler_eligible_items`'s own threshold/recheck gate) — a block that is
+# superseded the moment it is minted stays sitting in `open_blocked_items`
+# (the Co-Ordinator's skip list, the dashboard's Blocked table) until some
+# later cycle happens to re-check it, which for a merge-conflict/abandoned-
+# draft/dequeued/red-head/supersession block that keeps getting re-pushed may
+# never come: PR #2437 alone had accumulated 7+ such refs with no path back
+# out of the blocked set.
+#
+# This is the durable half that filter has no mechanism for: every blocked
+# item of the same five SHA-scoped shapes, tested the same liveness way as
+# requirement 35e's filter but against `live_pr_refs_raw_json` rather than
+# `live_pr_refs_json` (see the comment above `pr_ref_gather_ok_json`'s own
+# loop for why those two snapshots must differ here), and read off
+# `blocked_json` (the raw, unthresholded open-blocked set requirement 34
+# defines) rather than off `enabler_eligible_json`, so a ref superseded a
+# moment after it was recorded retires just as readily as one the Enabler had
+# already queued to re-examine. Retiring a block wrongly is *not* cheap the
+# way requirement 35e's own misjudgement is, which is why the liveness test
+# is gated on `pr_ref_gather_ok_json` above rather than taken at face value:
+# the next fresh gather re-mints a still-current ref into its band, but
+# nothing re-mints the *block*, which only reappears once another engagement
+# has failed again. So a wrong clearance is paid for with a full rediscovery
+# engagement on the very item the block existed to stop being selected, plus
+# the loss of requirement 35a's clock and any `void_refusal_streaks` run the
+# item had accumulated — not with "one rediscovered block".
+#
+# The `unblocked` event is logged (never `item-void` — see `lib/work-gone.sh`'s
+# header for why a reversible clearance is not a void) and, like every other
+# same-cycle clearance `lib/candidate-gather.sh`'s sibling sweeps already make,
+# appended onto `$union_log` itself rather than left in `$log_file` alone to
+# fold back in next cycle: `refresh_after_decision_veto_sweep` above re-derives
+# `blocked_json` straight off `$union_log` later this same cycle, and without
+# the append that re-derivation would resurrect every block just retired here.
+# The retirement does not reach this cycle's own readers otherwise — both
+# `enabler_eligible_json` above and the `blocked_json` that
+# `coordinator_blocked_view` (lib/gather-phase.sh) hands the Co-Ordinator were
+# settled before this point and are not recomputed — so a block retired here
+# leaves the Co-Ordinator's skip list from the next cycle on. That is the whole
+# of the intended effect: the durability is the fix, not the timing, since what
+# #2853 reports is refs that never leave the blocked set at all.
+# Skipped on --dry-run, the same as every other durable log write a dry run
+# must not leave behind.
+#
+# Gated per repo *and* per shape on `pr_ref_gather_ok_json` above: absence
+# from `live_pr_refs_raw_json` is evidence of supersession only for a
+# repo+shape whose own gather succeeded this cycle, and is no evidence at all
+# otherwise. A blocked ref whose gather did not report in is simply left
+# standing until a cycle whose gather does — the retirement is a durability
+# fix, never a promptness one, so deciding nothing for a cycle costs nothing
+# #2853 was about, whereas deciding wrongly costs a whole rediscovery
+# engagement.
+# The shape is read off the ref itself (`pr-<n>-<shape>-<sha>`, so the
+# second-to-last `-`-separated field) rather than re-listing the five
+# alternatives a second time; `test($pr_re)` has already proved it is one of
+# them before the lookup runs.
+if ! (( DRY_RUN )); then
+  blocked_pr_ref_superseded_json='[]'
+  [[ -z "$live_pr_refs_raw_json" ]] || { blocked_pr_ref_superseded_json="$(jq -c \
+    --argjson live_pr "$live_pr_refs_raw_json" --argjson gather_ok "$pr_ref_gather_ok_json" \
+    --arg pr_re "$PR_REF_LIVENESS_RE" '
+    [ .[] | (.repo // "") as $repo | (.item // "") as $item
+          | select(($item | test($pr_re))
+                   and (($gather_ok
+                         | index($repo + "|" + (($item | split("-"))[-2]))) != null)
+                   and (($live_pr | index($repo + "#" + $item)) == null))
+          | {repo: $repo, item: $item} ]
+    ' <<<"$blocked_json" 2>&1)" \
+    || { guard_warn "blocked_pr_ref_superseded_json" "$blocked_pr_ref_superseded_json"; blocked_pr_ref_superseded_json='[]'; }; }
+  blocked_pr_ref_superseded_n="$(jq 'length' <<<"$blocked_pr_ref_superseded_json" 2>&1)" \
+    || { guard_warn "blocked_pr_ref_superseded_n" "$blocked_pr_ref_superseded_n"; blocked_pr_ref_superseded_n=0; }
+  if [[ "$blocked_pr_ref_superseded_n" != "0" ]]; then
+    bprs_log_lines_before="$(wc -l < "$log_file" 2>&1)" \
+      || { guard_warn "bprs_log_lines_before" "$bprs_log_lines_before"; bprs_log_lines_before=0; }
+    while IFS= read -r bprs_cleared; do
+      [[ -n "$bprs_cleared" ]] || continue
+      # `by: "superseded"` distinguishes this from every other `unblocked`
+      # reason this pipeline already writes (`label-removed`, `refined`,
+      # `work-gone`, `dependency-resolved`, the Co-Ordinator's and Enabler's
+      # own).
+      log_event "unblocked" "$(jq -c '{item: .item, repo: .repo, by: "superseded"}' <<<"$bprs_cleared")"
+    done < <(jq -c '.[]' <<<"$blocked_pr_ref_superseded_json" 2>/dev/null || true)
+    tail -n "+$(( bprs_log_lines_before + 1 ))" "$log_file" >> "$union_log" 2>/dev/null || true
+  fi
 fi
 
 # --- Open-`Blocked-by:`-reference exclusion (requirement 34j's own ---
