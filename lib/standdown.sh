@@ -720,7 +720,8 @@ limit_probe_model_for() {
 # limit_lane_managed PROVIDER
 # True (exit 0) iff lane management is actually running for PROVIDER on this
 # node (issue #2242): its substrate declares a `substrate_<name>_lane_present`
-# at all (`claude-code` today; xai's Grok Build does not — #2246), at least
+# at all (`claude-code` and, since #2246, `grok-build` — every substrate this
+# image has), at least
 # one of its two credentials is present (`stage_lane_any_present`'s own
 # contract — with neither, `run_model_stage` launches unmanaged and
 # `stage_lane` is left empty), and this process sourced the lane machinery in
@@ -757,11 +758,15 @@ limit_lane_managed() {
 #
 # RECORD's own `lane` when it names one (the lending above gives the combined
 # path the frozen lane's own record); otherwise the lane a launch would have
-# drawn had nothing been frozen — `api` first, matching `lane_effective_open`'s
-# own precedence and `stage_lane_draw`'s default weighting. Nothing, where
+# drawn had nothing been frozen — checked `api` then `subscription`, which
+# finds the one actually open regardless of check order, since
+# `lane_effective_open` (lib/lane.sh) opens at most one of the two by default
+# per provider's own substrate. Nothing, where
 # `limit_lane_managed` is false: `run_model_stage` then launches unmanaged
 # exactly as it did before this issue, which is the right answer for a
-# substrate with no lanes (xai) and for a node holding neither credential.
+# future substrate with no lane management at all (`claude-code` and
+# `grok-build`, since #2246, both manage lanes) and for a node holding
+# neither credential.
 limit_probe_lane() {
   local provider="$1" rec="$2" lane
   lane="$(jq -r '.lane // empty' <<<"$rec" 2>/dev/null || true)"
@@ -797,7 +802,7 @@ limit_lane_configured_open() {
   lanes_json="${PROVIDER_LANES[$provider]:-${STAGE_LANE_DEFAULT_JSON:-}}"
   [[ -n "$lanes_json" ]] || lanes_json="${STAGE_LANE_DEFAULT_JSON:-}"
   [[ -n "$lanes_json" ]] || return 0
-  lane_effective_open "$lanes_json" "$lane" "$present_api" "$present_sub"
+  lane_effective_open "$lanes_json" "$lane" "$present_api" "$present_sub" "$substrate"
 }
 
 _standdown_usage_limit_cooldown() {
@@ -847,10 +852,11 @@ _standdown_usage_limit_cooldown() {
 # compared as whole JSON records rather than folded together: when they are
 # byte-identical (every hit before this issue named no lane at all, so both
 # resolve to the same lane-wildcard bucket; so does a provider whose
-# substrate manages no lanes at all, e.g. xai today), this check and 2.1b's
-# probe below collapse to exactly the single-record form #2135 shipped,
-# spending one probe, not two, for a provider this issue changes nothing
-# about in practice.
+# substrate manages no lanes at all — no substrate installed today, since
+# `claude-code` and `grok-build` (#2246) both manage lanes), this check and
+# 2.1b's probe below collapse to exactly the single-record form #2135
+# shipped, spending one probe, not two, for a provider this issue changes
+# nothing about in practice.
 check_provider="${MODEL_PROVIDER[$coordinator_model]:-anthropic}"
 union_state_ok=1
 (( union_build_ok )) || union_state_ok=0
@@ -914,8 +920,10 @@ limit_frozen_sub=0; (( resume_epoch_sub > now_epoch )) && limit_frozen_sub=1
 # and the `externally-blocked usage-limit` node state are all skipped for a
 # limit that is genuinely in force. That is the common shape, not an edge:
 # `lane_effective_open`'s own default (`enabled` unset, every provider whose
-# config.json names no `lanes` block) opens `subscription` only when `api` is
-# *absent*, so an unconfigured provider has exactly one open lane.
+# config.json names no `lanes` block) opens exactly one of the two lanes —
+# whichever credential path that provider's own substrate's CLI would use
+# unaided when both are present, the other only when its sibling is absent
+# (lib/lane.sh) — so an unconfigured provider has exactly one open lane.
 #
 # Expressed by lending the frozen lane's own record to its unopen sibling, so
 # the single-record combined path below handles it as the one record it is:

@@ -36,6 +36,18 @@ subscription was available to test it; tracked as tech debt in #2330), so
 this domain is not yet on `deploy/docker/egress-allowlist.txt` and a stage
 on this path may need it added once that is confirmed.
 
+A node holding both xAI credentials runs each stage on exactly one of them
+per invocation (issue #2246, D30): `lib/substrate-grok-build.sh`'s own
+adapter points Grok Build's `GROK_HOME` at one of two directories on the
+`grok-config` volume before launching it — the directory a device-code
+login writes into, whose `config.toml` pins the stored session with no
+fallthrough to a key also present on the node, or a sibling, key-only
+directory whose own `config.toml` pins the key and never receives a login —
+so a stage forced onto one credential path can never silently read the
+other's. This changes which local directory a stage reads its credential
+from; it sends nothing new to xAI and reaches no domain beyond the two
+already named above.
+
 A Grok Build stage sends one thing beyond the stage's own prompt: xAI's own
 CLI also sends the head of that same prompt, truncated, to a second xAI
 model (`grok-4.6`) to generate a session title, on every run, with no switch

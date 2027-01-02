@@ -2124,10 +2124,16 @@ done
 # cannot tell them apart: a missing, empty or `init`-less stream (pruned, a
 # peer's own non-replicated copy, or older than this field) contributes no row
 # at all and falls to the lookup's own `unknown` default, whereas a stream
-# whose `apiKeySource` this mapping does not recognise (a provider whose
-# vocabulary is #2246's business) is present in the map carrying the literal
-# "unknown". Same observable result, different mechanism — see
-# `docs/spec/dashboard/state.md`.
+# whose `apiKeySource` this mapping does not recognise is present in the map
+# carrying the literal "unknown". Same observable result, different
+# mechanism — see `docs/spec/dashboard/state.md`.
+#
+# Claude Code's own vocabulary (`none`/`ANTHROPIC_API_KEY`/`apiKeyHelper`/
+# "/login managed key") and Grok Build's (`user`/`oauth`, issue #2246 —
+# verified against the adapter specification's §"Output Formats") are read
+# off the identical `apiKeySource` field, so one case arm covers both rather
+# than branching on which provider's stream is being read — this roll-up
+# never loads `lib/model-id.sh` to know, and does not need to.
 lane_map_file="$work_tmp/lane-map.json"
 # shellcheck disable=SC2016  # `$f` below is a jq binding, not a shell variable
 find "${cost_dirs[@]}" -name '*.stream.jsonl' -type f -print0 2>/dev/null | sort -z \
@@ -2140,9 +2146,9 @@ find "${cost_dirs[@]}" -name '*.stream.jsonl' -type f -print0 2>/dev/null | sort
       reduce (.[] | select(.source != null)) as $r ({};
         if has($r.path) then .
         else .[$r.path] = (
-          if $r.source == "none" then "subscription"
+          if $r.source == "none" or $r.source == "oauth" then "subscription"
           elif ($r.source == "ANTHROPIC_API_KEY" or $r.source == "apiKeyHelper"
-                or $r.source == "/login managed key") then "api"
+                or $r.source == "/login managed key" or $r.source == "user") then "api"
           else "unknown" end)
         end)
     ' > "$lane_map_file" 2>/dev/null

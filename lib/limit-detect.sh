@@ -46,8 +46,13 @@ LIMIT_PHRASE_REGEX='hit your .* limit|usage limit|rate limit|usage cap|quota exc
 # requests: Rate limit exceeded"), and `detect_and_log_limit_hit` below reads
 # raw output text regardless of any refusal classification already applied to
 # the same attempt — so a transient rate limit can still match this phrase
-# and open an *estimated* stand-down for the xai provider alone. That
-# mis-fire is bounded, not open-ended: neither this phrase nor xAI's 429 text
+# and open an *estimated* stand-down for the xai provider, scoped (issue
+# #2246 gave Grok Build its own lane management, the same `stage_lane` an
+# anthropic hit is already scoped by — `lib/candidate-select.sh`'s
+# `detect_and_log_limit_hit`) to whichever lane the hit's own stage was
+# running on, or to the whole provider on a run with no lane information at
+# all. That mis-fire is bounded, not open-ended: neither this phrase nor
+# xAI's 429 text
 # contains "weekly"/"monthly", so `limit_class_of` grades it "other" and
 # `limit_decide` falls back to `limit_cooldown_default_hours` (a few hours,
 # not `LIMIT_LONG_COOLDOWN_HOURS`'s 24), and 2.1b's own probe — now run

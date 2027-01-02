@@ -221,8 +221,10 @@
    its provider's launches relative to its sibling, and so of its spend in
    expectation — #2241 is the launcher that reads it; this requirement only
    configures and validates it), `enabled` (a boolean, or unset meaning "open
-   only when it is the one the CLI would use unaided" — the key when
-   present, else the login, which is every node's behaviour before this
+   only when it is the one the CLI would use unaided" — a substrate-specific
+   reading (issue #2246), the key when present, else the login, for Claude
+   Code, and the mirror image, the stored session when present, else the
+   key, for Grok Build; either way, every node's own behaviour before this
    configuration key existed), and the thresholds `scripts/doctor.sh`'s
    "Claude" section reads and #2243's closing lever will act on:
    `spend_cap_usd` (0 means none) with `spend_window_hours`, and
