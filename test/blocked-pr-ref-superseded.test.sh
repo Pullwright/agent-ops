@@ -128,7 +128,7 @@ run_superseded_block() {
 
   # shellcheck disable=SC2034  # read by the eval'd block below.
   log_file="$log" union_log="$union" DRY_RUN="$dry" \
-    blocked_json="$blocked" live_pr_refs_json="$live" \
+    blocked_json="$blocked" live_pr_refs_raw_json="$live" \
     pr_ref_gather_ok_json="$gather_ok"
   # shellcheck disable=SC2317,SC2329
   guard_warn() { :; }
@@ -272,6 +272,87 @@ pair_after="$(run_superseded_block "$tmp_dir/log10.jsonl" "$pair_blocked" '[]' 0
   '["o/r|conflict", "o/r|superseded"]')"
 assert_eq "one merge-conflicts marker retires both of its shapes" "0" \
   "$(jq 'length' <<<"$pair_after")"
+
+# --- The raw-gather snapshot, not `ordered_repos_json`'s post-claim- -------
+# --- exclusion bands, is what the retirement tests liveness against --------
+# (PR #3312's own review round). `exclude_claimed_prs` (lib/candidate-
+# gather.sh) drops a candidate another node holds the PR-keyed claim on from
+# `ordered_repos_json`'s `merge_conflicts`/`dequeued`/`red_heads`/
+# `abandoned_drafts` bands before this function ever sees them — so a ref
+# that is genuinely still alive, merely claimed elsewhere this cycle, reads
+# exactly like a superseded one to anything testing liveness off those bands.
+# This lifts the *combined* gather-ok/retirement block — both loops,
+# starting above `pr_ref_gather_ok_json` and ending at the retirement's own
+# closing `fi` — rather than just the inner block `run_superseded_block`
+# exercises above, because the defect is in how `live_pr_refs_raw_json` itself
+# gets built from `$cycle_dir`'s raw per-gather files, not in how the
+# retirement consumes it once built.
+full_block="$(extract_block \
+  '^# --- Which repo\+shape pairs this cycle.s gathers can actually speak for, ---$' \
+  '^fi$' "$SCRIPT_DIR/lib/eligibility.sh")"
+if [[ -z "$full_block" ]] || [[ "$full_block" != *"pr_ref_gather_ok_json"* ]] \
+   || [[ "$full_block" != *"live_pr_refs_raw_json"* ]]; then
+  echo "FAIL - could not extract the combined gather-ok/retirement block from lib/eligibility.sh — has it moved or been reworded?" >&2
+  exit 1
+fi
+
+# run_full_retirement_block <log-file> <blocked-json> <ordered-repos-json> <raw-merge-conflicts-json>
+# ORDERED-REPOS-JSON stands in for the post-`exclude_claimed_prs` bands a real
+# cycle hands `compute_band_eligibility`; RAW-MERGE-CONFLICTS-JSON is written
+# to this invocation's own `$cycle_dir/merge-conflicts-o_r.json`, standing in
+# for `gather_merge_conflicts`'s own pre-exclusion output (lib/candidate-
+# select.sh) — the two are free to disagree, which is exactly the claim-
+# exclusion scenario under test.
+run_full_retirement_block() {
+  local log="$1" blocked="$2" ordered="$3" raw_mc="$4"
+  local cdir union
+  cdir="$tmp_dir/full-cycle-$$_$RANDOM"
+  mkdir -p "$cdir"
+  union="$tmp_dir/union-full-$$_$RANDOM.jsonl"
+  : > "$log"
+  while IFS=$'\t' read -r r i; do
+    [[ -n "$i" ]] || continue
+    jq -nc --arg r "$r" --arg i "$i" \
+      '{ts: "2020-01-01T00:00:00Z", cycle: "test-cycle", node: "test-node",
+        event: "attempt-failed", repo: $r, item: $i, detail: "test"}' >> "$log"
+  done < <(jq -r '.[] | [(.repo // ""), .item] | @tsv' <<<"$blocked" 2>/dev/null)
+  cp "$log" "$union"
+
+  : > "$cdir/merge-conflicts-o_r.ok"
+  printf '%s' "$raw_mc" > "$cdir/merge-conflicts-o_r.json"
+
+  # shellcheck disable=SC2034  # read by the eval'd block below.
+  log_file="$log" union_log="$union" DRY_RUN=0 \
+    blocked_json="$blocked" ordered_repos_json="$ordered" cycle_dir="$cdir"
+  # shellcheck disable=SC2317,SC2329
+  guard_warn() { :; }
+  # shellcheck disable=SC2317,SC2329
+  log_event() { log_event_append "$log_file" cycle "test-cycle" "test-node" "$@"; }
+  eval "$full_block"
+
+  open_blocked_items "$union"
+}
+
+claim_blocked='[{"repo": "o/r", "item": "pr-2437-conflict-dddddddddddd", "ts": "2026-11-04T00:00:00Z"}]'
+# `ordered_repos_json` carries an *empty* merge_conflicts band for o/r — the
+# shape `exclude_claimed_prs` leaves behind once a peer node's Co-Ordinator
+# takes the PR-keyed claim on PR #2437 (lib/coordinator-phase.sh) — while the
+# raw gather file still shows the identical ref alive, because the gather
+# itself never stopped seeing it.
+claimed_after="$(run_full_retirement_block "$tmp_dir/log11.jsonl" "$claim_blocked" \
+  '[{"slug": "o/r", "merge_conflicts": [], "dequeued": [], "red_heads": [], "abandoned_drafts": []}]' \
+  '[{"ref": "pr-2437-conflict-dddddddddddd", "number": 2437}]')"
+assert_eq "a ref only missing from ordered_repos_json because a peer claimed its PR stays blocked" "1" \
+  "$(jq '[.[] | select(.item == "pr-2437-conflict-dddddddddddd")] | length' <<<"$claimed_after")"
+
+# The contrasting, genuine case: nothing claimed it and the raw gather itself
+# no longer reports the ref either — retirement must still fire, proving the
+# fix does not simply stop retiring anything.
+genuinely_gone_after="$(run_full_retirement_block "$tmp_dir/log12.jsonl" "$claim_blocked" \
+  '[{"slug": "o/r", "merge_conflicts": [], "dequeued": [], "red_heads": [], "abandoned_drafts": []}]' \
+  '[]')"
+assert_eq "  ... but a ref the raw gather itself no longer reports still retires" "0" \
+  "$(jq 'length' <<<"$genuinely_gone_after")"
 
 # --- The marker the gate needs: gather_abandoned_drafts mints one too -------
 # `abandoned-drafts` is the one shape of the five whose gather minted no

@@ -1252,12 +1252,22 @@
     blocked set.
 
     `compute_enabler_eligible_set` (`lib/eligibility.sh`) tests this
-    durably, at the same point and against the same per-cycle
-    `live_pr_refs_json` snapshot requirement 35e's own filter already reads
-    (never re-derived by a second source): every entry of `blocked_json` —
-    the raw, unthresholded open-blocked set requirement 34 defines, not
-    `enabler_eligible_json` — whose `item` matches
-    `pr-<n>-conflict-<sha>`, `pr-<n>-superseded-<sha>`, `pr-<n>-dequeued-<sha>`,
+    durably against `live_pr_refs_raw_json`, a snapshot built from each
+    gather's own raw, pre-claim-exclusion output file
+    (`<cycle-dir>/<source>-<safe>.json`, the same file each gather's own
+    `.ok` marker sits beside) — deliberately *not* the
+    `live_pr_refs_json` snapshot requirement 35e's own filter reads, which is
+    read off `ordered_repos_json`'s bands after `exclude_claimed_prs`
+    (`lib/candidate-gather.sh`) has already dropped any PR another node
+    holds the PR-keyed claim on. Requirement 35e's filter can afford that:
+    mistaking a claimed-but-live ref for a stale one only costs it one
+    cycle of Enabler eligibility. This retirement cannot, because it writes
+    a durable `unblocked` — reading the post-exclusion snapshot here would
+    retire a block on a ref that is neither superseded nor stale, merely
+    claimed elsewhere this cycle, every cycle a peer node holds that claim.
+    Every entry of `blocked_json` — the raw, unthresholded open-blocked set
+    requirement 34 defines, not `enabler_eligible_json` — whose `item`
+    matches `pr-<n>-conflict-<sha>`, `pr-<n>-superseded-<sha>`, `pr-<n>-dequeued-<sha>`,
     `pr-<n>-redhead-<sha>` or `pr-<n>-abandoned-<sha>` and is absent from that
     snapshot is cleared with a genuine `unblocked` event, `by: "superseded"`,
     rather than merely dropped from one cycle's candidate list. Clearing the
