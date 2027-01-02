@@ -93,7 +93,7 @@ Repeat the finding block per finding and the dimension block per dimension, in t
 
 ## R-<NN> — <title>
 
-**Severity:** <highest severity among addressed findings> · **Effort:** Small/Medium/Large · **Addresses:** <finding IDs>
+**Severity:** <highest severity among addressed findings> · **Effort:** Small/Medium/Large · **Addresses:** <finding IDs> · **Tracking:** <issue number once filed, e.g. #230 (bare, no backticks), or a register id, e.g. `` `TD-PPpfid-26080902` `` (backtick-quoted); omit the field entirely until one exists>
 
 **Current state:** <One or two sentences.>
 
@@ -103,6 +103,22 @@ Repeat the finding block per finding and the dimension block per dimension, in t
 ```
 
 Every `Critical` and `High` finding must appear in some recommendation's **Addresses** list.
+
+**Tracking** is the one field a later pass — this pipeline's own void guard
+(`lib/review-recommendation.sh`) and its work-gone clearance
+(`scripts/gather-review-status.sh`) — reads back out to decide whether the
+recommendation it names is already done. Write it as one or more bare issue
+numbers — no backticks, e.g. #230, or #432 and #437 once more than one issue
+covers the recommendation — once an issue exists, or one or more
+backtick-quoted register ids (`` `TD-PPpfid-26080902` ``) if the project
+still tracks debt in a register rather than issues — never mix the two forms
+on the same line, and never wrap a bare issue number in backticks, since the
+backtick-quoted form is read as a register id.
+Put every id the recommendation is tracked by on the `**Tracking:**` field
+itself, never elsewhere in the same paragraph: both readers take only the
+text after the label on its own line as this recommendation's whole tracking
+field, so a stray issue or PR number mentioned in the prose for some other
+reason is never mistaken for one.
 
 ## `04-improvement-prompts.md` (agent prompts)
 

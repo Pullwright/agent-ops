@@ -837,14 +837,17 @@
       opened against the tech-debt issue that recommendation designates,
       never against the review ref itself, so a body/branch test that found
       neither resolves the ref instead — `void_review_item_tech_debt_id`,
-      `lib/void-guard.sh`, reading the designated id off the recommendation's
-      own "Tech-debt item: `<id>`" line in
-      `reviews/project-review-<date>/03-recommendations.md` on the entry's
-      own repo's default branch — and re-runs the same body/branch test
-      against that id instead. Any failure along the way (the item is not
-      shaped like a recommendation ref, the entry names no repo, the
-      recommendations file cannot be fetched, or this recommendation carries
-      no such line) falls through to the ordinary refusal unchanged
+      `lib/void-guard.sh`, reading the single id its own tracking field
+      designates in `reviews/project-review-<date>/03-recommendations.md` on
+      the entry's own repo's default branch — whichever of its own
+      "Tech-debt item: `<id>`" sentence, `**Issue:** #NNN` field, or
+      `**Tracking:**` field carries it (issue #2936) — and re-runs the same
+      body/branch test against that id instead. Any failure along the way
+      (the item is not shaped like a recommendation ref, the entry names no
+      repo, the recommendations file cannot be fetched, this recommendation
+      carries no such field, or that field names more than one id, which is
+      left to resolve only through the all-must-close reading requirement
+      34i describes) falls through to the ordinary refusal unchanged
       (issue #2030). One item shape is decided by
       its id, rather than by the free-text body/branch test: a finishing-source
       item **is** a pull request — requirements 3e, 3g, 3z and 23 mint its id as

@@ -1151,10 +1151,10 @@ assert_eq "  ... comparing the slugs case-insensitively, as GitHub does" \
     "Poetic-Poems/agent-ops"; echo $?)"
 
 # --- void_review_item_tech_debt_id: resolving a review ref's designated --------
-# --- tech-debt id (issue #2030) -------------------------------------------------
+# --- tech-debt id (issue #2030, extended by issue #2936) -----------------------
 # The real incident the issue reports: a recommendation's own id is never what
 # the pull request implementing it names — only the tech-debt id the
-# recommendation itself designates, on its "Tech-debt item: `<id>`" line.
+# recommendation itself designates, on its own tracking field.
 printf 'main' >"$tmp_dir/repo-Poetic-Poems_poetic-fiddle"
 # shellcheck disable=SC2016  # the backticks are literal Markdown, not command substitution.
 recs_fixture='## R-07 — Something else entirely
@@ -1170,6 +1170,26 @@ Some detail paragraph about the gap.
 ## R-09 — Extract a shared page-heading component
 
 **Approach:** Small, mechanical extraction. Tech-debt item: `TD-PPpfid-26080908`.
+
+## R-10 — Poetic-Poems/poetic'\''s own field form (issue #2936)
+
+**Severity:** Medium · **Effort:** Small · **Addresses:** F-ARCH-02 · **Issue:** #550 (closed)
+
+**Approach:** Something entirely different, resolved by a plain issue rather than a tech-debt register entry.
+
+## R-12 — a second recommendation naming its own Issue field, to prove it does not bleed
+
+**Severity:** Low · **Effort:** Small · **Addresses:** F-TEST-01 · **Issue:** #551 (closed)
+
+**Approach:** Another recommendation right next to R-10'\''s, with its own distinct issue.
+
+## R-11 — a long Approach paragraph with code spans ahead of the label (issue #2936)
+
+**Approach:** This is a pure refactor with existing test coverage as the safety net (`use-poem-persistence.test.ts` is 546 lines). Verify with the existing test suites (`npm test`) passing unchanged, plus `npm run typecheck` to confirm `instanceof` checks still narrow correctly. Tech-debt item: #552.
+
+## R-13 — two backtick register ids on one line (issue #2355, re-verified for #2936)
+
+**Approach:** A fourth thing. Tech-debt items: `TD-PPpfid-26080912` and `TD-PPpfid-26080913`.
 '
 printf '{"content":"%s"}' "$(printf '%s' "$recs_fixture" | base64 -w0)" \
   >"$tmp_dir/contents-main-reviews_project-review-2026-08-08_03-recommendations.md"
@@ -1196,8 +1216,37 @@ assert_eq "an empty slug resolves to nothing" "1" "$rc"
 out="$(void_review_item_tech_debt_id "review-2026-09-09-R-01" "Poetic-Poems/poetic-fiddle")"; rc=$?
 assert_eq "an unreadable recommendations file resolves to nothing" "1" "$rc"
 
+# issue #2936: Poetic-Poems/poetic's own "**Issue:** #N" field, on the same
+# " · "-joined line as Severity/Effort/Addresses, resolves to the bare issue
+# number — this fails on pre-#2936 code, which recognised only the
+# backtick-quoted "Tech-debt item: `<id>`" form.
+assert_eq "a '**Issue:**' field resolves to its bare issue number" \
+  "550" \
+  "$(void_review_item_tech_debt_id "review-2026-08-08-R-10" "Poetic-Poems/poetic-fiddle")"
+assert_eq "  ... and a neighbouring '**Issue:**' field does not bleed over" \
+  "551" \
+  "$(void_review_item_tech_debt_id "review-2026-08-08-R-12" "Poetic-Poems/poetic-fiddle")"
+
+# issue #2936: a long Approach paragraph's own illustrative code spans, sitting
+# ahead of the trailing "Tech-debt item: #NNN." sentence, must never be read as
+# tracking ids themselves — this also fails on pre-#2936 code, which took every
+# backtick span on the whole matched line.
+assert_eq "code spans earlier in the same sentence are never read as the id" \
+  "552" \
+  "$(void_review_item_tech_debt_id "review-2026-08-08-R-11" "Poetic-Poems/poetic-fiddle")"
+
+# issue #2936 review: the single-id resolver must refuse a field naming more
+# than one id, rather than returning the first the way pre-34d code did —
+# void corroboration checks a citing pull request against one designated id,
+# never "any one of several" (review_recommendation_tech_debt_id's own
+# `wc -l` guard, lib/review-recommendation.sh).
+out="$(void_review_item_tech_debt_id "review-2026-08-08-R-13" "Poetic-Poems/poetic-fiddle")"; rc=$?
+assert_eq "a field naming two ids resolves to nothing, not the first" "1" "$rc"
+assert_eq "  ... and prints nothing" "" "$out"
+
 # --- review_recommendation_tracking_ids: every tracking id a recommendation ----
-# --- names, in any of the three shapes observed in the wild (issue #2333) ------
+# --- names, in any of the shapes observed in the wild (issue #2333, extended --
+# --- by issue #2936) ------------------------------------------------------------
 # Unlike the backtick-only id above, a recommendation's own line may instead
 # name one bare issue, several "and"-joined, or carry no tracking line at all.
 # shellcheck disable=SC2016  # the backtick below is literal Markdown, not command substitution.
@@ -1224,6 +1273,16 @@ tracking_fixture='## R-01 — singular bare issue
 ## R-06 — a bare id prefixed with owner/repo is a different repository (issue #2355)
 
 **Approach:** see the other repo. Tech-debt item: Poetic-Poems/poetic-fiddle#999.
+
+## R-07 — Poetic-Poems/poetic'\''s own field form (issue #2936)
+
+**Severity:** Medium · **Effort:** Small · **Addresses:** F-ARCH-02 · **Issue:** #230 (closed)
+
+**Approach:** Something resolved by a plain issue rather than a tech-debt register entry.
+
+## R-08 — a long Approach paragraph with code spans ahead of the label (issue #2936)
+
+**Approach:** This is a pure refactor with existing test coverage as the safety net (`use-poem-persistence.test.ts` is 546 lines). Verify with the existing test suites (`npm test`) passing unchanged, plus `npm run typecheck` to confirm `instanceof` checks still narrow correctly. Tech-debt item: #451.
 '
 printf '{"content":"%s"}' "$(printf '%s' "$tracking_fixture" | base64 -w0)" \
   >"$tmp_dir/contents-main-reviews_project-review-2026-09-28_03-recommendations.md"
@@ -1251,6 +1310,19 @@ TD-PPpfid-26080911" \
 out="$(review_recommendation_tracking_ids "review-2026-09-28-R-06" "Poetic-Poems/poetic-fiddle" main "$tmp_dir/gh")"; rc=$?
 assert_eq "a bare id prefixed with owner/repo is not emitted as a local id" "1" "$rc"
 assert_eq "  ... and prints nothing" "" "$out"
+
+# issue #2936: Poetic-Poems/poetic's own "**Issue:** #N" field, joined onto
+# the Severity/Effort/Addresses line by " · ", resolves to its bare id alone
+# — a neighbouring " · **Addresses:**" field never bleeds into it.
+assert_eq "a '**Issue:**' field resolves to its bare issue number alone" \
+  "230" "$(review_recommendation_tracking_ids "review-2026-09-28-R-07" "Poetic-Poems/poetic-fiddle" main "$tmp_dir/gh")"
+
+# issue #2936: the paragraph's own illustrative code spans, ahead of the
+# trailing "Tech-debt item: #NNN." sentence, are never read as tracking ids —
+# this fails on pre-#2936 code, which took every backtick span on the whole
+# matched line rather than only the text after the label.
+assert_eq "code spans earlier in the same sentence are excluded from the result" \
+  "451" "$(review_recommendation_tracking_ids "review-2026-09-28-R-08" "Poetic-Poems/poetic-fiddle" main "$tmp_dir/gh")"
 
 # --- void_pr_matches_item: the review-ref resolver fallback (issue #2030) ------
 # The exact shape of the incident: PRs #290/#312/#313/#325 each implemented a
@@ -1296,6 +1368,27 @@ printf '{"body": "Some unrelated change.", "head": {"ref": "agent/unrelated"}}' 
 out="$(void_pr_matches_item "Poetic-Poems/poetic-fiddle" "293" "review-2026-09-09-R-01" \
   "Poetic-Poems/poetic-fiddle")"; rc=$?
 assert_eq "an unreadable recommendations file falls through to the ordinary refusal" "1" "$rc"
+assert_contains "  ... as a fabrication" "fabricated citation" "$out"
+
+# issue #2936: Poetic-Poems/poetic's own "**Issue:** #N" field resolves the
+# same way a backtick register id always has — a PR naming the bare issue
+# number corroborates the review ref.
+printf '{"body": "Fixes #550.", "head": {"ref": "agent/550"}}' \
+  >"$tmp_dir/pr-Poetic-Poems_poetic-fiddle-294.json"
+assert_eq "a PR naming only the '**Issue:**' field's bare id corroborates the review ref" \
+  "0" "$(void_pr_matches_item "Poetic-Poems/poetic-fiddle" "294" "review-2026-08-08-R-10" \
+    "Poetic-Poems/poetic-fiddle"; echo $?)"
+
+# issue #2936: an unrelated PR whose body merely mentions one of the
+# recommendation's own illustrative code spans (`npm test`, ahead of its
+# trailing "Tech-debt item: #552." sentence) must not corroborate — the fix
+# is precisely that such a span is never resolved as the designated id in the
+# first place, so there is nothing here for the PR's text to coincide with.
+printf '{"body": "Runs npm test in CI.", "head": {"ref": "agent/unrelated-npm-test"}}' \
+  >"$tmp_dir/pr-Poetic-Poems_poetic-fiddle-295.json"
+out="$(void_pr_matches_item "Poetic-Poems/poetic-fiddle" "295" "review-2026-08-08-R-11" \
+  "Poetic-Poems/poetic-fiddle")"; rc=$?
+assert_eq "a PR merely mentioning a code span from the paragraph is refused" "1" "$rc"
 assert_contains "  ... as a fabrication" "fabricated citation" "$out"
 
 # --- void_commit_matches_item ---------------------------------------------------

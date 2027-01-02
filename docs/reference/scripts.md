@@ -121,7 +121,7 @@ directly.
 | `lib/resource-usage.sh` | this container's own CPU, memory and network counters, plus a volume's own disk usage, and the derivation that turns a window of samples into the per-container/per-volume report requirement 55 publishes (D14, issue #606). |
 | `lib/review-context.sh` | per-repository instructions and context for the Reviewer-Agent (issue #589, D7 in docs/ROADMAP.md). |
 | `lib/review-gate.sh` | script-side confirmation, independent of what a Reviewer's own model says, that a pull request is genuinely safe to hand to a human as ready for review (requirement 31c, agent-ops#249). |
-| `lib/review-recommendation.sh` | reading a project-review recommendation's own "Tech-debt item(s): …" line back out of its recommendations file (issue #2030, extended by issue #2333). |
+| `lib/review-recommendation.sh` | reading a project-review recommendation's own tracking field back out of its recommendations file (issue #2030, extended by issue #2333 and #2936). |
 | `lib/rework-panel.sh` | the rework panel (docs/reference/flow-schema.md's "rework record" and "item lifecycle record", D23 of docs/ROADMAP.md, issue #611). |
 | `lib/rework.sh` | the rework record (docs/reference/flow-schema.md, D23 of docs/ROADMAP.md, issue #596). |
 | `lib/role.sh` | whether this node runs unattended cycles. |
