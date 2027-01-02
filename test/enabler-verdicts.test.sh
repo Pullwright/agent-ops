@@ -674,6 +674,11 @@ assert_eq "  ... carrying the structured evidence through unchanged" \
   '{"ref":"main","path":"X.md","expect":"present"}' "$(jq -c '.evidence' <<<"$flag_evt")"
 assert_eq "flag_obsolete: never an item-void — flagging is not voiding" "0" \
   "$(grep -cE '^event item-void ' <<<"$calls")"
+xmn_evt="$(events_named "$calls" enabler-examined | head -n1)"
+assert_eq "flag_obsolete success: enabler-examined carries flag_obsolete: flagged" \
+  "flagged" "$(jq -r '.flag_obsolete' <<<"$xmn_evt")"
+assert_eq "  ... alongside unblock_condition, not in place of it" \
+  "a human applies obsolete, or a later engagement confirms" "$(jq -r '.unblock_condition' <<<"$xmn_evt")"
 
 # Evidence that is not the structured shape does not get flagged — logged as
 # a warning and otherwise ignored, same as any other malformed model output.
@@ -685,6 +690,9 @@ assert_eq "flag_obsolete with prose evidence: no draft-obsolete-flagged event" "
   "$(grep -cE '^event draft-obsolete-flagged ' <<<"$calls")"
 assert_contains "  ... a warning explains why" \
   "not the structured" "$calls"
+xmn_evt="$(events_named "$calls" enabler-examined | head -n1)"
+assert_eq "  ... and enabler-examined records flag_obsolete: refused-evidence-shape" \
+  "refused-evidence-shape" "$(jq -r '.flag_obsolete' <<<"$xmn_evt")"
 
 # flag_obsolete on an item with no pr_url carries no weight — there is no
 # pull request to flag.
@@ -696,6 +704,41 @@ assert_eq "flag_obsolete with no pr_url: no draft-obsolete-flagged event" "0" \
   "$(grep -cE '^event draft-obsolete-flagged ' <<<"$calls")"
 assert_contains "  ... a warning explains why" \
   "carries no pr_url to flag" "$calls"
+xmn_evt="$(events_named "$calls" enabler-examined | head -n1)"
+assert_eq "  ... and enabler-examined records flag_obsolete: refused-no-pr" \
+  "refused-no-pr" "$(jq -r '.flag_obsolete' <<<"$xmn_evt")"
+
+# flag_obsolete on an item whose pr_url carries no readable pull request
+# number is refused the same way, under its own outcome string.
+eligible_pr_bad_url='[{"repo":"acme/widgets","item":"pr-9-abandoned-cccccccccccc",
+               "blocked_ts":"2026-08-01T00:00:00Z","kind":"","reason":"threshold",
+               "pr_url":"https://github.com/acme/widgets/pull/"}]'
+examined='[{"repo":"acme/widgets","item":"pr-9-abandoned-cccccccccccc","verdict":"still-blocked",
+            "reason":"the draft looks unwanted","unblock_condition":"…",
+            "flag_obsolete":true,"evidence":{"ref":"main","path":"X.md","expect":"present"}}]'
+calls="$(run_case "still-blocked + flag_obsolete, unreadable pr number" "$eligible_pr_bad_url" "$examined")"
+assert_eq "flag_obsolete with unreadable pr number: no draft-obsolete-flagged event" "0" \
+  "$(grep -cE '^event draft-obsolete-flagged ' <<<"$calls")"
+assert_contains "  ... a warning explains why" \
+  "no pull request number could be read" "$calls"
+xmn_evt="$(events_named "$calls" enabler-examined | head -n1)"
+assert_eq "  ... and enabler-examined records flag_obsolete: refused-bad-pr-url" \
+  "refused-bad-pr-url" "$(jq -r '.flag_obsolete' <<<"$xmn_evt")"
+
+# Evidence that is the structured shape but does not resolve live — the stub
+# `gh` above answers every contents fetch with real content, so an "absent"
+# claim is the one shape it can genuinely contradict.
+examined='[{"repo":"acme/widgets","item":"pr-9-abandoned-cccccccccccc","verdict":"still-blocked",
+            "reason":"the draft looks unwanted","unblock_condition":"…",
+            "flag_obsolete":true,"evidence":{"ref":"main","path":"X.md","expect":"absent"}}]'
+calls="$(run_case "still-blocked + flag_obsolete, evidence does not resolve" "$eligible_pr" "$examined")"
+assert_eq "flag_obsolete with unresolved evidence: no draft-obsolete-flagged event" "0" \
+  "$(grep -cE '^event draft-obsolete-flagged ' <<<"$calls")"
+assert_contains "  ... a warning explains why" \
+  "evidence did not resolve" "$calls"
+xmn_evt="$(events_named "$calls" enabler-examined | head -n1)"
+assert_eq "  ... and enabler-examined records flag_obsolete: refused-unresolved" \
+  "refused-unresolved" "$(jq -r '.flag_obsolete' <<<"$xmn_evt")"
 
 # ============================================================================
 # escalate: success and a filing failure — the one outcome 36a exempts from

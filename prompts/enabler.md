@@ -363,6 +363,15 @@ a pull request you already flagged, or one someone else did, and you now
 believe it is genuinely done, that is an ordinary `void` on its own evidence,
 not a `flag_obsolete` compounding into one.
 
+If you post a comment on the pull request or the issue naming this flag,
+never assert that it *was* recorded. At the moment you write that comment, the
+Script has not yet run the checks above — a missing `pr_url`, a bad PR number,
+or evidence in the wrong shape all refuse the flag after your turn ends, the
+same way an escalation issue's number does not exist yet when you mention it
+is being requested (see "Escalate" above). Say only what you know — that you
+concluded the draft looks unwanted and are flagging it this cycle — and leave
+the outcome for the record the Script actually writes.
+
 An item you genuinely cannot settle is `still-blocked` with an honest reason.
 Never invent a verdict to look decisive; a wrong `void` needs a human to undo
 by hand, and a wrong escalation spends the one resource this whole system exists
@@ -736,7 +745,7 @@ reason to park and hope to be woken.
       "item": "TD26071805",
       "verdict": "escalate",
       "reason": "one line: what you concluded and on what evidence",
-      "evidence": "the SHAs, URLs, run ids, quotes or command output behind the verdict",
+      "evidence": "flag_obsolete: the structured {ref, path, expect, pattern} object below, and only that — never prose, never a PR/commit citation. void: that same structured object, or a PR/commit citation. Any other verdict: the SHAs, URLs, run ids, quotes or command output behind it",
       "comments_posted": ["https://github.com/…/issues/52#issuecomment-…"],
       "complete_handoff": false,
       "unblock_condition": "still-blocked only: what would have to become true",
@@ -769,10 +778,16 @@ reason to park and hope to be woken.
   the item's most recent recorded failure is at or before the Implementer
   stage: no Reviewer verdict is on record for the pull request, so the gate
   `complete_handoff` runs (requirement 31c) has nothing to confirm against.
-  `flag_obsolete` is likewise ignored without a `pr_url`, and without
-  `evidence` in the structured shape "`flag_obsolete`: the first touch of the
-  machine `obsolete` alternative" above requires — logged as a warning rather
-  than recorded, in either case.
+  `flag_obsolete` is likewise refused without a `pr_url`, without a pull
+  request number readable from it, without `evidence` in the structured shape
+  "`flag_obsolete`: the first touch of the machine `obsolete` alternative"
+  above requires, or when that evidence does not resolve live — each refusal
+  logs its own warning, and each (plus the success case) writes one of
+  `"flagged"`, `"refused-no-pr"`, `"refused-bad-pr-url"`,
+  `"refused-evidence-shape"` or `"refused-unresolved"` as a `flag_obsolete`
+  field on this item's `enabler-examined` record, the same way
+  `complete_handoff`'s own outcome rides on it — so a later engagement reads
+  what happened to the flag off that event rather than grepping warnings.
 - `file_debt`/`file_issue` belong to no particular verdict — set either, both,
   or neither alongside any of the four (see "`file_debt`/`file_issue`" above).
   Each needs both `title` and `body`; missing either is logged as a warning
