@@ -564,18 +564,43 @@
     trigger honours names a still-future `resume_at` for that pull request's
     own number, in which case this trigger skips its engagement too, logs the
     skip, and escalates on the strength of neither (agent-ops#3019);
-    a first engagement at the current head
-    older than `approver_restale_escalate_after_hours` with still no
+    a first engagement at the current head that reached a verdict (`posted`)
+    and is older than `approver_restale_escalate_after_hours` with still no
     standing review reaches `_approver_unreviewed_escalate` — naming the
-    head-scoped item ref and that first engagement's own timestamp, never a
+    head-scoped item ref and that engagement's own timestamp, never a
     fresh engagement — and an engagement recorded at a different head
-    neither blocks nor escalates the current one. A schema-illegal
+    neither blocks nor escalates the current one. Issue #3138 rule 1's own
+    regression: a head whose every engagement so far is `unavailable-*`,
+    however old the first one is, never escalates and is retried instead
+    (`approver_unreviewed_verdict_prior_engagement` reports no verdict-
+    reaching engagement at all, so the clock has not started); once a
+    verdict-reaching (`unposted`) engagement does land, the clock anchors on
+    *its* own timestamp — escalating once that ages out, never re-anchoring
+    on an earlier transient attempt's timestamp, and not escalating while
+    that verdict-reaching engagement is itself still recent. A schema-illegal
     `approver_restale_escalate_after_hours` at this second check logs the
     identical `warning` and never escalates, falling through to the same
     `last_result` check as before; and a schema-illegal
     `approver_unreviewed_engage_after_hours` logs its own `warning` naming
     the key and value and returns before the trigger's own candidate loop
     ever runs, rather than being indistinguishable from an empty backlog.
+
+    `test/approver.test.sh` sources `_approver_unreviewed_escalate` and
+    `_approver_restale_escalate` for real (never stubbed, unlike the sweep
+    harness above) and pins issue #3138's own rules 3 and 6 against them: with
+    no recorded credits refusal, the unreviewed filer's body states the
+    observed cause — a verdict was reached but did not leave a standing
+    review — rather than guessing "most likely" at one, exactly as before a
+    recorded refusal still replaces it with the model-named one; and, for
+    both escalate functions, a prior close within `escalation_refile_after_
+    hours` with no escalated event logged since it still files the one owed
+    re-escalation (naming the prior issue under a "Why this is back"
+    section), a close whose one owed re-escalation was already spent is
+    suppressed, and a close older than the window files normally — the
+    identical `escalation_recent_close`/`escalation_refile_suppressed`/
+    `escalation_event_logged_since` guard requirement 8c's own
+    `approver_escalate` re-filing test already pins, now applied to both of
+    this requirement's own escalation routes.
 
     A second harness in the same file lifts `_approver_restale_review` itself
     verbatim, run under `set -euo pipefail` with none of the five globals it

@@ -221,6 +221,26 @@
     for every candidate found, re-deriving the candidate set live rather than parsing
     the evidence string, and reports how many it enqueued.
 
+    `test/pager-invariants.test.sh` also drives issue #3138 rule 5's
+    `approver-liveness-stale`: it fires on a ready, non-draft, `pr_label`
+    pull request whose own most recent `approver-unreviewed-engaged` event is
+    older than `PAGER_EVAL_APPROVER_LIVENESS_STALE_DAYS` while a *different*
+    pull request's own `approver-verdict` lands inside that same window
+    (replaying agent-ops#3137/#3034's own six stuck pull requests against
+    poetic-1's log shape: an old engagement each, a fresh verdict elsewhere);
+    it does not fire when no pull request shows any matching event inside the
+    window at all (a total outage reads as "say nothing new", never as
+    proof of staleness), when the only stale pull request's own event
+    pre-dates the window with nothing else inside it either, or on a pull
+    request with no matching event at all (that is `pr-unreviewed`'s own
+    candidate, confirmed never double-firing on the same fixture); a
+    schema-illegal or non-positive `PAGER_EVAL_APPROVER_LIVENESS_STALE_DAYS`
+    logs its own `warning` naming the key and value and never fires. Its
+    remedy logs the identical `approver-unreviewed-engaged` event (`result:
+    "unavailable-no-engage"`, carrying the stale pull request's own head)
+    `pr-unreviewed`'s own remedy logs, re-deriving the candidate set live
+    the same way, and reports how many it enqueued.
+
     The same file also drives agent-ops#2277's `gather-claimed-degraded`
     invariant: it fires on a `guard-degraded` event naming a
     `gather_claimed:<repo>` site whose `detail` contains jq's own

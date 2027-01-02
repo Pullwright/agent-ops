@@ -1001,6 +1001,20 @@
         }
       }
     },
+    "human_review_escalate_after_hours": {
+      "description": "Hours a standing human CHANGES_REQUESTED review may remain on a pull request whose round the pipeline has already answered (a marked Implementer reply) and whose checks are green, before scripts/sweep-human-visibility.sh files one escalation to enabler_assignee saying the rework is done and asking for a re-review or a dismissal (issue #3138 rule 4). Measured from the standing review's own submitted_at, never when the rework was pushed, so a further rebase-only push does not restart the clock. The sweep's own cycle-to-cycle review re-request (requirement 38c) runs regardless of this key and is not itself a second-window signal; this key exists because that re-request alone left agent-ops#2975 unanswered for two days with the Co-Ordinator meanwhile reselecting the issue the pull request fixes (agent-ops#3088). 0 disables the escalation outright — the re-request keeps running regardless.",
+      "type": "number",
+      "minimum": 0,
+      "default": 48,
+      "x-docs": {
+        "readme": "Hours a standing human `CHANGES_REQUESTED` review may remain on a pull request whose round the pipeline has already answered and whose checks are green, before `scripts/sweep-human-visibility.sh` escalates to `enabler_assignee` asking for a re-review or a dismissal — the live review-request re-send (requirement 38c) runs every cycle regardless and is not itself this signal. `0` disables the escalation only.",
+        "spec": "Issue #3138 rule 4's own threshold: hours, measured from the standing human review's own `submitted_at`, that `scripts/sweep-human-visibility.sh`'s `_sweep_human_review_escalate` tolerates an answered, green round's `CHANGES_REQUESTED` remaining unreviewed before filing one escalation (deduplicated per pull request, `pr-<n>-human-changes-requested`, and re-filing-guarded by `escalation_refile_after_hours` on the same terms as `approver_escalate`). `0` disables the escalation; the sweep's own unconditional re-request (requirement 38c) is unaffected either way.",
+        "value": {
+          "readme": "`48`",
+          "spec": "48 h"
+        }
+      }
+    },
     "merge_queue_dequeue_notice_max_age_hours": {
       "description": "Hours a merge-queue-dequeue notice comment (requirement 38f) may still fire for after the removal event's own dequeued_at. Bounds the notice to genuinely new information, so a removal event that predates this feature is not read as fresh merely because a sweep is only now seeing it for the first time. 0 disables the notice entirely — a repository running without a merge queue loses the only human signal for a merge-group failure and should say so explicitly rather than via a near-zero value. Independent of `schedule.cycle_interval_minutes` (requirement 1d): it bounds a notice to genuinely new information for a human, which does not shrink because the pipeline itself runs more often.",
       "type": "number",
@@ -1331,6 +1345,19 @@
         "spec": "Requirement 51's own `landing-never-armed` threshold (agent-ops#1280): the trailing window, in days, over which a repository configured at merge_autonomy agent-merges-routine or above must log at least one landing-armed event given landing-refused activity in that same window, before this invariant fires.",
         "value": {
           "spec": "7 days"
+        }
+      }
+    },
+    "pager_approver_liveness_stale_days": {
+      "description": "Days. How long a ready, non-draft, pr_label pull request may go with no Approver engagement (approver-verdict, approver-unreviewed-engaged or approver-restale-unposted-engaged for its own pr_url) while the Approver demonstrably engaged some other pull request in that same window, before the dashboard's approver-liveness-stale pager invariant (issue #3138 rule 5) fires. Complementary to pr-unreviewed, which only fires on a pull request the Approver has never once touched at all; this one is for the pull request whose own stranding a live Approver mechanism still missed. 0 (or an unset/non-numeric value) disables this invariant.",
+      "type": "number",
+      "minimum": 0,
+      "default": 3,
+      "x-docs": {
+        "readme": "Days. How long a ready pull request may carry no Approver engagement while the Approver demonstrably engaged some other pull request in that window before the dashboard's `approver-liveness-stale` pager invariant fires — the liveness check for a pull request a live Approver mechanism still missed, not merely one it has never touched at all (that's `pr-unreviewed`). `0` disables this invariant.",
+        "spec": "`approver-liveness-stale`'s own threshold (issue #3138 rule 5): the days, within which some other pull request's own Approver engagement must have landed, that a given pull request's own most recent Approver engagement may age before this invariant fires. `0` disables it.",
+        "value": {
+          "spec": "3 days"
         }
       }
     },

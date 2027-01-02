@@ -811,7 +811,36 @@
       still the pipeline (agent-ops#338). The checks-green test is evaluated
       first, off the same `pr view` payload already read for the round check
       below, so a not-green pull request never even asks whether the round
-      was answered — it is a silent no-op, costing no further reads;
+      was answered — it is a silent no-op, costing no further reads. Once
+      that same answered round's standing `CHANGES_REQUESTED` review — its
+      own `submitted_at`, read back from `_sweep_round_answered` rather than
+      a second call to the same endpoint — is older than
+      `human_review_escalate_after_hours`, `_sweep_human_review_escalate`
+      additionally files one escalation to `enabler_assignee` (issue #3138
+      rule 4): the cycle-to-cycle re-request above is necessary, but
+      agent-ops#2975 stood answered and green with a live request out for two
+      days before a human sweep found it by hand, with the Co-Ordinator
+      meanwhile reselecting the issue the pull request fixes at full model
+      cost (agent-ops#3088) — a re-request alone was never itself a
+      second-window signal the way requirement 46's own restale sweep has for
+      the Approver's own review. Deduplicated per pull request
+      (`pr-<n>-human-changes-requested`, never per review round — the same
+      choice `approver_escalate`'s own `pr-<n>-approver-adjudication`
+      item ref makes for an ongoing disagreement) through `escalation_issue_
+      lookup` (`lib/escalation-lookup.sh`) read directly with an explicit
+      `gh` override, rather than `lib/escalation-dedup.sh`'s/`lib/
+      enabler.sh`'s own cycle-scoped equivalents, neither of which can be
+      overridden the way this script's own `SWEEP_GH` needs every other
+      library it calls into to be. Re-filing is itself guarded on the
+      identical requirement 8c terms `approver_escalate` and the restale
+      sweep's own escalation routes already apply
+      (`escalation_refile_after_hours`, via `escalation_refile_suppressed`/
+      `escalation_event_logged_since`): a human closing this issue without
+      re-reviewing or dismissing the standing review does not get a fresh one
+      every cycle the condition is still true, but still owes one immediate
+      re-escalation per close if the condition has not changed. `0` disables
+      the escalation only; the review-request self-heal keeps running either
+      way;
     - where the pull request is approved, `MERGEABLE`, not `BLOCKED`, every
       check genuinely green (an empty `statusCheckRollup` is excluded
       explicitly — that is CI not having run, not CI having passed — while a

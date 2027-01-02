@@ -383,6 +383,13 @@ A pull request older than `approver_unreviewed_engage_after_hours` carries no st
 - **Is a fault?** Yes. A pull request fell outside the sweep meant to catch exactly this.
 - **What to do:** Handled automatically by `pager_remedy_pr_unreviewed`.
 
+### `approver-liveness-stale`
+
+A pull request's own most recent Approver engagement is older than `pager_approver_liveness_stale_days`, while some other pull request's own engagement landed inside that same window — the Approver mechanism is demonstrably alive, but this pull request's own recovery is stuck (requirement 46's own escalation clocks never re-engaging it, for instance). Complementary to `pr-unreviewed` above: a pull request with no engagement at all is that invariant's own candidate, never this one.
+
+- **Is a fault?** Yes, usually. The pull request's own clock (requirement 46, `lib/approver.sh`) stopped advancing while the Approver kept working elsewhere.
+- **What to do:** Handled automatically by `pager_remedy_approver_liveness_stale`, which restarts the pull request's own retry/escalate memory; if it keeps recurring for the same pull request, read its own union-log history for why the ordinary sweep never re-engages it.
+
 ### `void-extract-nearing-arg-max-cap`
 
 The void extract's own `warning` (naming the 131072-byte MAX_ARG_STRLEN cap, as either "approaching" or "exceeded" depending on the extract's actual size) appeared in the trailing 24h, even after that cycle's own retirement ran (requirement 34n) — the same shape of fault behind the 2026-08-12 fleet-wide livelock.

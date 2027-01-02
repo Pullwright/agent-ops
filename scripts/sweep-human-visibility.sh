@@ -39,7 +39,14 @@
 #      no-op (agent-ops#338): the Reviewer's own `ready` verdict this call
 #      stands in for carries the same green precondition (requirement 31c),
 #      and re-requesting on its strength alone would ask a human to look at
-#      something whose next actor is still the pipeline.
+#      something whose next actor is still the pipeline. Once that standing
+#      review's own `submitted_at` is older than `human_review_escalate_
+#      after_hours`, `_sweep_human_review_escalate` additionally files one
+#      escalation (issue #3138 rule 4) — the cycle-to-cycle re-request above
+#      is not itself a second-window signal, and agent-ops#2975 stood
+#      unanswered for two days on the strength of it alone, with the
+#      Co-Ordinator meanwhile reselecting the issue the pull request fixes
+#      at full model cost (agent-ops#3088).
 #   3. Where the pull request is approved, mergeable and green, and has been
 #      since before `human_nudge_idle_hours` ago, posts one nudge comment
 #      naming `enabler_assignee` — requirement 38c — unless one is there
@@ -126,6 +133,7 @@
 #
 # Output: one JSON object per action on stdout —
 #   {"action":"human-review-requested","pr_url":…,"reviewers":[…]}
+#   {"action":"human-review-escalated","pr_url":…,"issue_number":…,"issue_url":…}
 #   {"action":"nudged","pr_url":…,"reviewer":…}
 #   {"action":"dequeue-notice","pr_url":…,"reviewer":…}
 #   {"action":"warning","pr_url":…,"detail":…}
@@ -178,6 +186,19 @@ export RECONCILIATION_GATE_GH
 . "$SCRIPT_DIR/lib/reconciliation-gate.sh"
 # shellcheck source=lib/landing.sh
 . "$SCRIPT_DIR/lib/landing.sh"
+# Issue #3138 rule 4's own escalation filer below needs a duplicate guard
+# (an already-open escalation) and a re-filing guard (a recently-closed
+# one) — both pure (`gh`/`jq` only, no `cycle_dir`/`enabler_assignee`), the
+# same reason lib/merge-budget.sh sources lib/escalation-dedup.sh for its
+# own standalone freeze escalation rather than reaching for
+# lib/enabler.sh's cycle-scoped `create_escalation_issue`. This file reads
+# through `escalation_issue_lookup` directly rather than that file's own
+# `escalation_dedup_match` (see `_sweep_human_review_escalate`'s own header
+# for why: a GH_BIN override this script's own SWEEP_GH needs to reach).
+# shellcheck source=lib/escalation-lookup.sh
+. "$SCRIPT_DIR/lib/escalation-lookup.sh"
+# shellcheck source=lib/escalation-autonomy.sh
+. "$SCRIPT_DIR/lib/escalation-autonomy.sh"
 
 slug="${1:-}"
 cycle_id="${2:-sweep}"
@@ -222,6 +243,16 @@ idle_hours="$(cfg '.human_nudge_idle_hours')"
 [[ "$idle_hours" =~ ^[0-9]+(\.[0-9]+)?$ ]] || idle_hours=24
 dequeue_max_age_hours="$(cfg '.merge_queue_dequeue_notice_max_age_hours')"
 [[ "$dequeue_max_age_hours" =~ ^[0-9]+(\.[0-9]+)?$ ]] || dequeue_max_age_hours=24
+# Issue #3138 rule 4's own threshold. `enabler_escalation_label`'s exact
+# name matters: `escalation_issue_lookup` (lib/escalation-lookup.sh, read
+# directly below rather than through lib/enabler.sh's cycle-scoped
+# `escalation_recent_close`) reads it as a bare global, the same way every
+# cycle-scoped caller already leaves it for that function to find.
+enabler_escalation_label="$(cfg '.enabler_escalation_label')"
+human_review_escalate_after_hours="$(cfg '.human_review_escalate_after_hours')"
+[[ "$human_review_escalate_after_hours" =~ ^[0-9]+(\.[0-9]+)?$ ]] || human_review_escalate_after_hours=48
+escalation_refile_after_hours="$(cfg '.escalation_refile_after_hours')"
+[[ "$escalation_refile_after_hours" =~ ^[0-9]+(\.[0-9]+)?$ ]] || escalation_refile_after_hours=24
 
 warn() { jq -nc --arg u "$1" --arg d "$2" '{action: "warning", pr_url: $u, detail: $d}'; }
 
@@ -245,7 +276,13 @@ _sweep_reviews_read_kind() {
 # _sweep_round_answered SLUG NUMBER
 # Print `answered`, `unanswered` or `unknown` for the review round currently
 # blocking pull request NUMBER's `reviewDecision` — the judgement requirement
-# 38c's self-heal needs (see the header's design note).
+# 38c's self-heal needs (see the header's design note) — followed by a tab and
+# the blocking review's own `submitted_at` whenever the verdict itself is
+# `answered` or `unanswered`; a bare `unknown`, with no tab, on any read
+# failure, including one reached after that timestamp was already resolved.
+# Issue #3138 rule 4's own re-review escalation clock below reads the
+# timestamp back rather than re-deriving it with a second call to the same
+# endpoint.
 #
 # Computes the blocking review the same "latest CHANGES_REQUESTED per
 # reviewer" way scripts/gather-review-feedback.sh does, through the same
@@ -296,7 +333,141 @@ _sweep_round_answered() {
                       2>/dev/null)" || { printf 'unknown'; return; }
   issue_comments="$(jq -s -c '.' <<<"$issue_comments" 2>/dev/null)" || { printf 'unknown'; return; }
 
-  handoff_round_answered "$blocking_at" "$reviews" "$issue_comments"
+  # Issue #3138 rule 4: printed as a second TSV field (the same shape
+  # `confirm_review_requested`'s own `<word><TAB><logins>` already uses)
+  # rather than a second return value, so the one real call site below can
+  # anchor its own re-review escalation clock on the standing review's own
+  # `submitted_at` without a second read of it.
+  printf '%s\t%s' "$(handoff_round_answered "$blocking_at" "$reviews" "$issue_comments")" "$blocking_at"
+}
+
+# _sweep_human_review_escalate PR_URL SLUG NUMBER BLOCKING_AT
+# Issue #3138 rule 4's own second window: once an answered, green round's
+# standing human `CHANGES_REQUESTED` (BLOCKING_AT, its own `submitted_at`)
+# is older than `human_review_escalate_after_hours`, file one escalation
+# saying the rework is done and asking for a re-review or a dismissal,
+# rather than let the self-heal's own cycle-to-cycle re-request stand in for
+# a second-window signal it was never meant to be (agent-ops#2975/#3088).
+#
+# `item_ref` is scoped to the pull request alone
+# (`pr-<n>-human-changes-requested`), never a specific review round — the
+# same choice `approver_escalate`'s own `pr-<n>-approver-adjudication`
+# makes for an ongoing disagreement, since every round this fires for is the
+# same "a human needs to look" condition for this pull request, whichever
+# review happens to be standing when it ages out. A fresh human
+# `CHANGES_REQUESTED` after this closes, answered and aged out again in its
+# own right, is the same condition recurring, not a new one — exactly what
+# the re-filing guard below is for.
+#
+# `human_review_escalate_after_hours: 0` disables this escalation outright —
+# guarded explicitly, the same way `merge_queue_dequeue_notice_max_age_hours`
+# and `human_nudge_idle_hours` guard their own `0` rather than leaving it to
+# the arithmetic they bound. Left to the arithmetic alone a `0` computes a
+# cutoff of exactly now, which every standing review's own `submitted_at` is
+# already older than, so the key's documented off switch would instead fire
+# this escalation on the very first sweep that saw the round answered. The
+# sweep's own unconditional re-request (requirement 38c) keeps running
+# regardless, exactly as the schema says.
+#
+# Prints nothing when it is disabled, too soon, already escalated (an open
+# issue already matches ITEM_REF), or suppressed under the close-refiling guard
+# (`escalation_recent_close`/`escalation_refile_suppressed`/`escalation_
+# event_logged_since` — the identical requirement 8c guard `approver_
+# escalate` and the restale sweep's own escalation routes already apply, so
+# a human closing this issue without reviewing and merging does not get a
+# fresh one every cycle the condition is still true); a JSON `{"action":
+# "human-review-escalated", ...}` line on a fresh filing; a `warning`
+# action if filing failed outright.
+_sweep_human_review_escalate() {
+  local pr_url="$1" slug="$2" number="$3" blocking_at="$4" gh_bin="${SWEEP_GH:-gh}"
+  local item_ref cutoff existing_open recent_close prev_url prev_closed_at owed=0
+
+  [[ -n "$blocking_at" ]] || return 0
+  awk -v h="$human_review_escalate_after_hours" 'BEGIN{exit !(h>0)}' || return 0
+  cutoff="$(date -u -d "-${human_review_escalate_after_hours} hours" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" \
+    || return 0
+  [[ "$blocking_at" < "$cutoff" ]] || return 0
+
+  # Both checks below read through `escalation_issue_lookup`
+  # (lib/escalation-lookup.sh) directly, passing GH_BIN explicitly, rather
+  # than `escalation_dedup_match`/`escalation_recent_close` (lib/escalation-
+  # dedup.sh, lib/enabler.sh): neither takes a `gh` override at all, so a
+  # call through either would bypass this script's own SWEEP_GH (the same
+  # override `HANDOFF_GH`/`MERGE_QUEUE_GH`/`RECONCILIATION_GATE_GH` already
+  # thread into every other library this file calls into), hitting the real
+  # `gh` CLI underneath whatever a test stubs. `escalation_issue_lookup`
+  # already returns the exact matched-issue array both of those functions
+  # derive their own answer from — this reduces it the same two ways inline
+  # rather than reimplementing the lookup itself.
+  item_ref="pr-${number}-human-changes-requested"
+  existing_open="$(escalation_issue_lookup "$slug" open "$item_ref" number,url,body "$gh_bin" 2>/dev/null \
+    | jq -r 'first | if . == null then empty else "\(.number)\t\(.url)" end' 2>/dev/null || true)"
+  [[ -z "$existing_open" ]] || return 0
+
+  recent_close="$(escalation_issue_lookup "$slug" closed "$item_ref" number,url,body,closedAt "$gh_bin" 2>/dev/null \
+    | jq -r 'sort_by(.closedAt) | last
+             | if . == null then empty else "\(.number)\t\(.url)\t\(.closedAt)" end' 2>/dev/null || true)"
+  if [[ -n "$recent_close" ]]; then
+    IFS=$'\t' read -r _ prev_url prev_closed_at <<<"$recent_close"
+    if ! escalation_event_logged_since "$pr_url" "human-review-escalated" "$prev_closed_at" \
+         < "${union_log:-/dev/null}"; then
+      owed=1
+    fi
+    if (( ! owed )) \
+       && escalation_refile_suppressed "$prev_closed_at" "$(date -u +%s)" "$escalation_refile_after_hours"; then
+      return 0
+    fi
+  fi
+
+  local body_file raw url issue_number reopen_section=""
+  if [[ -n "$recent_close" ]]; then
+    reopen_section="
+
+## Why this is back
+
+The pipeline already escalated this exact pull request once, in $prev_url,
+closed $prev_closed_at. Closing that issue did not release the hold — a
+human review is still standing despite an answered, green round; your own
+re-review or dismissal is the releasing act."
+  fi
+  body_file="$(mktemp)"
+  {
+    printf '## What the autonomous pipeline needs from you\n\n'
+    printf "Review %s yourself and either re-review or dismiss the standing \`CHANGES_REQUESTED\` — the pipeline has answered it (a marked reply is on the pull request) and every check is green, but the review itself is still standing.\n\n" "$pr_url"
+    printf '## Why the pipeline is blocked\n\n'
+    printf "The standing \`CHANGES_REQUESTED\` review (submitted %s) has had its rework pushed and answered, and the pull request's checks are green, but nothing has re-reviewed or dismissed it since — \`human_review_escalate_after_hours\` (%s h) has now passed. The pipeline has been re-requesting your review every cycle since the round was answered; this escalation exists because a live request alone was not enough.%s\n\n" \
+      "$blocking_at" "$human_review_escalate_after_hours" "$reopen_section"
+    cat <<HUMAN_REVIEW_ESC_BODY
+## When you're done: close this issue
+
+Close this issue once you have looked at the pull request yourself —
+re-review it, dismiss the standing review, or merge or close the pull
+request.
+
+---
+Item: \`$item_ref\` · pull request $pr_url
+HUMAN_REVIEW_ESC_BODY
+  } > "$body_file"
+
+  raw="$("$gh_bin" issue create -R "$slug" \
+           --title "A human review on $pr_url has stood unanswered since an answered, green round" \
+           --body-file "$body_file" --assignee "$assignee" --label "$enabler_escalation_label" \
+           2>/dev/null || true)"
+  if [[ -z "$raw" ]]; then
+    raw="$("$gh_bin" issue create -R "$slug" \
+             --title "A human review on $pr_url has stood unanswered since an answered, green round" \
+             --body-file "$body_file" --assignee "$assignee" \
+             2>/dev/null || true)"
+  fi
+  rm -f "$body_file"
+  url="$(grep -oE 'https://github\.com/[A-Za-z0-9_./-]+/issues/[0-9]+' <<<"$raw" | tail -n1 || true)"
+  if [[ -z "$url" ]]; then
+    warn "$pr_url" "a standing human review past the escalation threshold could not be escalated — will retry next cycle"
+    return 0
+  fi
+  issue_number="${url##*/}"
+  jq -nc --arg u "$pr_url" --argjson n "$issue_number" --arg iu "$url" \
+    '{action: "human-review-escalated", pr_url: $u, issue_number: $n, issue_url: $iu}'
 }
 
 # _sweep_checks_green PR_JSON
@@ -510,7 +681,10 @@ $mq_marker"
   # is never even asked in that case.
   if [[ "$review_decision" == "CHANGES_REQUESTED" ]] && [[ -n "$mq_number" ]] \
       && _sweep_checks_green "$pr_json"; then
-    case "$(_sweep_round_answered "$mq_owner/$mq_repo" "$mq_number")" in
+    round_answered="" round_blocking_at=""
+    IFS=$'\t' read -r round_answered round_blocking_at \
+      <<<"$(_sweep_round_answered "$mq_owner/$mq_repo" "$mq_number")" || true
+    case "$round_answered" in
       answered)
         rerequest_state="$(confirm_review_requested "$pr_url")" || true
         rerequest_who=""
@@ -524,6 +698,23 @@ $mq_marker"
             warn "$pr_url" "could not re-request review after an answered round"
             ;;
         esac
+        # Issue #3138 rule 4: the re-request above repeats every cycle
+        # (requirement 38c's own self-heal), but nothing before this bounded
+        # it — a human CHANGES_REQUESTED that genuinely stands unanswered
+        # despite the answered, green round sits only as deep as this
+        # script's own cycle-to-cycle re-request, with no second-window
+        # signal the way requirement 46's own restale sweep already has for
+        # the Approver's own review (agent-ops#2975/#3088: the rework was
+        # pushed 2026-12-17, nothing further happened, and the Co-Ordinator
+        # kept reselecting the issue this pull request fixes at full cost
+        # until a human sweep checked by hand on 2026-12-19). Anchored on
+        # `round_blocking_at` — the standing review's own `submitted_at`,
+        # read back from `_sweep_round_answered` rather than a second call
+        # to the same endpoint — the identical "the review itself, never
+        # when the rework was pushed" anchor the Approver's own stale
+        # trigger already uses, since a further rebase-only push after the
+        # rework must not restart this clock.
+        _sweep_human_review_escalate "$pr_url" "$mq_owner/$mq_repo" "$mq_number" "$round_blocking_at"
         ;;
       unknown)
         warn "$pr_url" "could not tell whether the blocking review round was answered — skipping the self-heal"
