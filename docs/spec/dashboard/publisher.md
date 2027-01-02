@@ -493,7 +493,13 @@ The `DASHBOARD_DATA` shape (the contract the page renders):
                                       //   used" pies (issue #529). `min_sample`
                                       //   is `lib/verdict-fate.sh`'s own
                                       //   `MIN_SAMPLE` convention (agent-ops#573).
-               actors: [ {
+               actors: [ {           // `null` (with `window_from`,
+                                      //   `window_to` and `min_sample` also
+                                      //   `null`) when the fold itself aborts
+                                      //   — an "outage, not a quiet zero"
+                                      //   distinction from the shape below,
+                                      //   never the same array with nothing
+                                      //   in it (issue #1203)
                  actor,               // "coordinator"|"implementer"|"reviewer"
                                       //   |"enabler"|"refiner" — always all
                                       //   five, `rows: []` when a card has

@@ -350,7 +350,12 @@
   against items refined. A `finished.json`-shaped fixture predating the
   aggregate entirely renders the "written by a Publisher that did not record
   it yet" empty state rather than a clean-looking empty card set it has no
-  data for.
+  data for. A separate `actor-scorecards-outage.json` fixture, carrying
+  `actors: null` (the shape `scripts/publish-dashboard.sh` substitutes when
+  the fold itself aborts — issue #1203), renders a distinguishable "could not
+  be assembled this tick" message instead of either the populated card set or
+  the missing-aggregate wording above, since none of the three mean the same
+  thing to a reader.
   The cost section's blocks (issue #330) render inside one `.costgrid`
   container in reading order — by-day, by-model, by-actor, then both cost
   notes — at the same depth as the charts rather than as paragraphs beside the
