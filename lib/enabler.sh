@@ -2171,26 +2171,35 @@ $(jq . <<<"$input")
           e_flag_resolvable="$(void_entry_resolvable_evidence "$e_flag_evidence_field")"
           e_flag_pr_num="${e_pr_url##*/}"
           if [[ -z "$e_pr_url" ]]; then
+            e_flag_outcome="refused-no-pr"
             log_event "warning" "$(jq -nc \
               --arg d "enabler set flag_obsolete for ${e_repo:-<no repo>} $e_item, but the item carries no pr_url to flag — ignored" \
               '{detail: $d}')"
           elif ! [[ "$e_flag_pr_num" =~ ^[0-9]+$ ]]; then
+            e_flag_outcome="refused-bad-pr-url"
             log_event "warning" "$(jq -nc --arg u "$e_pr_url" \
               --arg d "enabler set flag_obsolete for $e_pr_url, but no pull request number could be read from it — ignored" \
               '{detail: $d, pr_url: $u}')"
           elif [[ -z "$e_flag_resolvable" ]]; then
+            e_flag_outcome="refused-evidence-shape"
             log_event "warning" "$(jq -nc --arg u "$e_pr_url" \
               --arg d "enabler set flag_obsolete for $e_pr_url, but its evidence is not the structured {ref,path,expect,pattern} shape — ignored" \
               '{detail: $d, pr_url: $u}')"
           elif ! e_flag_resolve_reason="$(void_evidence_resolves "$e_flag_resolvable" "$e_repo")"; then
+            e_flag_outcome="refused-unresolved"
             log_event "warning" "$(jq -nc --arg u "$e_pr_url" --arg r "$e_flag_resolve_reason" \
               --arg d "enabler set flag_obsolete for $e_pr_url, but its evidence did not resolve: " \
               '{detail: ($d + $r), pr_url: $u}')"
           else
+            e_flag_outcome="flagged"
             log_event "draft-obsolete-flagged" "$(jq -nc --arg r "$e_repo" --arg i "$e_item" \
               --argjson pr "$e_flag_pr_num" --argjson ev "$(jq -c '.evidence' <<<"$e_flag_evidence_field")" \
               '{repo: $r, item: $i, pr: $pr, evidence: $ev}')"
           fi
+          # Rides on the enabler-examined event below (requirement 36a), the
+          # same way complete_handoff's own outcome does — merged onto the
+          # unblock_condition already in `extra`, never replacing it.
+          extra="$(jq -c --arg f "$e_flag_outcome" '. + {flag_obsolete: $f}' <<<"$extra")"
         fi
         ;;
       escalate)
